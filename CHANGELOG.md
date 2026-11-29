@@ -16,3 +16,5 @@
 - Added local session duration selection (1–1440 minutes) and one-command ngrok launcher with saved non-secret settings and owned-process cleanup.
 
 - Added compact collapsed Settings, preset/custom duration, and opt-in no-expiration bridge runtime with saved launcher preference; OAuth grants remain bounded.
+
+- Preserve approved client registrations for stable HTTPS origins on Linux/macOS, show actionable unknown-client errors, and replace dark styling with compact Glass Dark in dashboard and OAuth pages.

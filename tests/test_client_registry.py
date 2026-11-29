@@ -1,0 +1,98 @@
+"""Registration persistence and restart authorization regression."""
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+from http.server import HTTPServer
+import tempfile
+import threading
+import time
+from collections import deque
+from urllib.parse import urlencode, urlsplit, parse_qs
+import unittest
+
+from prototype import free_device_to_mcp as m
+from prototype.client_registry import ClientRegistry
+
+@unittest.skipUnless(os.name=='posix','POSIX owner-only storage')
+class RegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)/'clients'
+        self.origin='https://fixture.ngrok-free.dev'
+        self.cid=m.secret()
+        self.record={'redirect_uris':[m.REDIRECT],'method':'client_secret_post',
+            'secret':m.digest('fixture-secret'),'grants':['authorization_code','refresh_token']}
+
+    def test_private_roundtrip_and_origin_isolation(self):
+        reg=ClientRegistry(self.origin,self.root)
+        reg.remember(self.cid,self.record)
+        self.assertEqual(reg.path.stat().st_mode&0o777,0o600)
+        self.assertEqual(ClientRegistry(self.origin,self.root).clients,{self.cid:self.record})
+        self.assertFalse(ClientRegistry('https://different.ngrok-free.dev',self.root).clients)
+        self.assertNotIn('fixture-secret',reg.path.read_text())
+        self.assertNotIn('refresh_token":',reg.path.read_text())
+
+    def test_invalid_storage_rejected(self):
+        reg=ClientRegistry(self.origin,self.root)
+        with self.assertRaises(ValueError):
+            reg.remember(self.cid,{**self.record,'redirect_uris':['https://foreign.invalid']})
+        reg.remember(self.cid,self.record)
+        reg.path.chmod(0o644)
+        with self.assertRaises(ValueError): ClientRegistry(self.origin,self.root)
+        reg.path.unlink()
+        reg.path.symlink_to(self.root/'missing')
+        with self.assertRaises(OSError): ClientRegistry(self.origin,self.root)
+
+    def test_reconnect_fresh_pair_and_pkce(self):
+        reg=ClientRegistry(self.origin,self.root)
+        reg.remember(self.cid,self.record)
+        server=HTTPServer(('127.0.0.1',0),m.Handler)
+        self.addCleanup(server.server_close)
+        server.base=self.origin;server.resource=self.origin+'/mcp'
+        server.client_registry=ClientRegistry(self.origin,self.root)
+        server.clients=server.client_registry.clients.copy()
+        server.pending={};server.codes={};server.tokens={};server.refresh={}
+        server.pair_used=False;server.pair_hash=m.digest('fixture-pair')
+        server.deadline=time.monotonic()+60;server.audit_lock=threading.Lock()
+        server.audit=deque();server.audit_seq=0;server.completed=0
+        thread=threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.05},daemon=True)
+        thread.start();self.addCleanup(thread.join,2);self.addCleanup(server.shutdown)
+        def req(method,path,body=None):
+            conn=http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=5)
+            try:
+                conn.request(method,path,body,{'Content-Type':'application/x-www-form-urlencoded'} if body is not None else {})
+                r=conn.getresponse()
+                return r.status,dict(r.getheaders()),r.read().decode()
+            finally:conn.close()
+        verifier='v'*43
+        query=dict(client_id=self.cid,redirect_uri=m.REDIRECT,response_type='code',
+            resource=server.resource,scope=m.SCOPE,code_challenge_method='S256',
+            code_challenge=m.challenge(verifier),state='fixture-state')
+        status,_,body=req('GET','/authorize?'+urlencode({**query,'client_id':'unknown'}))
+        self.assertEqual(status,400);self.assertIn('Connection needs setup',body)
+        self.assertEqual(req('GET','/authorize?'+urlencode({**query,'redirect_uri':'https://foreign.invalid'}))[0],400)
+        self.assertEqual(req('GET','/authorize?'+urlencode(query))[0],200)
+        nonce=next(iter(server.pending))
+        status,headers,_=req('POST','/approve',urlencode(dict(nonce=nonce,pair='fixture-pair')))
+        self.assertEqual(status,303)
+        code=parse_qs(urlsplit(headers['Location']).query)['code'][0]
+        token=dict(grant_type='authorization_code',client_id=self.cid,client_secret='fixture-secret',
+            code=code,redirect_uri=m.REDIRECT,resource=server.resource,code_verifier=verifier)
+        self.assertEqual(req('POST','/token',urlencode({**token,'code_verifier':'x'*43}))[0],400)
+        status,_,body=req('POST','/token',urlencode(token))
+        self.assertEqual(status,200)
+        credentials=json.loads(body)
+        self.assertTrue(credentials['access_token'])
+        self.assertEqual(req('POST','/token',urlencode(token))[0],400)
+        stored=reg.path.read_text()
+        self.assertNotIn(credentials['access_token'],stored)
+        self.assertNotIn(credentials['refresh_token'],stored)
+
+class GlassThemeTests(unittest.TestCase):
+    def test_glass_dark_assets(self):
+        self.assertIn('Glass Dark',m.DASHBOARD_HTML)
+        self.assertIn('--glass-edge',m.DASHBOARD_CSS)
+        self.assertIn('radial-gradient',m.AUTH_CSS)
