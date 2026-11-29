@@ -15,7 +15,7 @@ Use your existing chat assistant as the reasoning layer and your own computer as
 | Linux (Omarchy), normal ChatGPT chat | Live M00–M03.2 proof of concept passed |
 | OAuth pairing and fixed diagnostics | Live verified |
 | General commands with local approval | M03 and M03.2 live verified on Linux |
-| Windows, macOS | Targeted, not verified |
+| Windows, macOS | Prior runtime smoke tests passed in CI; portable diagnostics and full client/app validation tracked separately |
 | Claude web, other MCP clients | Targeted, not verified |
 
 ## How it works
