@@ -1,5 +1,6 @@
 import hashlib
 import io
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ class SetupTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             setup_local.verified_binary(raw,"0"*64)
 
+    @unittest.skipUnless(os.name == 'posix', 'systemd unit uses POSIX paths')
     def test_user_service_fixed_command(self):
         text=setup_local.service_text(Path("/home/test/project with spaces"),"/usr/bin/python3","/usr/bin/ngrok")
         self.assertIn('ExecStart="/usr/bin/python3" "/home/test/project with spaces/start.py" --no-app',text)
