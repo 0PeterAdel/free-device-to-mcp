@@ -123,10 +123,25 @@ def quote_unit(value,exec_arg=False):
 def service_text(root,python,ngrok):
     path=str(Path(ngrok).parent)+":"+str(Path.home()/".local/bin")+":/usr/local/bin:/usr/bin:/bin"
     return "\n".join([MARK,"[Unit]","Description=Free Device to MCP (user service)","After=network.target","",
-        "[Service]","Type=simple","WorkingDirectory="+quote_unit(root),
+        "[Service]","Type=simple",
         "Environment="+quote_unit("PATH="+path),"ExecStart="+quote_unit(python,True)+" "+quote_unit(Path(root)/"start.py",True)+" --no-app",
         "KillMode=control-group","KillSignal=SIGINT","TimeoutStopSec=10","Restart=no","",
         "[Install]","WantedBy=default.target",""])
+
+
+def verify_unit(content):
+    """Parse the exact unit with systemd before replacing the installed copy.
+
+    The offline parser does not require an active user bus or start any service.
+    ExecStart uses an absolute script path; the launcher sets its child's cwd.
+    """
+    analyzer=shutil.which("systemd-analyze")
+    if not analyzer:
+        raise RuntimeError("systemd-analyze is required to validate the service.")
+    with tempfile.TemporaryDirectory(prefix="freemcp-unit-") as tmp:
+        path=Path(tmp)/"freemcp.service"
+        path.write_text(content,encoding="utf-8")
+        check([analyzer,"verify","--man=no",str(path)])
 
 
 def write_managed(path,content,mode=0o600):
@@ -189,8 +204,11 @@ def main():
         start.duration_arguments(minutes)
         start.save_config(origin,minutes)
         wrapper="#!/bin/sh\n"+MARK+"\nexec "+shlex.quote(str(PYTHON))+" "+shlex.quote(str(ROOT/"freemcp.py"))+' "$@"\n'
+        unit=service_text(ROOT,PYTHON,ngrok)
+        say("Validating systemd service configuration")
+        verify_unit(unit)
         write_managed(BIN,wrapper,0o700)
-        write_managed(UNIT,service_text(ROOT,PYTHON,ngrok))
+        write_managed(UNIT,unit)
         install_launcher.install(data_root(),str(BIN))
         check(["systemctl","--user","daemon-reload"])
         say("Installed. Run freemcp run / status / stop / app.")
