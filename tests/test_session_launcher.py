@@ -112,3 +112,20 @@ class SessionTests(unittest.TestCase):
         self.assertLessEqual(exp,now+86401)
         m.Handler.issue_token(handler,'fixture',True,exp)
         self.assertEqual(next(reversed(self.state.refresh.values()))['exp'],exp)
+
+    def test_full_access_one_hour_and_local_confirmation(self):
+        self.state.deadline=time.monotonic()+7200
+        self.state.full_until=0
+        def change(payload,nonce='test-nonce'):
+            conn=http.client.HTTPConnection('127.0.0.1',self.http.server_port,timeout=5)
+            try:
+                conn.request('POST','/access-mode',json.dumps(payload),{'Content-Type':'application/json','Origin':'http://127.0.0.1:'+str(self.http.server_port),'X-Local-Nonce':nonce})
+                r=conn.getresponse();r.read();return r.status
+            finally:conn.close()
+        self.assertEqual(change({'mode':'full','confirm':'I understand'},'bad'),403)
+        self.assertEqual(change({'mode':'full'}),409)
+        self.assertEqual(change({'mode':'full','confirm':'I understand'}),204)
+        self.assertGreater(self.state.full_until-time.monotonic(),3595)
+        self.assertLessEqual(self.state.full_until-time.monotonic(),3600)
+        self.assertEqual(change({'mode':'review'}),204)
+        self.assertEqual(self.state.full_until,0)

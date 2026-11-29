@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+"""Interactive Linux setup entry point."""
+from installers.linux.setup_local import main
+if __name__ == "__main__":
+    raise SystemExit(main())

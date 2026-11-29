@@ -30,16 +30,23 @@ def paths(root):
         root / "icons" / "hicolor" / "scalable" / "apps" / (APP_ID + ".svg"),
     )
 
-def install(root):
-    for path, content in zip(paths(root), (ENTRY, SVG)):
+def native_entry(command):
+    if any(ord(c)<32 or ord(c)==127 for c in command):
+        raise ValueError("Invalid desktop executable path")
+    quoted = command.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`").replace("%", "%%")
+    return ENTRY.replace("Exec=xdg-open http://127.0.0.1:8770/", 'Exec="' + quoted + '" app').replace("Open the running local MCP dashboard","Manage your local MCP bridge")
+
+
+def install(root, command=None):
+    for path, content in zip(paths(root), (native_entry(command) if command else ENTRY, SVG)):
         path.parent.mkdir(parents=True, exist_ok=True)
-        if path.exists() and path.read_text(encoding="utf-8") != content:
+        if path.is_symlink() or (path.exists() and path.read_text(encoding="utf-8") not in (content, ENTRY if path.suffix==".desktop" and command else content)):
             raise FileExistsError(f"Refusing to overwrite existing custom file: {path}")
         path.write_text(content, encoding="utf-8")
 
-def uninstall(root):
-    for path, content in zip(paths(root), (ENTRY, SVG)):
-        if path.is_file() and path.read_text(encoding="utf-8") == content:
+def uninstall(root, command=None):
+    for path, content in zip(paths(root), (native_entry(command) if command else ENTRY, SVG)):
+        if not path.is_symlink() and path.is_file() and path.read_text(encoding="utf-8") == content:
             path.unlink()
 
 def main():

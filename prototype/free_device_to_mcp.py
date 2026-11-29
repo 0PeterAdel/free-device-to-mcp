@@ -180,21 +180,14 @@ def dispatch(m,s):
     else: return err(-32601,'Method not found')
     return {'jsonrpc':'2.0','id':mid,'result':result}
 
-def public_origin(value, mode='quick'):
-    """Validate a configured HTTPS origin; never derive it from incoming headers."""
-    if not isinstance(value,str) or mode not in ('quick','stable'):
-        raise ValueError('Choose a valid tunnel mode.')
+def public_origin(value, mode='stable'):
+    """Accept only the explicitly configured ngrok HTTPS hostname."""
+    if not isinstance(value,str) or mode!='stable':
+        raise ValueError('Only ngrok stable HTTPS origins are supported.')
     base=value.removesuffix('/')
-    if mode=='quick':
-        if not re.fullmatch(r'https://[a-z0-9-]+\.trycloudflare\.com',base):
-            raise ValueError('Use the exact HTTPS Quick Tunnel origin (without /mcp).')
-        return base
     label=r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
-    if not re.fullmatch(r'https://'+label+r'(?:\.'+label+r')*\.[a-z][a-z0-9-]{0,62}',base):
-        raise ValueError('Stable mode requires an exact HTTPS DNS hostname (no path, port, or credentials).')
-    host=base[8:]
-    if len(host)>253 or host.endswith(('.localhost','.local','.internal','.test','.invalid','.example','.trycloudflare.com')) or host=='trycloudflare.com':
-        raise ValueError('Use an owner-controlled public DNS hostname, not a temporary or local hostname.')
+    if not re.fullmatch(r'https://'+label+r'(?:\.'+label+r')*\.(?:ngrok-free\.dev|ngrok-free\.app|ngrok\.app|ngrok\.dev)',base) or len(base[8:])>253:
+        raise ValueError('Use your assigned ngrok HTTPS hostname (no path, port, or credentials).')
     return base
 
 
@@ -228,6 +221,14 @@ body{background:radial-gradient(ellipse at 12% 10%,#293c50,transparent 45%),radi
 .card{background:linear-gradient(155deg,#ffffff10,transparent 35%,#a58ac211),var(--surface);box-shadow:inset 0 1px 0 #ffffff50,0 16px 45px #0007}
 button{background:linear-gradient(155deg,#ffffff26,transparent 42%,#0005),var(--button);border-color:#5c8e79;box-shadow:inset 0 1px 0 #ffffff42,inset 0 -1px 0 #91ebba38,0 5px 16px #0005}
 input{box-shadow:inset 0 1px 4px #0005}
+}
+"""
+
+AUTH_CSS += r"""
+@media(prefers-color-scheme:light){
+body{background:radial-gradient(ellipse at 0% 0%,#d4e5f7,transparent 50%),radial-gradient(ellipse at 100% 100%,#e8dff1,transparent 45%),#eef3f8}
+.card{background:linear-gradient(145deg,#fff,#eff5fbd9);border-color:#b9cada;box-shadow:inset 0 1px 0 #fff,0 12px 36px #526d9229}
+.permissions{background:linear-gradient(155deg,#fff,#e5eff7);border-color:#c4d4e3}input{background:#f9fcff;box-shadow:inset 0 1px 3px #526d9214}button{box-shadow:inset 0 1px 0 #ffffff45,0 4px 12px #17634333}
 }
 """
 
@@ -427,9 +428,9 @@ class Handler(BaseHTTPRequestHandler):
 
 DASHBOARD_HTML = r'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Free Device to MCP</title><link rel="icon" type="image/png" href="/icon.png"><link rel="stylesheet" href="/style.css"></head><body>
 <header><div class="brand"><img class="logo" src="/icon.png" alt="" width="32" height="32"><div><strong>Free Device to MCP</strong><small>Local device bridge · v0.3.3</small></div></div><div class="header-controls"><button id="session-settings" type="button" aria-expanded="false" aria-controls="session-editor">Settings ▾</button><span id="status" class="pill" role="status">Connecting…</span></div></header>
-<main><section class="panel access-panel" aria-labelledby="access-title"><div class="sectionhead"><h2 id="access-title">Command access</h2><span id="access-status" class="tag" role="status">Need Review</span></div><p class="note">Choose how new commands are authorized. Full Access expires after 10 minutes and returns to Need Review. It is not a sandbox: commands have your account's permissions.</p><div class="access-options"><button id="review-mode" aria-pressed="true">Need Review</button><button id="full-mode" aria-pressed="false">Full Access</button></div><p id="access-detail" class="note" role="status">Waiting for local state…</p></section><section class="panel" id="approvals"><div class="sectionhead"><h2>Command approvals</h2><span class="tag">Pending requests</span></div><p id="approval-note">No pending commands.</p><div id="jobs"></div></section><section class="intro"><div class="eyebrow">DEVICE CONTROL / LOCAL SESSION</div><h1>Your computer, connected.</h1><p>Monitor the authenticated bridge from this device. Diagnostics run automatically. Choose whether new command requests require local review or run automatically during a short Full Access session.</p></section>
+<main><section class="panel access-panel" aria-labelledby="access-title"><div class="sectionhead"><h2 id="access-title">Command access</h2><span id="access-status" class="tag" role="status">Need Review</span></div><p class="note">Choose how new commands are authorized. Full Access expires after 60 minutes and returns to Need Review. It is not a sandbox: commands have your account's permissions.</p><div class="access-options"><button id="review-mode" aria-pressed="true">Need Review</button><button id="full-mode" aria-pressed="false">Full Access</button></div><p id="access-detail" class="note" role="status">Waiting for local state…</p></section><section class="panel" id="approvals"><div class="sectionhead"><h2>Command approvals</h2><span class="tag">Pending requests</span></div><p id="approval-note">No pending commands.</p><div id="jobs"></div></section><section class="intro"><div class="eyebrow">DEVICE CONTROL / LOCAL SESSION</div><h1>Your computer, connected.</h1><p>Monitor the authenticated bridge from this device. Diagnostics run automatically. Choose whether new command requests require local review or run automatically during a short Full Access session.</p></section>
 <div class="stats"><article><small>AUTHORIZATION</small><h2 id="auth">—</h2></article><article><small>SESSION REMAINING</small><h2 id="remaining">—</h2></article><article><small>COMPLETED CALLS</small><h2 id="calls">—</h2></article></div>
-<section id="session-editor" class="panel session-editor" hidden><div class="sectionhead"><h2>Settings</h2></div><label for="theme">Appearance</label><select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Glass Dark</option></select><label for="session-choice">Bridge session duration</label><select id="session-choice"><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="480">8 hours</option><option value="720">12 hours</option><option value="1440">24 hours</option><option value="never">No expiration (until stopped)</option><option value="custom">Custom duration</option></select><div id="session-custom" hidden><label for="session-minutes">Minutes from now (1–1440)</label><input id="session-minutes" type="number" min="1" max="1440" step="1" value="60"></div><div class="session-actions"><button type="button" id="save-session">Apply duration</button><button type="button" id="cancel-session">Cancel</button></div><p class="note">No expiration keeps the bridge running until stopped, not OAuth credentials or Full Access. Applying a duration returns access to Need Review. OAuth access and refresh grants remain time-limited. Restarting revokes tokens, while supported stable-origin registrations are retained. Appearance changes apply immediately.</p><p id="session-feedback" class="note" role="status"></p></section><div class="layout"><section class="panel providers" aria-labelledby="providers-title"><div class="sectionhead"><h2 id="providers-title">Providers</h2><button id="connect-more" aria-expanded="false" aria-controls="connection-setup">+ Connect</button></div>
+<section id="session-editor" class="panel session-editor" hidden><div class="sectionhead"><h2>Settings</h2></div><label for="theme">Appearance</label><select id="theme"><option value="system">System</option><option value="light">Glass Light</option><option value="dark">Glass Dark</option></select><label for="session-choice">Bridge session duration</label><select id="session-choice"><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="480">8 hours</option><option value="720">12 hours</option><option value="1440">24 hours</option><option value="never">No expiration (until stopped)</option><option value="custom">Custom duration</option></select><div id="session-custom" hidden><label for="session-minutes">Minutes from now (1–1440)</label><input id="session-minutes" type="number" min="1" max="1440" step="1" value="60"></div><div class="session-actions"><button type="button" id="save-session">Apply duration</button><button type="button" id="cancel-session">Cancel</button></div><p class="note">No expiration keeps the bridge running until stopped, not OAuth credentials or Full Access. Applying a duration returns access to Need Review. OAuth access and refresh grants remain time-limited. Restarting revokes tokens, while supported stable-origin registrations are retained. Appearance changes apply immediately.</p><p id="session-feedback" class="note" role="status"></p></section><div class="layout"><section class="panel providers" aria-labelledby="providers-title"><div class="sectionhead"><h2 id="providers-title">Providers</h2><button id="connect-more" aria-expanded="false" aria-controls="connection-setup">+ Connect</button></div>
 <div class="provider-list"><div class="provider"><span class="provider-icon chat-icon" aria-hidden="true">G</span><strong>ChatGPT</strong><span class="provider-status" id="chat-status" data-state="off" role="status"><span class="led"></span><span id="chat-label">Not connected</span></span></div><div class="provider"><span class="provider-icon claude-icon" aria-hidden="true">C</span><strong>Claude</strong><span class="provider-status" data-state="off"><span class="led"></span>Not supported yet</span></div></div>
 <div id="connection-setup" hidden><label for="client">Provider</label><select id="client"><option value="chatgpt">ChatGPT</option><option value="claude">Claude — coming later</option><option value="other">Other MCP client — coming later</option></select><p id="provider-unavailable" class="note" hidden>Provider compatibility has not been verified. No connection will be attempted.</p><div id="chat-setup"><label>Server URL</label><div class="field copy"><code id="url">—</code><button id="copyurl">Copy</button></div><label>Authentication</label><div class="field">OAuth · DCR · scope: probe</div><label>One-time pairing code</label><div class="field copy"><code id="pair">Hidden</code><button id="showpair">Show</button><button id="copypair">Copy</button></div><p class="note">Never share the pairing code. Enter it only on the matching HTTPS authorization page.</p><p class="note">Open <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">ChatGPT Plugins</a>, add a custom MCP server and complete OAuth pairing. After restart, previously saved registrations can reconnect using a fresh pairing code. A used pairing code cannot be reused.</p></div><p class="notice">Never tunnel the dashboard port 8770. Stop Python with Ctrl+C to revoke the session.</p></div></section>
 <section class="panel activity-panel"><div class="sectionhead"><h2>Activity log</h2><span class="tag" id="live">LOCAL / LIVE</span></div><div class="filters"><label for="filter">Show</label><select id="filter"><option value="all">All events</option><option value="execution">Commands</option><option value="auth">Authentication</option><option value="security">Denied requests</option></select><button id="export">Export JSON</button></div><div class="terminal"><div class="terminal-bar"><span class="terminal-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Local terminal</span><span class="terminal-meta">READ ONLY</span></div><div id="events" role="log" aria-live="polite" aria-label="Command activity" tabindex="0"><p class="note">Waiting for activity…</p></div></div><p class="note">Times use your browser's local timezone. Logs are held in memory; the last 200 events are available.</p></section></div><footer>LOCAL ONLY · NO ROOT · NO AI API · EXPERIMENTAL BUILD</footer></main><script src="/app.js" defer></script></body></html>'''
@@ -487,7 +488,7 @@ DASHBOARD_CSS += r"""
 """
 DASHBOARD_JS += r"""
 const previousRender=render;render=function(){previousRender();const full=data.access_mode==='full';txt('access-status',full?'Full Access':'Need Review');el('review-mode').setAttribute('aria-pressed',String(!full));el('full-mode').setAttribute('aria-pressed',String(full));el('full-mode').disabled=!data.connected||full;el('review-mode').disabled=!full;txt('access-detail',full?'Automatic execution enabled for new commands · '+Math.floor(data.access_remaining/60)+'m '+data.access_remaining%60+'s left. Returning to review does not stop a command already running.':'New commands require local approval. Existing pending requests remain pending.');};
-async function changeAccess(mode){if(!data)return;if(mode==='full'&&!confirm('Enable Full Access for up to 10 minutes? New commands will execute without individual review and can read, change or delete files accessible to your account. Only enable on a trusted test account. This is not a sandbox. Continue?'))return;try{const r=await fetch('/access-mode',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify(mode==='full'?{mode,confirm:'I understand'}:{mode})});if(!r.ok)throw Error();await tick();}catch(_){alert('Access mode not changed');}}
+async function changeAccess(mode){if(!data)return;if(mode==='full'&&!confirm('Enable Full Access for up to 60 minutes? New commands will execute without individual review and can read, change or delete files accessible to your account. Only enable on a trusted test account. This is not a sandbox. Continue?'))return;try{const r=await fetch('/access-mode',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify(mode==='full'?{mode,confirm:'I understand'}:{mode})});if(!r.ok)throw Error();await tick();}catch(_){alert('Access mode not changed');}}
 el('review-mode').onclick=()=>changeAccess('review');el('full-mode').onclick=()=>changeAccess('full');
 """
 
@@ -542,6 +543,18 @@ select,.field,.session-editor input{box-shadow:var(--glass-edge,none)}
 @media(forced-colors:active){button,.panel,.stats article{box-shadow:none}}
 """
 
+DASHBOARD_CSS += r"""
+
+/* Ice glass light and neutral obsidian terminal. Green is reserved for success. */
+:root{--ice-bg:radial-gradient(ellipse at 0% 0%,#cfdff3 0%,transparent 46%),radial-gradient(ellipse at 100% 100%,#e7dcf0 0%,transparent 44%),#eef3f8;--ice-surface:linear-gradient(145deg,#ffffffef,#f4f8fcb8 55%,#dce7f6a8);--ice-button:linear-gradient(155deg,#ffffff,#e5edf8 65%,#d9e3f2);--ice-edge:inset 0 1px 0 #fff,inset 0 -1px 0 #a3b5cc66,0 3px 12px #526d9220;--terminal:#edf4fb;--terminal-top:#f9fcff;--terminal-ink:#233649;--terminal-muted:#51657b;--terminal-line:#bacbdc;--terminal-green:#176343;--terminal-red:#a32d39;--terminal-amber:#765010;--terminal-surface:linear-gradient(150deg,#ffffffed,#e9f2fb 64%,#dce7f3);--terminal-header:linear-gradient(180deg,#fff,#e7eff8);--terminal-edge:inset 0 1px 0 #fff,inset 0 -1px 0 #a9bdd2,0 4px 14px #526d9220}
+:root[data-theme='light']{--glass-bg:var(--ice-bg);--glass-surface:var(--ice-surface);--glass-button:var(--ice-button);--glass-edge:var(--ice-edge);--surface:#f8fbfe;--inset:#f5f9fd;--line:#bbcbdc;--ink:#20334e;--muted:#50627e}
+@media(prefers-color-scheme:light){:root:not([data-theme='dark']){--glass-bg:var(--ice-bg);--glass-surface:var(--ice-surface);--glass-button:var(--ice-button);--glass-edge:var(--ice-edge);--surface:#f8fbfe;--inset:#f5f9fd;--line:#bbcbdc}}
+:root[data-theme='dark'] .terminal{--terminal:#101116;--terminal-top:#262831;--terminal-ink:#edf0f6;--terminal-muted:#b0b8c8;--terminal-line:#505563;--terminal-green:#91ebba;--terminal-red:#ffb0be;--terminal-amber:#f4d18c;--terminal-surface:linear-gradient(150deg,#252832,#111217 35%,#101116 78%,#222331);--terminal-header:linear-gradient(180deg,#333742,#202129);--terminal-edge:inset 0 1px 0 #ffffff48,inset 0 -1px 0 #9299bf38,0 5px 16px #0006}
+@media(prefers-color-scheme:dark){:root:not([data-theme='light']) .terminal{--terminal:#101116;--terminal-top:#262831;--terminal-ink:#edf0f6;--terminal-muted:#b0b8c8;--terminal-line:#505563;--terminal-green:#91ebba;--terminal-red:#ffb0be;--terminal-amber:#f4d18c;--terminal-surface:linear-gradient(150deg,#252832,#111217 35%,#101116 78%,#222331);--terminal-header:linear-gradient(180deg,#333742,#202129);--terminal-edge:inset 0 1px 0 #ffffff48,inset 0 -1px 0 #9299bf38,0 5px 16px #0006}}
+.terminal{background:var(--terminal-surface);box-shadow:var(--terminal-edge);border-radius:11px}.terminal-bar{background:var(--terminal-header)}.terminal #events{scrollbar-color:var(--terminal-line) transparent}.terminal-dots i{background:#a3aab5}.terminal-dots i:nth-child(2){background:#a3aab5}.terminal-dots i:nth-child(3){background:#a3aab5}.prompt{color:var(--terminal-ink)}
+@media(forced-colors:active){.terminal{box-shadow:none}}
+"""
+
 def open_dashboard(port, app=False):
     url=f'http://127.0.0.1:{port}/'
     if app:
@@ -589,7 +602,7 @@ class Dashboard(BaseHTTPRequestHandler):
                 with s.jobs_lock:
                     if a['mode']=='full':
                         if set(a)!= {'mode','confirm'} or a['confirm']!='I understand' or not any(t['exp']>time.monotonic() for t in list(s.tokens.values())) or time.monotonic()>=s.deadline: raise ValueError()
-                        s.full_until=min(s.deadline,time.monotonic()+600)
+                        s.full_until=min(s.deadline,time.monotonic()+3600)
                     else:
                         if set(a)!= {'mode'}: raise ValueError()
                         s.full_until=0
@@ -634,12 +647,12 @@ if __name__=='__main__':
     if os.name=='nt':
         import ctypes
         if ctypes.windll.shell32.IsUserAnAdmin(): raise SystemExit('Do not run as administrator.')
-    p=argparse.ArgumentParser(); p.add_argument('--public-url',required=True); p.add_argument('--tunnel-mode',choices=('quick','stable'),default='quick',help='Stable: explicitly configured owner-controlled HTTPS DNS hostname'); p.add_argument('--port',type=int,default=8769); p.add_argument('--dashboard-port',type=int,default=8770); duration=p.add_mutually_exclusive_group(); duration.add_argument('--minutes',type=int,default=60,choices=range(1,1441)); duration.add_argument('--no-expiration',action='store_true',help='Keep bridge running until stopped; credentials still expire'); p.add_argument('--app',action='store_true',help='Open dashboard in a Chromium app window, with browser fallback'); a=p.parse_args()
+    p=argparse.ArgumentParser(); p.add_argument('--public-url',required=True); p.add_argument('--tunnel-mode',choices=('stable',),default='stable',help=argparse.SUPPRESS); p.add_argument('--port',type=int,default=8769); p.add_argument('--dashboard-port',type=int,default=8770); duration=p.add_mutually_exclusive_group(); duration.add_argument('--minutes',type=int,default=60,choices=range(1,1441)); duration.add_argument('--no-expiration',action='store_true',help='Keep bridge running until stopped; credentials still expire'); p.add_argument('--app',action='store_true',help='Open dashboard in a Chromium app window, with browser fallback'); a=p.parse_args()
     try: base=public_origin(a.public_url,a.tunnel_mode)
     except ValueError as e: p.error(str(e))
     if not 1024<=a.port<=65535 or not 1024<=a.dashboard_port<=65535 or a.port==a.dashboard_port: raise SystemExit('Choose distinct unprivileged ports.')
     registry=None
-    if a.tunnel_mode=='stable' and os.name=='posix':
+    if os.name=='posix':
         try: registry=ClientRegistry(base)
         except (OSError,ValueError) as e: raise SystemExit('Cannot load private OAuth registration store: '+str(e))
     pair=secrets.token_hex(16)

@@ -2,15 +2,7 @@
 
 ## Linux application menu
 
-After the development branch is checked out, run as a regular user:
-
-```sh
-python3 installers/linux/install_launcher.py
-```
-
-Search **Free Device to MCP** in your desktop application menu. The shortcut opens the existing local dashboard at http://127.0.0.1:8770/ through the default browser. It does not start the bridge, create a tunnel, or grant permissions. Start the prototype separately; its optional app mode requests a Chromium window. Menu refresh behavior depends on your desktop environment.
-
-Remove the shortcut with `python3 installers/linux/install_launcher.py --uninstall`. Windows Start Menu and macOS Applications registration are pending native packaging; do not claim they work yet.
+Run `./setup` on supported Linux. Search Free Device to MCP. The desktop entry opens a native GTK/WebKitGTK window with local service controls. `freemcp app` opens the same window. Windows and macOS native packaging remain pending. See [installation](installation.md).
 
 ## ChatGPT and other providers
 
@@ -21,7 +13,7 @@ The M03.3 experimental build advertises its original 128x128 PNG in serverInfo.i
 ## Compact UI acceptance
 
 - Request a 620×760 app window where supported.
-- Keep System, Light and Dark themes and visible focus indicators.
+- Keep System, Glass Light and Glass Dark themes and visible focus indicators.
 - Use collapsible connection and activity sections.
 - Keep approval controls and safety notices visible.
 - Test narrow widths, keyboard navigation, light/dark contrast, and all access controls.

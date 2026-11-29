@@ -18,3 +18,5 @@
 - Added compact collapsed Settings, preset/custom duration, and opt-in no-expiration bridge runtime with saved launcher preference; OAuth grants remain bounded.
 
 - Preserve approved client registrations for stable HTTPS origins on Linux/macOS, show actionable unknown-client errors, and replace dark styling with compact Glass Dark in dashboard and OAuth pages.
+
+- Added Glass Light and neutral obsidian/ice terminal styling, one-hour locally confirmed Full Access, ngrok-only runtime, and experimental Linux setup, CLI, user service and native GTK shell.

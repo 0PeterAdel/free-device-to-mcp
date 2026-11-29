@@ -14,10 +14,13 @@ m=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
 class OriginTests(unittest.TestCase):
-    def test_quick_default(self):
-        self.assertEqual(m.public_origin('https://abc.trycloudflare.com/'),'https://abc.trycloudflare.com')
+    def test_ngrok_default_only(self):
+        self.assertEqual(m.public_origin('https://device.ngrok-free.dev/'),'https://device.ngrok-free.dev')
+        for origin in ('https://abc.trycloudflare.com','https://device.ngrok.app'):
+            with self.assertRaises(ValueError):
+                m.public_origin(origin)
         with self.assertRaises(ValueError):
-            m.public_origin('https://device.ngrok-free.dev')
+            m.public_origin('https://device.ngrok-free.dev','quick')
 
     def test_stable(self):
         for url in ('https://device.ngrok-free.dev','https://mcp.my-domain.com'):

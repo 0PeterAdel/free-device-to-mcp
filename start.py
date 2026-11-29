@@ -132,7 +132,7 @@ def main():
                 raise RuntimeError("Existing ngrok agent does not forward that hostname to 127.0.0.1:8769. Check your existing tunnel; it will not be stopped or changed.")
             print("Reusing existing ngrok tunnel:", origin, flush=True)
         else:
-            binary = shutil.which("ngrok")
+            binary = shutil.which("ngrok") or (str(Path.home()/".local/bin/ngrok") if (Path.home()/".local/bin/ngrok").is_file() else None)
             if not binary:
                 raise RuntimeError("Install and authenticate ngrok first using its official setup instructions.")
             tunnel = subprocess.Popen([binary, "http", "http://127.0.0.1:8769", "--url="+origin, "--inspect=false", "--log=stdout"], stdin=subprocess.DEVNULL)
