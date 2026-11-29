@@ -12,18 +12,18 @@ Use your existing chat assistant as the reasoning layer and your own computer as
 ## Compatibility
 | Environment | Evidence |
 |---|---|
-| Linux (Omarchy), normal ChatGPT chat | Live M00–M02 proof of concept passed |
+| Linux (Omarchy), normal ChatGPT chat | Live M00–M03.2 proof of concept passed |
 | OAuth pairing and fixed diagnostics | Live verified |
-| General commands with local approval | M03 local integration assertions passed; live validation pending |
+| General commands with local approval | M03 and M03.2 live verified on Linux |
 | Windows, macOS | Targeted, not verified |
 | Claude web, other MCP clients | Targeted, not verified |
 
 ## How it works
 AI assistant → HTTPS MCP endpoint → OAuth → local execution policy → OS process → bounded results.
-The local dashboard shows pairing information, approvals and execution history. General commands require explicit local approval; there is no automatic administrator access or production-grade sandbox.
+The local dashboard shows pairing information, approvals and execution history. General commands default to explicit local review. M03.3 also contains an experimental, locally selected, time-limited Full Access mode; this is not a sandbox or a privilege boundary. Prefer Need Review. No automatic administrative elevation is implemented.
 
 ## Getting started
-Source migration is pending. See [installation](docs/installation.md), [client setup](docs/clients.md), [validation](docs/validation.md), and [security](SECURITY.md). Do not expose the dashboard through a tunnel.
+The experimental single-file runtime is [available here](prototype/free_device_to_mcp.py). See [installation](docs/installation.md), [client setup](docs/clients.md), [validation](docs/validation.md), and [security](SECURITY.md). Do not expose the dashboard through a tunnel.
 
 ## Contribute
 Code, tests, accessibility, translations, docs, and platform reports are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [ROADMAP.md](ROADMAP.md). Do not post pairing codes, tokens, personal paths or private output.

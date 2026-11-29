@@ -10,4 +10,23 @@ No released installer yet. These are prerequisites and intended test paths.
 
 Obtain Python from python.org or a trusted OS package manager, and cloudflared from its official installation guide. Verify python3 --version on Linux/macOS or py -3 --version on Windows, and cloudflared --version.
 
-The prototype listens on 127.0.0.1:8769 (MCP) and 127.0.0.1:8770 (dashboard). For experimental remote access, tunnel only port 8769 using cloudflared tunnel --url http://127.0.0.1:8769. Never tunnel the dashboard. Quick Tunnel URLs are temporary and uptime is not guaranteed. Exact source launch instructions will follow source migration. Stop both processes after testing. Never run as root or administrator.
+The prototype listens on 127.0.0.1:8769 (MCP) and 127.0.0.1:8770 (dashboard). For experimental remote access, tunnel only port 8769 using cloudflared tunnel --url http://127.0.0.1:8769. Never tunnel the dashboard. Quick Tunnel URLs are temporary and uptime is not guaranteed. The experimental source is available in prototype/free_device_to_mcp.py. Stop both processes after testing. Never run as root or administrator.
+
+## Run the experimental prototype
+
+Use a dedicated non-administrative test account, preferably in a disposable VM. From the repository root, start a Quick Tunnel to port 8769 in one terminal. Copy only its HTTPS origin (no /mcp suffix) into the second command.
+
+Linux or macOS:
+```sh
+python3 prototype/free_device_to_mcp.py --public-url "https://YOUR-TUNNEL.trycloudflare.com" --minutes 30 --app
+```
+Windows PowerShell:
+```powershell
+py -3 prototype/free_device_to_mcp.py --public-url "https://YOUR-TUNNEL.trycloudflare.com" --minutes 30 --app
+```
+
+Replace the placeholder with your own live tunnel origin. App mode attempts to launch an installed compatible browser in an app window; it is not a native packaged app. Open http://127.0.0.1:8770/ locally if needed. Pair through the selected client. Keep Need Review enabled and review requests before execution. Stop both processes when done.
+
+Linux menu shortcut: `python3 installers/linux/install_launcher.py`. It opens the running dashboard; it does not start the bridge.
+
+Windows/macOS instructions are experimental and require real-device validation. No dependency beyond Python standard library for the runtime itself; remote connectivity requires cloudflared.
