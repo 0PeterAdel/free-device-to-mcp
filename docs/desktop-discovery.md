@@ -24,3 +24,6 @@ M03.3 prototype is tracked under prototype/free_device_to_mcp.py. HTTP icon and 
 ## Compact provider and terminal view
 
 The dashboard shows a green ChatGPT authorization indicator only while a valid token and session exist. This is authorization status, not proof of an active chat heartbeat. Claude and other clients remain unsupported by the current callback allowlist. Connect opens optional setup details; it does not create a provider connection by itself. The existing command review, time-limited access and authentication controls are unchanged. Activity uses a read-only terminal-style log with plain-text arguments and output, status labels, filters, and JSON export. No terminal input is exposed. Visual OS/client validation remains pending.
+
+## Integrated desktop controls
+Start, Stop and Refresh are inserted into the glass dashboard header by an isolated WebKit script world. The same header is available in the local offline document, so the user can start the service without an already-running bridge. No HTTP or MCP lifecycle endpoint is added. Ordinary browser dashboards do not expose these native controls. Standard window-manager decorations remain available. Real GTK rendering and interactive controls need device validation.

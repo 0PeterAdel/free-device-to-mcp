@@ -22,3 +22,5 @@
 - Added Glass Light and neutral obsidian/ice terminal styling, one-hour locally confirmed Full Access, ngrok-only runtime, and experimental Linux setup, CLI, user service and native GTK shell.
 
 - Fixed invalid quoted systemd WorkingDirectory on real Linux installs; validate the generated service with systemd-analyze before writing it, with a real parser regression test.
+
+- Integrated native service controls into the glass header; removed duplicate GTK toolbar and added matching offline document. Native operations remain restricted to the local desktop shell.
