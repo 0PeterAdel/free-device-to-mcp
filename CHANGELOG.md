@@ -20,3 +20,5 @@
 - Preserve approved client registrations for stable HTTPS origins on Linux/macOS, show actionable unknown-client errors, and replace dark styling with compact Glass Dark in dashboard and OAuth pages.
 
 - Added Glass Light and neutral obsidian/ice terminal styling, one-hour locally confirmed Full Access, ngrok-only runtime, and experimental Linux setup, CLI, user service and native GTK shell.
+
+- Fixed invalid quoted systemd WorkingDirectory on real Linux installs; validate the generated service with systemd-analyze before writing it, with a real parser regression test.
