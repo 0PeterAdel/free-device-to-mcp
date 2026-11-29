@@ -555,6 +555,23 @@ DASHBOARD_CSS += r"""
 @media(forced-colors:active){.terminal{box-shadow:none}}
 """
 
+DASHBOARD_CSS += r"""
+/* Desktop-only controls are added by the native shell, never by MCP HTTP. */
+.desktop-service-controls{display:inline-flex;align-items:center;gap:4px;flex:none}
+.desktop-service-controls button{min-height:30px;padding:4px 8px;font-size:11px;white-space:nowrap}
+.desktop-service-controls .desktop-start:not(:disabled){color:var(--success);border-color:var(--success)}
+.desktop-service-controls .desktop-stop:not(:disabled){color:var(--danger)}
+.desktop-service-controls .desktop-refresh{font-size:15px;line-height:1;padding:4px 8px}
+.desktop-service-controls button:disabled{opacity:.38;cursor:default}
+.desktop-service-status{font-size:10px;color:var(--muted);white-space:nowrap}
+.desktop-service-status[data-state='online']{color:var(--success)}
+.desktop-service-status[data-state='error']{color:var(--danger)}
+.desktop-offline{max-width:440px;margin:56px auto;text-align:center}
+.desktop-offline h2{font-size:19px;margin:0 0 6px}
+@media(max-width:500px){header .header-controls{width:100%;justify-content:flex-start}.desktop-service-controls{gap:4px}.desktop-service-status{white-space:normal}}
+@media(pointer:coarse){.desktop-service-controls button{min-height:44px}}
+"""
+
 def open_dashboard(port, app=False):
     url=f'http://127.0.0.1:{port}/'
     if app:

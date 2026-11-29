@@ -11,7 +11,7 @@ import zipfile
 
 from installers.linux import setup_local
 from prototype import free_device_to_mcp as runtime
-from desktop_app import navigation_target
+from desktop_app import navigation_target, allowed_action, offline_html, CONTROL_SCRIPT
 
 class SetupTests(unittest.TestCase):
     def test_pinned_archive_validation(self):
@@ -67,3 +67,24 @@ class SetupTests(unittest.TestCase):
             invalid=unit.replace("[Service]\n","[Service]\nWorkingDirectory=\""+str(root)+"\"\n")
             with self.assertRaises(subprocess.CalledProcessError):
                 setup_local.verify_unit(invalid)
+
+    def test_integrated_controls_boundary(self):
+        for verb in ('start','stop','refresh'):
+            self.assertTrue(allowed_action('http://127.0.0.1:8770/',verb,False))
+            self.assertTrue(allowed_action('about:blank',verb,True))
+            self.assertFalse(allowed_action('about:blank',verb,False))
+            self.assertFalse(allowed_action('https://foreign.invalid',verb,False))
+        for verb in ('restart','sudo','shell','start; whoami',None,{}):
+            self.assertFalse(allowed_action('http://127.0.0.1:8770/',verb,False))
+        self.assertIn('event.isTrusted',CONTROL_SCRIPT)
+        self.assertIn("header.prepend(group)",CONTROL_SCRIPT)
+        self.assertIn('.desktop-service-controls',runtime.DASHBOARD_CSS)
+
+    def test_offline_header_matches_dashboard(self):
+        page=offline_html()
+        self.assertIn('class="header-controls"',page)
+        self.assertIn('Bridge offline',page)
+        self.assertIn("default-src 'none'",page)
+        self.assertIn('data:image/png;base64,',page)
+        self.assertNotIn('<script',page)
+        self.assertNotIn('http://127.0.0.1:8770/',page)
