@@ -90,6 +90,14 @@ def stop_owned(process):
             process.wait()
 
 
+def duration_arguments(minutes):
+    if minutes is None:
+        return ["--no-expiration"]
+    if type(minutes) is not int or not 1 <= minutes <= 1440:
+        raise ValueError("Choose 1–1440 minutes or --no-expiration.")
+    return ["--minutes", str(minutes)]
+
+
 def main():
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         raise SystemExit("Run as a regular user, not root.")
@@ -99,15 +107,16 @@ def main():
             raise SystemExit("Run as a regular user, not administrator.")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", help="Assigned ngrok HTTPS origin (saved locally)")
-    parser.add_argument("--minutes", type=int, help="Initial session duration, 1–1440 minutes")
+    duration = parser.add_mutually_exclusive_group()
+    duration.add_argument("--minutes", type=int, help="Initial session duration, 1–1440 minutes")
+    duration.add_argument("--no-expiration", action="store_true", help="Keep bridge running until stopped; save preference")
     parser.add_argument("--no-app", action="store_true", help="Do not open dashboard window")
     args = parser.parse_args()
     tunnel = bridge = None
     try:
         cfg = load_config()
-        minutes = args.minutes if args.minutes is not None else cfg.get("minutes", 60)
-        if type(minutes) is not int or not 1 <= minutes <= 1440:
-            raise ValueError("Choose 1–1440 minutes.")
+        minutes = None if args.no_expiration else args.minutes if args.minutes is not None else cfg.get("minutes", 60)
+        duration_args = duration_arguments(minutes)
         existing = read_tunnels()
         found = matching_origins(existing)
         origin = args.url or cfg.get("origin")
@@ -137,7 +146,7 @@ def main():
             else:
                 raise RuntimeError("Could not verify ngrok forwarding on local port 4040.")
         save_config(origin, minutes)
-        argv = [sys.executable, str(ROOT/"prototype/free_device_to_mcp.py"), "--tunnel-mode", "stable", "--public-url", origin, "--port", str(PORT), "--dashboard-port", str(DASHBOARD), "--minutes", str(minutes)]
+        argv = [sys.executable, str(ROOT/"prototype/free_device_to_mcp.py"), "--tunnel-mode", "stable", "--public-url", origin, "--port", str(PORT), "--dashboard-port", str(DASHBOARD)] + duration_args
         if not args.no_app:
             argv.append("--app")
         print("Launching bridge:", origin+"/mcp", flush=True)

@@ -11,6 +11,12 @@ import start
 from prototype import free_device_to_mcp as m
 
 class LauncherTests(unittest.TestCase):
+    def test_duration_arguments(self):
+        self.assertEqual(start.duration_arguments(None), ['--no-expiration'])
+        self.assertEqual(start.duration_arguments(60), ['--minutes','60'])
+        for v in (True,0,1441,'60'):
+            with self.assertRaises(ValueError): start.duration_arguments(v)
+
     def test_only_matching_https_tunnel(self):
         origin="https://fixture.ngrok-free.dev"
         good={"public_url":origin,"config":{"addr":"http://127.0.0.1:8769"}}
@@ -31,9 +37,12 @@ class SessionTests(unittest.TestCase):
         self.addCleanup(self.http.shutdown)
 
     def post(self,minutes,nonce='test-nonce',origin=None):
+        return self.post_payload({'minutes':minutes},nonce,origin)
+
+    def post_payload(self,payload,nonce='test-nonce',origin=None):
         conn=http.client.HTTPConnection('127.0.0.1',self.http.server_port,timeout=5)
         try:
-            conn.request('POST','/session-duration',json.dumps({'minutes':minutes}),{'Content-Type':'application/json','Origin':origin or 'http://127.0.0.1:'+str(self.http.server_port),'X-Local-Nonce':nonce})
+            conn.request('POST','/session-duration',json.dumps(payload),{'Content-Type':'application/json','Origin':origin or 'http://127.0.0.1:'+str(self.http.server_port),'X-Local-Nonce':nonce})
             r=conn.getresponse()
             status=r.status
             r.read()
@@ -59,3 +68,47 @@ class SessionTests(unittest.TestCase):
     def test_cannot_revive_expired_session(self):
         self.state.deadline=time.monotonic()-1
         self.assertEqual(self.post(60),409)
+
+    def test_no_expiration_requires_explicit_local_opt_in(self):
+        old=self.state.deadline
+        exp=self.state.tokens['test']['exp']
+        for payload in ({'no_expiration':False},{'no_expiration':1},{'minutes':None},{'minutes':60,'no_expiration':True}):
+            self.assertEqual(self.post_payload(payload),409)
+        self.assertEqual(self.post_payload({'no_expiration':True},nonce='wrong'),403)
+        self.assertEqual(self.post_payload({'no_expiration':True},origin='https://foreign.invalid'),403)
+        self.assertEqual(self.state.deadline,old)
+        self.assertEqual(self.post_payload({'no_expiration':True}),204)
+        self.assertEqual(self.state.deadline,float('inf'))
+        self.assertEqual(self.state.full_until,0)
+        self.assertEqual(self.state.tokens['test']['exp'],exp)
+        self.assertEqual(self.post(30),204)
+        self.assertLessEqual(self.state.deadline-time.monotonic(),1800)
+
+    def test_unlimited_state_is_json_null(self):
+        self.state.deadline=float('inf')
+        self.state.jobs={}
+        self.state.completed=0
+        self.state.resource='https://fixture.ngrok-free.dev/mcp'
+        self.state.pair_used=True
+        conn=http.client.HTTPConnection('127.0.0.1',self.http.server_port,timeout=5)
+        try:
+            conn.request('GET','/state')
+            r=conn.getresponse()
+            self.assertEqual(r.status,200)
+            self.assertIsNone(json.loads(r.read())['remaining'])
+        finally:
+            conn.close()
+
+    def test_unlimited_runtime_keeps_oauth_bounded(self):
+        self.state.deadline=float('inf')
+        self.state.resource='https://fixture.ngrok-free.dev/mcp'
+        self.state.refresh={}
+        responses=[]
+        handler=SimpleNamespace(server=self.state,send=lambda *a:responses.append(a))
+        now=time.monotonic()
+        m.Handler.issue_token(handler,'fixture',True)
+        self.assertLessEqual(responses[-1][1]['expires_in'],1800)
+        exp=next(iter(self.state.refresh.values()))['exp']
+        self.assertLessEqual(exp,now+86401)
+        m.Handler.issue_token(handler,'fixture',True,exp)
+        self.assertEqual(next(reversed(self.state.refresh.values()))['exp'],exp)

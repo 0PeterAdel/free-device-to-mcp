@@ -14,3 +14,5 @@
 - Added responsive, theme-aware OAuth pairing page with same-origin assets and explicit stable HTTPS origin configuration. OAuth session persistence remains pending.
 
 - Added local session duration selection (1–1440 minutes) and one-command ngrok launcher with saved non-secret settings and owned-process cleanup.
+
+- Added compact collapsed Settings, preset/custom duration, and opt-in no-expiration bridge runtime with saved launcher preference; OAuth grants remain bounded.
