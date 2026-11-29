@@ -1,14 +1,37 @@
 # Roadmap
 
-- M00–M02: Linux proof of concept — live connection, OAuth, fixed diagnostic execution and local dashboard verified.
-- M03: contributor foundation, approval engine, adaptive themes, compact UI, Linux application discovery and experimental runtime import. Live M03.2 verified on Linux; M03.3 UI/provider display pending.
-- M04: portable fixed diagnostics extracted into a separate module; continue runtime modularization and real platform/client validation.
-- M05: process isolation, cancellation, credentials, permissions and durable audit.
-- M06: real Windows/macOS and AI client testing, including free tiers.
-- M07: reproducible packaging, installers and connection reliability.
-- M08: independent security review and public beta.
-- M09: stable release after verified gates.
+Experimental development; private repository. Milestones describe evidence and scope, not a stable release promise.
 
-Track work in issues and require reproducible evidence for completion.
+| Workstream | Current status | Evidence / tracker |
+| --- | --- | --- |
+| Connection, OAuth, diagnostics | Live Linux proof of concept | M00–M03, validation guide |
+| Repository foundation | Implemented | #2 |
+| Compact dashboard and themes | Implemented; real-device visual checks remain | #3, #11, #20, #22 |
+| Portable diagnostics | CI verified | #8 |
+| Stable ngrok connectivity | Live assigned hostname; restart authorization remains partial | #13, #14 |
+| Linux desktop and setup | Implemented, initial real-device install and systemd fix | #9, #22, #24, #26 |
+| Reliable jobs | CI and 30-second live regression passed | #28 |
+| Windows/macOS native packaging | Pending | #9 |
+| Durable OAuth and restart recovery | Partial; client registration retained on POSIX only | #14 |
+| Transport termination investigation | Open; longer execution alone does not prove resolution | [#30](https://github.com/0PeterAdel/free-device-to-mcp/issues/30) |
+| Independent security review | Pending | Release gate |
+| Public beta / stable release | Blocked on release gates | No release yet |
 
-- Connectivity follow-up: persistent hostname support, then separately review durable OAuth registrations, revocation, token storage, session expiry and opt-in service lifecycle. Never restore Full Access across restarts.
+## Next priorities
+
+1. Verify Linux desktop controls, restart/reconnect, cancellation and longer jobs end-to-end with the existing provider.
+2. Investigate provider transport termination with sanitized timing evidence and controlled reconnect tests. Never blindly replay commands.
+3. Complete bounded and revocable authorization lifecycle and Windows credential-storage design. Do not persist Full Access.
+4. Validate Windows/macOS native installers and supported client compatibility, including actual free-tier availability.
+5. Complete independent security review, process lifecycle testing, reproducible packaging and release documentation.
+
+## Release gates
+
+- Reproducible clean installation and uninstall.
+- Negative OAuth/PKCE/approval tests and independent security review.
+- Verified command cancellation and process cleanup.
+- Real client compatibility and accurate plan/limit documentation.
+- No credentials, private endpoints or personal command output in the repository.
+- Explicit maintainer approval before changing repository visibility or publishing packages.
+
+Use GitHub Issues as the source of truth. Close items only after acceptance criteria are met.
