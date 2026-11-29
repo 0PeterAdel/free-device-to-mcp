@@ -24,3 +24,5 @@
 - Fixed invalid quoted systemd WorkingDirectory on real Linux installs; validate the generated service with systemd-analyze before writing it, with a real parser regression test.
 
 - Integrated native service controls into the glass header; removed duplicate GTK toolbar and added matching offline document. Native operations remain restricted to the local desktop shell.
+
+- Improved async jobs with 120-second default / 900-second maximum timeout, live bounded output pages, cancellation, bounded retention, optional submission deduplication, job recovery and transport response logging.
