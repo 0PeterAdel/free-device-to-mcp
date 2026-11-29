@@ -1,0 +1,79 @@
+"""Dashboard presentation and loopback state contracts; no remote commands."""
+import importlib.util
+import http.client
+import json
+from pathlib import Path
+from collections import deque
+from http.server import HTTPServer
+import threading
+import time
+import unittest
+from html.parser import HTMLParser
+
+SOURCE = Path(__file__).resolve().parents[1] / 'prototype' / 'free_device_to_mcp.py'
+spec = importlib.util.spec_from_file_location('dashboard_runtime', SOURCE)
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+class Markup(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = {}
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if 'id' in attrs:
+            if attrs['id'] in self.ids:
+                raise AssertionError('duplicate id: '+attrs['id'])
+            self.ids[attrs['id']] = attrs
+
+class DashboardTests(unittest.TestCase):
+    def setUp(self):
+        from types import SimpleNamespace
+        self.state = SimpleNamespace(deadline=time.monotonic()+60, audit_lock=threading.Lock(),
+            audit=deque(), completed=0, tokens={}, jobs_lock=threading.Lock(),
+            jobs={}, ui_nonce='test-only', resource='https://example.invalid/mcp',
+            pair_used=False, local_pair='test-pair', full_until=0)
+        self.http=HTTPServer(('127.0.0.1',0),m.Dashboard)
+        self.http.mcp=self.state
+        self.thread=threading.Thread(target=self.http.serve_forever,kwargs={'poll_interval':0.05},daemon=True)
+        self.thread.start()
+        self.addCleanup(self.http.server_close)
+        self.addCleanup(self.thread.join,2)
+        self.addCleanup(self.http.shutdown)
+
+    def get(self,path):
+        conn=http.client.HTTPConnection('127.0.0.1',self.http.server_port,timeout=5)
+        try:
+            conn.request('GET',path)
+            r=conn.getresponse()
+            self.assertEqual(r.status,200)
+            return r.read().decode()
+        finally:
+            conn.close()
+
+    def test_setup_collapsed_and_access_controls_present(self):
+        markup=Markup()
+        markup.feed(self.get('/'))
+        self.assertIn('hidden',markup.ids['connection-setup'])
+        self.assertEqual(markup.ids['connect-more']['aria-expanded'],'false')
+        self.assertEqual(markup.ids['chat-status']['data-state'],'off')
+        self.assertEqual(markup.ids['events']['role'],'log')
+        for id in ('review-mode','full-mode','jobs','client','theme','export','filter','pair','url'):
+            self.assertIn(id,markup.ids)
+
+    def test_terminal_and_provider_assets(self):
+        css=self.get('/style.css')
+        js=self.get('/app.js')
+        self.assertIn('.terminal-entry',css)
+        self.assertIn("provider-status[data-state='on']",css)
+        self.assertIn("providerState",js)
+        self.assertIn("JSON.stringify(e.command)",js)
+        self.assertIn('textContent',js)
+        self.assertNotIn('.innerHTML',js)
+
+    def test_authorization_not_heartbeat(self):
+        self.assertFalse(json.loads(self.get('/state'))['connected'])
+        self.state.tokens['test']={'exp':time.monotonic()+50}
+        self.assertTrue(json.loads(self.get('/state'))['connected'])
+        self.state.deadline=time.monotonic()-1
+        self.assertFalse(json.loads(self.get('/state'))['connected'])
