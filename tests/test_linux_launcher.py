@@ -33,3 +33,13 @@ class LauncherTests(unittest.TestCase):
                 launcher.install(root)
             launcher.uninstall(root)
             self.assertEqual(entry.read_text(encoding="utf-8"), "custom")
+
+    def test_native_entry_migrates_original_shortcut(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            launcher.install(root)
+            launcher.install(root, "/home/test/.local/bin/freemcp")
+            entry, _ = launcher.paths(root)
+            self.assertIn('Exec="/home/test/.local/bin/freemcp" app',entry.read_text())
+            launcher.uninstall(root,"/home/test/.local/bin/freemcp")
+            self.assertFalse(entry.exists())

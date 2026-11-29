@@ -11,3 +11,5 @@ Known limitations: executable-name filtering is not an elevation or sandbox boun
 No-expiration mode removes only the bridge runtime deadline, not authorization deadlines. Access tokens expire within 30 minutes; refresh grants within 24 hours of original issuance and rotation does not extend that limit. Duration changes return to Need Review. Stop the bridge when not needed; no-expiration does not provide durable authorization across restarts.
 
 Stable mode on POSIX retains only approved client registration metadata, including hashed client secrets, after successful PKCE code exchange. Storage is owner-only, origin-bound, and atomically replaced; malformed or insecure storage fails startup. Bearer tokens, refresh credentials, pairing secrets and automatic access permissions are never persisted. This is not an OS keychain or a sandbox. Windows registry storage is not implemented.
+
+Full Access is locally confirmed and capped at one hour, never restored after restart; Need Review remains the default. Linux service installation is opt-in and not enabled at boot. The native shell is local-only, not a new execution boundary.
