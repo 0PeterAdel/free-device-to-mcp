@@ -10,3 +10,5 @@
 - Extracted fixed diagnostics into a portable adapter with Windows memory/uptime, macOS memory/uptime discovery and cross-platform disk reporting.
 
 - Refined dashboard with compact provider status, on-demand setup, and read-only terminal-style activity with semantic success/error colors.
+
+- Added responsive, theme-aware OAuth pairing page with same-origin assets and explicit stable HTTPS origin configuration. OAuth session persistence remains pending.
