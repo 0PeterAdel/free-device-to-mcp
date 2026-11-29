@@ -30,3 +30,15 @@ Replace the placeholder with your own live tunnel origin. App mode attempts to l
 Linux menu shortcut: `python3 installers/linux/install_launcher.py`. It opens the running dashboard; it does not start the bridge.
 
 Windows/macOS instructions are experimental and require real-device validation. No dependency beyond Python standard library for the runtime itself; remote connectivity requires cloudflared.
+
+## Diagnostic commands (M04)
+
+| Command | Linux | Windows | macOS |
+| --- | --- | --- | --- |
+| kernel, python | Python stdlib / executable | Same | Same |
+| disk | Temp working-directory volume | Same | Same |
+| uptime | uptime -p (if installed) | GetTickCount64, seconds | uptime (if installed) |
+| memory | free -m (if installed) | GlobalMemoryStatusEx, bytes and load | sysctl hw.memsize (total bytes only, if installed) |
+| gpu | NVIDIA tool if present | Not advertised | Not advertised |
+
+Results have platform-specific formats. Unsupported optional commands are omitted from the MCP enum; do not assume GPU availability. No elevation or general command permission changes are included. Keep the prototype and platform_diagnostics.py together; the runtime is no longer a standalone one-file download at this development revision.

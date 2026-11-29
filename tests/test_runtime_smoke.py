@@ -89,6 +89,10 @@ class RuntimeSmokeTests(unittest.TestCase):
         status, _ = self.request("POST", "/mcp", {"jsonrpc":"2.0","id":1,"method":"initialize"}, {"Origin":"https://foreign.invalid"})
         self.assertEqual(status, 403)
 
+    def test_diagnostic_schema_matches_platform(self):
+        command_tool = next(t for t in m.TOOLS if t["name"] == "execute_command")
+        self.assertEqual(set(command_tool["inputSchema"]["properties"]["command"]["enum"]), set(m.COMMANDS))
+
     def test_review_is_default(self):
         self.assertFalse(m.full_access_active(self.s))
 

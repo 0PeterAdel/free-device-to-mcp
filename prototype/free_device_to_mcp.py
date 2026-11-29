@@ -29,14 +29,13 @@ def registration_error(p):
 
 MARKER='OKAL-M01-'+secrets.token_hex(12)
 TOOLS=[{'name':'run_probe','description':'Run a fixed local printf command, returning synthetic marker and exit code. OAuth required.', 'inputSchema':{'type':'object','properties':{},'additionalProperties':False}}, {'name':'verify_probe','description':'Verify the exact synthetic marker from run_probe using fixed local sha256sum. OAuth required.', 'inputSchema':{'type':'object','properties':{'marker':{'type':'string','pattern':'^OKAL-M01-[0-9a-f]{24}$'}},'required':['marker'],'additionalProperties':False}}]
-COMMANDS={
-    'kernel': [sys.executable,'-I','-c','import platform; print(platform.platform())'],
-    'disk': [sys.executable,'-I','-c','import shutil,pathlib; print(shutil.disk_usage(pathlib.Path.home().anchor))'],
-    'python': [sys.executable,'--version'],
-}
-if sys.platform.startswith('linux'):
-    for key, argv in {'uptime':['/usr/bin/uptime','-p'],'memory':['/usr/bin/free','-m'],'gpu':['/usr/bin/nvidia-smi','--query-gpu=name,temperature.gpu,memory.total,memory.used,utilization.gpu,driver_version','--format=csv,noheader']}.items():
-        if os.path.isfile(argv[0]): COMMANDS[key]=argv
+# Support both the documented direct-script invocation and package/test imports.
+if __name__ == '__main__' and not __package__:
+    from platform_diagnostics import build_commands
+else:
+    from prototype.platform_diagnostics import build_commands
+
+COMMANDS=build_commands()
 TOOLS.append({'name':'execute_command','description':'Execute a predefined read-only diagnostic available on this device. OAuth required.', 'inputSchema':{'type':'object','properties':{'command':{'type':'string','enum':list(COMMANDS)}},'required':['command'],'additionalProperties':False}})
 TOOLS.extend([
  {'name':'request_command','description':'Request a command on the local computer. Returns an ID. The device owner chooses Review or time-limited Full Access locally. Review requires approval; Full Access automatically runs new requests as the server user. This is not a sandbox. Use absolute executable path. Never request secrets, destructive commands, or privilege escalation.','inputSchema':{'type':'object','properties':{'argv':{'type':'array','items':{'type':'string'},'minItems':1,'maxItems':32},'cwd':{'type':'string'},'reason':{'type':'string'}},'required':['argv','reason'],'additionalProperties':False}},
