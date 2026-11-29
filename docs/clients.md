@@ -12,4 +12,4 @@ This was verified on the maintainer's account, not on ChatGPT Free. Plan availab
 ## Claude and other clients
 Target support is remote MCP Streamable HTTP with OAuth. Current experimental callbacks are ChatGPT-specific; other providers need verified callback and protocol support. Do not bypass authentication to obtain compatibility. Record actual client and plan results.
 
-Stable tunnel mode accepts an explicitly configured HTTPS DNS hostname. OAuth issuer and resource metadata use that exact origin. Clients must still reauthorize when local OAuth state is lost; no restart persistence is claimed. Only ChatGPT callback shapes are currently accepted.
+Stable tunnel mode accepts an explicitly configured HTTPS DNS hostname. OAuth issuer and resource metadata use that exact origin. On Linux/macOS in stable mode, successful client registrations are restored after restart. Tokens are not restored, so fresh pairing is required. Registrations from older builds must be recreated once; real-client reconnect remains unverified. Only ChatGPT callback shapes are currently accepted.

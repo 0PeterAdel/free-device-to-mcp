@@ -1,0 +1,88 @@
+"""Private stable-origin OAuth registration storage, never bearer credentials."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+
+MAX_BYTES = 65536
+
+
+def _valid_record(cid, record):
+    if not isinstance(cid, str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}', cid):
+        return False
+    if not isinstance(record, dict) or set(record) != {'redirect_uris','method','secret','grants'}:
+        return False
+    method, secret, uris, grants = (record[k] for k in ('method','secret','redirect_uris','grants'))
+    if method not in ('none','client_secret_post','client_secret_basic'):
+        return False
+    if method == 'none':
+        if secret is not None:
+            return False
+    elif not isinstance(secret,str) or not re.fullmatch(r'[a-f0-9]{64}',secret):
+        return False
+    if not isinstance(uris,list) or not 1 <= len(uris) <= 4 or not all(
+        isinstance(uri,str) and (uri=='https://chatgpt.com/connector_platform_oauth_redirect' or
+        re.fullmatch(r'https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]{1,160}',uri))
+        for uri in uris):
+        return False
+    return (len(set(uris))==len(uris) and isinstance(grants,list) and
+            all(isinstance(g,str) for g in grants) and 'authorization_code' in grants and
+            set(grants)<= {'authorization_code','refresh_token'} and len(set(grants))==len(grants))
+
+
+class ClientRegistry:
+    """Only records that completed code exchange are retained. Linux/macOS only."""
+    def __init__(self, origin, root=None):
+        if os.name != 'posix':
+            raise ValueError('Private POSIX storage required')
+        self.origin=origin
+        root=Path(root) if root is not None else Path.home()/'.config/free-device-to-mcp/oauth-clients'
+        root.mkdir(mode=0o700,parents=True,exist_ok=True)
+        info=root.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)&0o077:
+            raise ValueError('OAuth storage directory must be owner-only')
+        self.path=root/(hashlib.sha256(origin.encode()).hexdigest()+'.json')
+        self.clients={}
+        try:
+            fd=os.open(self.path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        except FileNotFoundError:
+            return
+        with os.fdopen(fd,'rb') as handle:
+            info=os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)&0o077:
+                raise ValueError('OAuth registration file must be owner-only')
+            raw=handle.read(MAX_BYTES+1)
+        if len(raw)>MAX_BYTES:
+            raise ValueError('OAuth registration file too large')
+        data=json.loads(raw)
+        if not isinstance(data,dict) or set(data)!={'origin','clients'} or data['origin']!=origin:
+            raise ValueError('OAuth registry origin mismatch')
+        clients=data['clients']
+        if not isinstance(clients,dict) or len(clients)>16 or not all(_valid_record(k,v) for k,v in clients.items()):
+            raise ValueError('Invalid OAuth client records')
+        self.clients=clients
+
+    def remember(self,cid,record):
+        if not _valid_record(cid,record):
+            raise ValueError('Invalid client registration')
+        updated=dict(self.clients)
+        updated[cid]=record
+        if len(updated)>16:
+            raise ValueError('OAuth registry limit reached')
+        raw=json.dumps({'origin':self.origin,'clients':updated},sort_keys=True).encode()
+        if len(raw)>MAX_BYTES:
+            raise ValueError('OAuth registry too large')
+        fd,tmp=tempfile.mkstemp(prefix='.registry-',dir=self.path.parent)
+        try:
+            with os.fdopen(fd,'wb') as handle:
+                handle.write(raw)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp,self.path)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        self.clients=updated
