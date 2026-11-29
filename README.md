@@ -1,39 +1,94 @@
 # Free Device to MCP
 
-**Turn your computer into an MCP server — without buying another AI agent.**
+**Your AI assistant. Your computer. Real execution.**
 
-A local-first bridge that lets compatible AI assistants request operations on your computer and receive real results through the Model Context Protocol (MCP).
+FreeMCP is an experimental local device bridge that connects compatible AI assistants to a computer through the Model Context Protocol (MCP). Use your existing assistant as the reasoning layer and your own machine as the execution layer, without buying a separate agent or supplying an additional model API key.
 
-> Experimental development. No stable release or public installer yet.
+[![CI](https://github.com/0PeterAdel/free-device-to-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/0PeterAdel/free-device-to-mcp/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Status](https://img.shields.io/badge/status-experimental-orange)](ROADMAP.md)
 
-## Why?
-Use your existing chat assistant as the reasoning layer and your own computer as the execution layer. No additional model API key, paid agent or hosted LLM is required by this bridge. The experimental connection uses an assigned ngrok HTTPS hostname. Client plans, availability and usage limits are controlled by their providers; **ChatGPT Free and Claude Free are not verified**.
+> Private experimental development. No stable release, public marketplace listing, or independent security certification yet.
 
-## Compatibility
-| Environment | Evidence |
-|---|---|
-| Linux (Omarchy), normal ChatGPT chat | Live M00–M03.2 proof of concept passed |
-| OAuth pairing and fixed diagnostics | Live verified |
-| General commands with local approval | M03 and M03.2 live verified on Linux |
-| Windows, macOS | Prior runtime smoke tests passed in CI; portable diagnostics and full client/app validation tracked separately |
-| Claude web, other MCP clients | Targeted, not verified |
+## What it does
+
+- Authenticated MCP over an assigned, stable ngrok HTTPS hostname.
+- Local command review by default; optional, locally confirmed, time-limited Full Access.
+- Asynchronous command jobs, live bounded output, cancellation, recent job recovery and optional request deduplication.
+- Compact Linux desktop window with Glass Light, Glass Dark and System appearance.
+- Interactive Linux setup, systemd user service, app-menu shortcut and CLI.
+- Portable read-only diagnostics on Linux, Windows and macOS.
+
+## Get started — Linux
+
+Requires Python 3.11+, a systemd user session and an ngrok account. Setup checks native desktop dependencies and can install missing packages with local consent. Run as a regular user, preferably in a dedicated test environment.
+
+```sh
+git clone https://github.com/0PeterAdel/free-device-to-mcp.git
+cd free-device-to-mcp
+./setup
+freemcp run
+freemcp app
+```
+
+The repository is private; authorized access is required to clone it. Search **Free Device to MCP** in your application menu after setup.
+
+| Command | Purpose |
+| --- | --- |
+| `freemcp run` | Start local user service |
+| `freemcp status` | Inspect service status |
+| `freemcp stop` | Stop local bridge |
+| `freemcp app` | Open desktop window |
+| `freemcp logs` | Read service logs |
+| `freemcp uninstall` | Remove managed installation |
+
+Use [the client guide](docs/clients.md) to connect your existing assistant to the assigned HTTPS hostname with /mcp appended. Complete OAuth with the one-time code shown locally. Never share that code or your ngrok credentials.
+
+For portable development mode and updates, see [installation](docs/installation.md).
 
 ## How it works
-AI assistant → HTTPS MCP endpoint → OAuth → local execution policy → OS process → bounded results.
-The local dashboard shows pairing information, approvals and execution history. General commands default to explicit local review. M03.3 also contains an experimental, locally selected, time-limited Full Access mode; this is not a sandbox or a privilege boundary. Prefer Need Review. No automatic administrative elevation is implemented.
 
-## Getting started
-The experimental runtime is [available here](prototype/free_device_to_mcp.py). See [installation](docs/installation.md), [client setup](docs/clients.md), [validation](docs/validation.md), and [security](SECURITY.md). Do not expose the dashboard through a tunnel.
+```mermaid
+flowchart LR
+    A[AI assistant] -->|HTTPS MCP| B[ngrok]
+    B --> C[OAuth and MCP runtime]
+    C --> D[Local execution policy]
+    D --> E[Bounded command jobs]
+    E --> F[Local OS]
+    G[Desktop dashboard] -->|Local review and cancellation| D
+    E -->|Status and output| C
+```
 
-## Contribute
-Code, tests, accessibility, translations, docs, and platform reports are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [ROADMAP.md](ROADMAP.md). Do not post pairing codes, tokens, personal paths or private output.
+The dashboard is loopback-only and must not be tunneled. Full Access is not a sandbox or administrator authorization; approved processes have the OS user's permissions. Need Review is recommended.
 
-Licensed under Apache-2.0.
+## Compatibility and evidence
 
-### Quick start (configured ngrok account)
+| Environment | Status |
+| --- | --- |
+| Omarchy Linux, normal ChatGPT chat | Live OAuth, diagnostics, reviewed commands and 30-second asynchronous execution verified |
+| Linux desktop setup | Installed on maintainer device; systemd installation defect corrected; latest UI and lifecycle still need full validation |
+| Windows, macOS | Portable runtime/diagnostic tests pass in CI; native installation and end-to-end provider tests pending |
+| Claude and other MCP clients | Not supported by current OAuth callback policy |
+| Free AI client tiers | **ChatGPT Free and Claude Free are not verified** |
 
-Run `python3 start.py` from the repository root. The launcher reuses a matching local tunnel or starts one and opens the dashboard. See installation documentation for prerequisites and session expiry limitations.
+The latest runtime regression run passed six CI jobs across Python 3.11/3.13 and three operating systems. Linux ran 53 tests, including an actual command exceeding the old 20-second limit. See [validation evidence](docs/validation.md).
 
-### Linux desktop setup (experimental)
+The bridge does not require a separate paid model API. ngrok and client plans, eligibility and usage limits remain subject to their providers.
 
-Run `./setup` as a regular user, then `freemcp run`, `freemcp status`, `freemcp stop` or search Free Device to MCP in your application menu. Native GTK/WebKitGTK shell and systemd user service are Linux-only. No automatic startup or automatic elevation. See installation guide.
+## Documentation
+
+| Guide | Contents |
+| --- | --- |
+| [Installation](docs/installation.md) | Setup, CLI, updates, settings and reconnect |
+| [Client setup](docs/clients.md) | OAuth and supported providers |
+| [Execution guide](docs/execution.md) | Jobs, timeouts, live output and recovery |
+| [Desktop](docs/desktop-discovery.md) | App discovery and native shell |
+| [Validation](docs/validation.md) | Real-device and CI evidence |
+| [Security](SECURITY.md) | Threat boundaries and release gates |
+| [Roadmap](ROADMAP.md) | Current progress and remaining work |
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md), [GOVERNANCE.md](GOVERNANCE.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Report security issues privately as described in [SECURITY.md](SECURITY.md). Do not publish private command output, pairing codes, tokens or device identifiers.
+
+Licensed under [Apache-2.0](LICENSE).
