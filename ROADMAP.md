@@ -13,7 +13,7 @@ Experimental development; private repository. Milestones describe evidence and s
 | Reliable jobs | CI and 30-second live regression passed | #28 |
 | Windows/macOS native packaging | Pending | #9 |
 | Durable OAuth and restart recovery | Partial; client registration retained on POSIX only | #14 |
-| Transport termination investigation | Open; longer execution alone does not prove resolution | Follow-up tracker |
+| Transport termination investigation | Open; longer execution alone does not prove resolution | [#30](https://github.com/0PeterAdel/free-device-to-mcp/issues/30) |
 | Independent security review | Pending | Release gate |
 | Public beta / stable release | Blocked on release gates | No release yet |
 
