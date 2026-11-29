@@ -10,3 +10,5 @@
 - M09: stable release after verified gates.
 
 Track work in issues and require reproducible evidence for completion.
+
+- Connectivity follow-up: persistent hostname support, then separately review durable OAuth registrations, revocation, token storage, session expiry and opt-in service lifecycle. Never restore Full Access across restarts.

@@ -178,6 +178,68 @@ def dispatch(m,s):
     else: return err(-32601,'Method not found')
     return {'jsonrpc':'2.0','id':mid,'result':result}
 
+def public_origin(value, mode='quick'):
+    """Validate a configured HTTPS origin; never derive it from incoming headers."""
+    if not isinstance(value,str) or mode not in ('quick','stable'):
+        raise ValueError('Choose a valid tunnel mode.')
+    base=value.removesuffix('/')
+    if mode=='quick':
+        if not re.fullmatch(r'https://[a-z0-9-]+\.trycloudflare\.com',base):
+            raise ValueError('Use the exact HTTPS Quick Tunnel origin (without /mcp).')
+        return base
+    label=r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+    if not re.fullmatch(r'https://'+label+r'(?:\.'+label+r')*\.[a-z][a-z0-9-]{0,62}',base):
+        raise ValueError('Stable mode requires an exact HTTPS DNS hostname (no path, port, or credentials).')
+    host=base[8:]
+    if len(host)>253 or host.endswith(('.localhost','.local','.internal','.test','.invalid','.example','.trycloudflare.com')) or host=='trycloudflare.com':
+        raise ValueError('Use an owner-controlled public DNS hostname, not a temporary or local hostname.')
+    return base
+
+
+AUTH_CSS = r'''
+*{box-sizing:border-box}
+:root{color-scheme:light;--canvas:#f4f7fa;--surface:#fff;--ink:#192d3b;--muted:#536777;--line:#dce5e9;--inset:#f1f7f4;--green:#176343;--button:#176343;--button-text:#fff;--focus:#247b59}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--canvas:#18211f;--surface:#222e2a;--ink:#edf5f1;--muted:#b8cbc2;--line:#41544b;--inset:#293d34;--green:#9be5bb;--button:#9be5bb;--button-text:#142b20;--focus:#9be5bb}}
+body{margin:0;background:var(--canvas);color:var(--ink);font:14px/1.55 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px 16px}
+main{width:100%;max-width:440px}
+.card{padding:28px;background:var(--surface);border:1px solid var(--line);border-radius:18px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:650;font-size:14px}.brand img{border-radius:9px;flex:none}
+.eyebrow{display:flex;gap:6px;align-items:center;color:var(--green);font-size:12px;font-weight:650;margin:24px 0 8px}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--green)}
+h1{margin:0 0 8px;font-size:25px;line-height:1.2;letter-spacing:-.6px}
+p{margin:0;color:var(--muted)}.permissions{background:var(--inset);border:1px solid var(--line);border-radius:10px;padding:12px;margin:18px 0;font-size:13px}
+.permissions strong{display:block;margin-bottom:5px}.permissions ul{margin:0;padding-left:18px;color:var(--muted)}
+label{display:block;margin:16px 0 6px;font-weight:650}
+input,button{font:inherit;width:100%;min-height:44px;border-radius:8px}
+input{border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:10px 12px;font-family:ui-monospace,monospace}
+input:focus-visible,button:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+.hint{font-size:12px;margin:7px 0 16px}
+button{border:1px solid transparent;background:var(--button);color:var(--button-text);font-weight:650;cursor:pointer;padding:10px}
+button:hover{filter:brightness(.94)}footer{text-align:center;font-size:11px;color:var(--muted);margin-top:14px}
+@media(max-width:390px){.card{padding:20px}h1{font-size:23px}}
+'''
+
+
+def pairing_page(nonce):
+    return ('''<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Link your device · Free Device to MCP</title>
+<link rel="icon" type="image/png" href="/icon.png"><link rel="stylesheet" href="/auth.css"></head>
+<body><main><section class="card" aria-labelledby="title">
+<div class="brand"><img src="/icon.png" width="36" height="36" alt=""><span>Free Device to MCP</span></div>
+<div class="eyebrow"><span class="dot" aria-hidden="true"></span>OAuth · PKCE authorization</div>
+<h1 id="title">Link your device</h1>
+<p>Authorize ChatGPT to connect to your local device bridge.</p>
+<section class="permissions" aria-label="Requested permissions"><strong>What this connection allows</strong><ul>
+<li>Read-only predefined diagnostics</li><li>Individual command requests under your local access settings</li>
+<li>Need Review by default; time-limited Full Access only when locally enabled</li><li>No automatic administrator elevation</li></ul></section>
+<form method="post" action="/approve"><input type="hidden" name="nonce" value="'''
+    +html.escape(nonce,quote=True)+'''"><label for="pair">One-time pairing code</label>
+<input id="pair" name="pair" type="password" required autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="pair-help">
+<p class="hint" id="pair-help">Copy the code from your local dashboard. Never use your operating system password.</p>
+<button type="submit">Authorize device</button></form></section>
+<footer>Local execution · You control access</footer></main></body></html>''')
+
+
 class Handler(BaseHTTPRequestHandler):
     def setup(self): super().setup(); self.connection.settimeout(5)
     def log_message(self,*args): pass
@@ -185,7 +247,9 @@ class Handler(BaseHTTPRequestHandler):
         data=b'' if obj is None else (obj.encode() if page else json.dumps(obj).encode())
         self.send_response(status)
         self.send_header('Cache-Control','no-store'); self.send_header('Referrer-Policy','strict-origin' if page else 'no-referrer'); self.send_header('X-Content-Type-Options','nosniff')
-        self.send_header('Content-Security-Policy',"default-src 'none'; form-action 'self' https://chatgpt.com; frame-ancestors 'none'; base-uri 'none'")
+        policy="default-src 'none'; form-action 'self' https://chatgpt.com; frame-ancestors 'none'; base-uri 'none'"
+        if page: policy+="; style-src 'self'; img-src 'self'"
+        self.send_header('Content-Security-Policy',policy)
         if data: self.send_header('Content-Type','text/html; charset=utf-8' if page else 'application/json')
         for k,v in (headers or {}).items(): self.send_header(k,v)
         self.send_header('Content-Length',str(len(data))); self.end_headers()
@@ -215,6 +279,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.log_route(); u=urlsplit(self.path); s=self.server
         if u.path in ('/icon.png','/favicon.ico'): serve_icon(self); return
+        if u.path=='/auth.css':
+            raw=AUTH_CSS.encode()
+            self.send_response(200); self.send_header('Content-Type','text/css; charset=utf-8')
+            self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Cache-Control','no-store')
+            self.send_header('Content-Length',str(len(raw))); self.end_headers(); self.wfile.write(raw); return
         if u.path in ('/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'):
             self.send(200,{'resource':s.resource,'authorization_servers':[s.base],'scopes_supported':[SCOPE],'bearer_methods_supported':['header']}); return
         if u.path=='/.well-known/oauth-authorization-server':
@@ -237,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(s.pending)>=32 or s.pair_used:
             print('[AUTH] Authorization rejected: pairing already used or pending limit',flush=True); self.error('access_denied',403); return
         nonce=secret(); s.pending[nonce]=(p,time.monotonic()+300)
-        page='<!doctype html><meta charset="utf-8"><title>Free Device to MCP M03.3</title><h1>Free Device to MCP M03.3 — Link device</h1><p>Allow fixed diagnostics and requests for individual commands. Review is the default. The owner can explicitly enable time-limited Full Access in the local dashboard. No automatic elevation.</p><p>Enter the one-time pairing code shown on your local dashboard. Do not use your Linux password.</p><form method="post" action="/approve"><input type="hidden" name="nonce" value="'+html.escape(nonce,quote=True)+'"><label>Pairing code <input name="pair" type="password" required autocomplete="off"></label><button>Authorize</button></form>'
+        page=pairing_page(nonce)
         self.send(200,page,page=True)
     def do_DELETE(self):
         if self.path=='/mcp' and self.transport_ok(): self.send(405,headers={'Allow':'POST'})
@@ -501,9 +570,9 @@ if __name__=='__main__':
     if os.name=='nt':
         import ctypes
         if ctypes.windll.shell32.IsUserAnAdmin(): raise SystemExit('Do not run as administrator.')
-    p=argparse.ArgumentParser(); p.add_argument('--public-url',required=True); p.add_argument('--port',type=int,default=8769); p.add_argument('--dashboard-port',type=int,default=8770); p.add_argument('--minutes',type=int,default=60,choices=range(1,61)); p.add_argument('--app',action='store_true',help='Open dashboard in a Chromium app window, with browser fallback'); a=p.parse_args()
-    base=a.public_url.rstrip('/')
-    if not re.fullmatch(r'https://[a-z0-9-]+\.trycloudflare\.com',base): raise SystemExit('Use the exact HTTPS Quick Tunnel origin (without /mcp).')
+    p=argparse.ArgumentParser(); p.add_argument('--public-url',required=True); p.add_argument('--tunnel-mode',choices=('quick','stable'),default='quick',help='Stable: explicitly configured owner-controlled HTTPS DNS hostname'); p.add_argument('--port',type=int,default=8769); p.add_argument('--dashboard-port',type=int,default=8770); p.add_argument('--minutes',type=int,default=60,choices=range(1,61)); p.add_argument('--app',action='store_true',help='Open dashboard in a Chromium app window, with browser fallback'); a=p.parse_args()
+    try: base=public_origin(a.public_url,a.tunnel_mode)
+    except ValueError as e: p.error(str(e))
     if not 1024<=a.port<=65535 or not 1024<=a.dashboard_port<=65535 or a.port==a.dashboard_port: raise SystemExit('Choose distinct unprivileged ports.')
     pair=secrets.token_hex(16)
     with HTTPServer(('127.0.0.1',a.port),Handler) as s, HTTPServer(('127.0.0.1',a.dashboard_port),Dashboard) as ui:
