@@ -3,7 +3,7 @@
 ## ChatGPT normal chat — experimental verified flow
 1. Launch the prototype and temporary HTTPS tunnel to the MCP port.
 2. In ChatGPT Plugins add a custom MCP server.
-3. Paste the HTTPS origin with /mcp appended. Choose OAuth or no authentication, DCR and scope probe where available. The server still requires OAuth for tool calls.
+3. Paste the HTTPS origin with /mcp appended. Configure OAuth with dynamic client registration (DCR) and scope probe where supported. Tool execution requires an authenticated token; do not bypass authentication.
 4. Verify the authorization page origin and enter the one-time pairing code displayed locally. Never share the code.
 5. Select the plugin in chat; run probe and dependent verification, compare the local history.
 

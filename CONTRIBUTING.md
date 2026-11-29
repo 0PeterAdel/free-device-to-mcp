@@ -13,7 +13,7 @@ Everyone is welcome, including first-time contributors and non-code contributors
 No direct pushes to main, self-approval, force pushes, secrets or fabricated test results. GitHub Issues is the tracker. A solo-maintainer exception requires an explicit documented decision, not fabricated approval.
 
 ## Development and testing
-Python 3.11+ is the planned minimum. Use a dedicated regular user and synthetic fixtures. Once runtime migration lands, run python -m unittest discover -s tests -v. Never expose the dashboard or an unauthenticated shell. Stop the temporary tunnel after testing.
+Python 3.11+ is the planned minimum. Use a dedicated regular user and synthetic fixtures. Run `python -m unittest discover -s tests -v` from the repository root. Smoke tests use loopback only, synthetic data and fixed diagnostics. Never expose the dashboard or an unauthenticated shell. Stop the temporary tunnel after testing.
 
 ## Platform reports
 Include OS/version, architecture, Python version, AI client and plan, steps, expected and actual behavior, sanitized evidence. State what was not tested. Security reports go through SECURITY.md.

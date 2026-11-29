@@ -27,4 +27,4 @@ The M03.3 experimental build advertises its original 128x128 PNG in serverInfo.i
 - Test narrow widths, keyboard navigation, light/dark contrast, and all access controls.
 - Preserve existing authentication and execution policy.
 
-M03.3 prototype was built separately; runtime migration is pending. HTTP icon and metadata checks passed locally. Browser rendering could not be verified in the execution environment; real device and provider display validation are outstanding.
+M03.3 prototype is tracked under prototype/free_device_to_mcp.py. HTTP icon and metadata checks passed locally. Browser rendering could not be verified in the execution environment; real device and provider display validation are outstanding.

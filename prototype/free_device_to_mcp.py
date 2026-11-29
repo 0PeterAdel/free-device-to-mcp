@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+"""M03 authenticated diagnostics and locally approved commands and loopback-only dashboard. Experimental; not production auth."""
+import sys, platform, shutil, tempfile, signal, webbrowser
+import argparse, base64, hashlib, hmac, html, json, os, re, secrets, subprocess, time, threading
+from datetime import datetime, timezone
+from collections import deque
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlsplit, parse_qs, urlencode
+
+ICON_PNG=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAADl0lEQVR4nO2dzXHUQBBG25TvRGHygGQoyIETOdhFMiYPEwURwGlrvfpbjab/Rv3eccsrrfS97hmN5F0RAAAoyoPXjj5/e/vnta8z8Pvlk0s2ZjshcF2shFDfKMHboi2C2sYI3hctEbo3QvCx9IrwoefNhB9PbwaHBSD8PPRk0dw+CD43rUNCUwcg/Py0ZrRbAMIfh5asuiaBMD67BKD6x2NvZncFIPxx2ZPdpgCEPz73MmQOUJxVAaj+87CVJR2gOIsCUP3nYy3TR+8PAut8/fF39tqvnx9N9zlbN6b6/VkKfoqWCNN7BXSAQPYEP/1b7Y7AJLA4CBBES/VrvG+NGwEY/8/PNGM6QAC9VazZBRCgOAhQHAQoTvg6wOvzU/RHMOfL9z/RH2GVsA7w+vxUIvwlehdzNBeD3AWoGHzm43UVIPOJ8OZoFQ+7FFw9/KzH7zIJvHfwmSdJllyq2fNu4JTQq4CqwU/ZEsH6eQBzAdaqn/DnWIe9RMhlIOHnwVSArBMfuOLeAaj+diwLKXwpGOZ4dk5uBhUHAYqDAMVBgOKkFYBLSB9SCnAJHwnsSSfANHQksCWdAEsLRUhgRzoBRJDAk5QCiCCBF2kFEEECD1ILIIIE1qQXQAQJLBlCABEksGIYAUSQwIKhBBBBAm2GE0CEp4o0GVIAKl6P4QRYCp+OcJyhBCB8fYYRgPBtGEIAwrcjvQCEb0tqAQjfnrQCEL4PKf8zyCJ8rbWDs0mYrgNQ+b6kE2AaNuHbkk4AkWvohG9PSgFECN+LlJNACxBqmbQdAHxAgOIgQHEQoDgIUJyQbwuHdbzPj6kAXHrpYHkeQ4YAusAyEefFXIA1e5HglqjvVA5dCbwcdOWhIroQbn5J2vKXQ6MPdESsCuP9L4i7zQEqV/kRvM6X6yQQCfbheZ7c5wCXg2NImBNRIGGTQES4EtkZw58HYFiIhXsBxUGA4iBAcRCgOAhQHAQoDgIUJ3wd4CgZF5BGXNOgAxQHAYqDAMVBgOI8TF+wfCoI4nn/NJAIHaA8CFAcBCjOTIDpGAHnYSlbOkBxFgWgC5yPtUzpAMVZFYAucB62sqQDFGdTALrA+NzL8G4HQIJx2ZPdriEACcZjb2bMAYqzWwC6wDi0ZNXUAZAgP60ZHQ6U5wZycbQ4D88B6AZ56MmiaxKIBPH0ZqAWIEOCL1rFp17BiGCLdtc1a+GIoIvVcOs2hiNEG8yvAADAmP9ZOz3T6+Rn9AAAAABJRU5ErkJggg==')
+
+def serve_icon(handler):
+    handler.send_response(200); handler.send_header('Content-Type','image/png'); handler.send_header('Content-Length',str(len(ICON_PNG))); handler.send_header('X-Content-Type-Options','nosniff'); handler.send_header('Cache-Control','public, max-age=3600'); handler.end_headers(); handler.wfile.write(ICON_PNG)
+
+PROTOCOLS={'2025-03-26','2025-06-18','2025-11-25'}
+SCOPE='probe'; REDIRECT='https://chatgpt.com/connector_platform_oauth_redirect'
+def redirect_ok(uri):
+    # Disposable lab: only the two documented ChatGPT callback shapes.
+    return isinstance(uri,str) and (uri==REDIRECT or re.fullmatch(r'https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]{1,160}',uri) is not None)
+def registration_error(p):
+    uris=p.get('redirect_uris'); method=p.get('token_endpoint_auth_method','client_secret_basic')
+    grants=p.get('grant_types',['authorization_code']); responses=p.get('response_types',['code'])
+    if not isinstance(uris,list) or not 1<=len(uris)<=4 or not all(redirect_ok(u) for u in uris) or len(set(uris))!=len(uris): return 'redirect_uris'
+    if method not in ('none','client_secret_post','client_secret_basic'): return 'token_endpoint_auth_method'
+    if not isinstance(grants,list) or not all(isinstance(g,str) for g in grants) or len(grants)!=len(set(grants)) or 'authorization_code' not in grants or not set(grants)<= {'authorization_code','refresh_token'}: return 'grant_types'
+    if responses!=['code']: return 'response_types'
+    if p.get('scope',SCOPE)!=SCOPE: return 'scope'
+    return None
+
+MARKER='OKAL-M01-'+secrets.token_hex(12)
+TOOLS=[{'name':'run_probe','description':'Run a fixed local printf command, returning synthetic marker and exit code. OAuth required.', 'inputSchema':{'type':'object','properties':{},'additionalProperties':False}}, {'name':'verify_probe','description':'Verify the exact synthetic marker from run_probe using fixed local sha256sum. OAuth required.', 'inputSchema':{'type':'object','properties':{'marker':{'type':'string','pattern':'^OKAL-M01-[0-9a-f]{24}$'}},'required':['marker'],'additionalProperties':False}}]
+COMMANDS={
+    'kernel': [sys.executable,'-I','-c','import platform; print(platform.platform())'],
+    'disk': [sys.executable,'-I','-c','import shutil,pathlib; print(shutil.disk_usage(pathlib.Path.home().anchor))'],
+    'python': [sys.executable,'--version'],
+}
+if sys.platform.startswith('linux'):
+    for key, argv in {'uptime':['/usr/bin/uptime','-p'],'memory':['/usr/bin/free','-m'],'gpu':['/usr/bin/nvidia-smi','--query-gpu=name,temperature.gpu,memory.total,memory.used,utilization.gpu,driver_version','--format=csv,noheader']}.items():
+        if os.path.isfile(argv[0]): COMMANDS[key]=argv
+TOOLS.append({'name':'execute_command','description':'Execute a predefined read-only diagnostic available on this device. OAuth required.', 'inputSchema':{'type':'object','properties':{'command':{'type':'string','enum':list(COMMANDS)}},'required':['command'],'additionalProperties':False}})
+TOOLS.extend([
+ {'name':'request_command','description':'Request a command on the local computer. Returns an ID. The device owner chooses Review or time-limited Full Access locally. Review requires approval; Full Access automatically runs new requests as the server user. This is not a sandbox. Use absolute executable path. Never request secrets, destructive commands, or privilege escalation.','inputSchema':{'type':'object','properties':{'argv':{'type':'array','items':{'type':'string'},'minItems':1,'maxItems':32},'cwd':{'type':'string'},'reason':{'type':'string'}},'required':['argv','reason'],'additionalProperties':False}},
+ {'name':'command_status','description':'Read the status and bounded output of a requested command.','inputSchema':{'type':'object','properties':{'id':{'type':'string'}},'required':['id'],'additionalProperties':False}}
+])
+for t in TOOLS:
+    t.update(annotations={'readOnlyHint':True,'destructiveHint':False,'openWorldHint':False},securitySchemes=[{'type':'oauth2','scopes':[SCOPE]}],_meta={'securitySchemes':[{'type':'oauth2','scopes':[SCOPE]}]})
+
+for t in TOOLS:
+    if t['name']=='request_command': t['annotations']={'readOnlyHint':False,'destructiveHint':True,'openWorldHint':True}
+
+def queue_command(s,a):
+    argv=a.get('argv'); reason=a.get('reason'); cwd=a.get('cwd',os.path.expanduser('~'))
+    if not isinstance(argv,list) or not 1<=len(argv)<=32 or any(not isinstance(x,str) or not x or len(x)>2048 or '\x00' in x or any(ord(c)<32 for c in x) for x in argv): raise ValueError('Invalid argv')
+    if not isinstance(reason,str) or not 1<=len(reason)<=500 or not isinstance(cwd,str) or not os.path.isabs(cwd) or not os.path.isdir(cwd): raise ValueError('Invalid reason or cwd')
+    if not os.path.isabs(argv[0]) or not os.path.isfile(argv[0]): raise ValueError('Use an existing absolute executable path')
+    if os.name=='nt' and not argv[0].lower().endswith('.exe'): raise ValueError('Windows preview accepts native .exe files only')
+    # No built-in elevation; do not accept common elevation launchers.
+    if os.path.basename(argv[0]).lower() in ('sudo','su','doas','pkexec','runas','runas.exe'): raise ValueError('Elevation is unavailable')
+    with s.jobs_lock:
+        if len(s.jobs)>=32: raise ValueError('Session job limit reached')
+        if full_access_active(s) and any(j['status']=='running' for j in s.jobs.values()): raise ValueError('Full Access busy; retry after command_status completes')
+        jid=secrets.token_hex(12); s.jobs[jid]={'id':jid,'argv':list(argv),'cwd':cwd,'reason':reason,'status':'awaiting approval','created':stamp(),'expires':min(s.deadline,time.monotonic()+300)}
+        auto=full_access_active(s) and not any(j['status']=='running' for j in s.jobs.values())
+        if auto:
+            s.jobs[jid].update(status='running',approval='full_access')
+    if auto:
+        audit(s,kind='execution',tool='request_command',run_id=jid,command=argv,status='running',detail='Full Access: automatic execution')
+        threading.Thread(target=run_job,args=(s,jid),daemon=True).start()
+        return {'id':jid,'status':'running','message':'Full Access active; command started. Call command_status for output.'}
+    return {'id':jid,'status':'awaiting approval','message':'Ask the device owner to review the exact command in the local dashboard, then call command_status.'}
+
+
+def full_access_active(s):
+    now=time.monotonic()
+    return now<min(getattr(s,'full_until',0),s.deadline) and any(t['exp']>now for t in list(s.tokens.values()))
+
+
+def job_status(s,jid):
+    with s.jobs_lock:
+        j=s.jobs.get(jid)
+        if not j: raise ValueError('Unknown command ID')
+        if j['status']=='awaiting approval' and time.monotonic()>=j['expires']: j['status']='expired'
+        return {k:v for k,v in j.items() if k!='expires'}
+
+def run_job(s,jid):
+    with s.jobs_lock:
+        j=s.jobs[jid]; argv=j['argv'][:]; cwd=j['cwd']
+    started=time.monotonic(); result={}
+    try:
+        if started>=s.deadline: raise ValueError('Session expired')
+        if j.get('approval')=='full_access' and not full_access_active(s): raise ValueError('Full Access ended before execution')
+        # Owner-approved executable only; no implicit shell. Drain output with a fixed in-memory cap.
+        proc=subprocess.Popen(argv,cwd=cwd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,shell=False, env={k:v for k,v in os.environ.items() if k in ('SYSTEMROOT','WINDIR','PATH','LANG','LC_ALL','TEMP','TMP')}, start_new_session=os.name=='posix')
+        buffers=[bytearray(),bytearray()]; truncated=[False,False]
+        def drain(stream,i):
+            try:
+                while True:
+                    b=stream.read(4096)
+                    if not b: break
+                    room=8192-len(buffers[i]); buffers[i].extend(b[:room]); truncated[i]|=len(b)>room
+            finally: stream.close()
+        readers=[threading.Thread(target=drain,args=(st,i),daemon=True) for i,st in enumerate((proc.stdout,proc.stderr))]
+        for t in readers:t.start()
+        try: proc.wait(timeout=max(0.1,min(20,s.deadline-time.monotonic())))
+        except subprocess.TimeoutExpired:
+            if os.name=='posix':
+                try: os.killpg(proc.pid,signal.SIGKILL)
+                except ProcessLookupError: pass
+            else: proc.kill()
+            proc.wait(); result['timed_out']=True
+        for t in readers:t.join(timeout=1)
+        result.update(stdout=buffers[0].decode(errors='replace'),stderr=buffers[1].decode(errors='replace'),exit_code=proc.returncode,truncated=any(truncated))
+    except (OSError,ValueError) as e: result.update(stdout='',stderr=str(e),exit_code=None)
+    result['duration_ms']=round((time.monotonic()-started)*1000)
+    with s.jobs_lock: s.jobs[jid].update(result,status='success' if result.get('exit_code')==0 else 'failed',finished=stamp())
+    audit(s,kind='execution',tool='request_command',run_id=jid,command=argv,status=s.jobs[jid]['status'],**result)
+
+def digest(s): return hashlib.sha256(s.encode()).hexdigest()
+def challenge(s): return base64.urlsafe_b64encode(hashlib.sha256(s.encode()).digest()).decode().rstrip('=')
+def secret(): return secrets.token_urlsafe(32)
+def form(data):
+    d=parse_qs(data,keep_blank_values=True,max_num_fields=32,strict_parsing=False)
+    if any(len(v)!=1 for v in d.values()): raise ValueError('duplicate parameters')
+    return {k:v[0] for k,v in d.items()}
+
+def stamp(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
+def audit(s, **event):
+    with s.audit_lock:
+        s.audit_seq += 1
+        s.audit.append({'id':s.audit_seq,'time':stamp(),**event})
+        if event.get('kind')=='execution' and event.get('status') in ('success','failed'): s.completed += 1
+
+def dispatch(m,s):
+    mid=m.get('id') if isinstance(m,dict) else None
+    def err(c,s): return {'jsonrpc':'2.0','id':mid,'error':{'code':c,'message':s}}
+    if not isinstance(m,dict) or m.get('jsonrpc')!='2.0' or not isinstance(m.get('method'),str): return err(-32600,'Invalid request')
+    if 'id' not in m: return None
+    p=m.get('params',{}); method=m['method']
+    if not isinstance(p,dict): return err(-32602,'Invalid params')
+    if method=='initialize':
+        v=p.get('protocolVersion'); result={'protocolVersion':v if isinstance(v,str) and v in PROTOCOLS else '2025-11-25','capabilities':{'tools':{}},'serverInfo':{'name':'free-device-to-mcp','version':'0.3.3'}}
+        if result['protocolVersion']=='2025-11-25':
+            result['serverInfo'].update(title='Free Device to MCP',icons=[{'src':s.base+'/icon.png','mimeType':'image/png','sizes':['128x128']}])
+    elif method=='ping': result={}
+    elif method=='tools/list': result={'tools':TOOLS}
+    elif method=='tools/call':
+        n=p.get('name'); a=p.get('arguments',{})
+        if n in ('request_command','command_status'):
+            try:
+                if not isinstance(a,dict): raise ValueError('Invalid arguments')
+                if n=='request_command':
+                    if not set(a)<= {'argv','cwd','reason'}: raise ValueError('Invalid arguments')
+                    o=queue_command(s,a)
+                else:
+                    if set(a)!={'id'} or not isinstance(a['id'],str): raise ValueError('Invalid ID')
+                    o=job_status(s,a['id'])
+                result={'content':[{'type':'text','text':json.dumps(o)}],'isError':False}
+            except ValueError as e: result={'content':[{'type':'text','text':str(e)}],'isError':True}
+            return {'jsonrpc':'2.0','id':mid,'result':result}
+        if n=='run_probe'  and a=={}: cmd=[sys.executable,'-I','-c','import sys; print(sys.argv[1],end="")',MARKER]; stdin=''
+        elif n=='verify_probe' and a=={'marker':MARKER}: cmd=[sys.executable,'-I','-c','import sys,hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())']; stdin=MARKER
+        elif n=='execute_command' and isinstance(a,dict) and set(a)=={'command'} and isinstance(a['command'],str) and a['command'] in COMMANDS: cmd=COMMANDS[a['command']]; stdin=''
+        else:
+            audit(s,kind='execution',tool='unknown or invalid',status='denied',detail='Invalid tool or arguments')
+            return err(-32602,'Unknown tool or invalid arguments')
+        started=time.monotonic()
+        event_id=secrets.token_hex(6)
+        audit(s,kind='execution',tool=n,command=cmd,run_id=event_id,status='running')
+        try:
+            r=subprocess.run(cmd,input=stdin,text=True,errors='replace',capture_output=True,timeout=5,cwd=tempfile.gettempdir(),env={k:v for k,v in os.environ.items() if k in ('SYSTEMROOT','WINDIR','PATH','LANG','LC_ALL')},check=False)
+            outcome={'tool':n,'command':cmd,'stdout':r.stdout[:8192],'stderr':r.stderr[:8192],'exit_code':r.returncode,'duration_ms':round((time.monotonic()-started)*1000),'truncated':len(r.stdout)>8192 or len(r.stderr)>8192}
+        except subprocess.TimeoutExpired:
+            outcome={'tool':n,'command':cmd,'stdout':'','stderr':'Diagnostic timed out','exit_code':None,'duration_ms':round((time.monotonic()-started)*1000)}
+        except OSError:
+            outcome={'tool':n,'command':cmd,'stdout':'','stderr':'Diagnostic unavailable on this device','exit_code':None,'duration_ms':round((time.monotonic()-started)*1000)}
+        audit(s,kind='execution',run_id=event_id,status='success' if outcome['exit_code']==0 else 'failed',**outcome)
+        result={'content':[{'type':'text','text':json.dumps(outcome)}],'isError':outcome['exit_code']!=0}
+        print(f"[AUTH TOOL] {n} exit_code={outcome['exit_code']} duration_ms={outcome['duration_ms']}",flush=True)
+    else: return err(-32601,'Method not found')
+    return {'jsonrpc':'2.0','id':mid,'result':result}
+
+class Handler(BaseHTTPRequestHandler):
+    def setup(self): super().setup(); self.connection.settimeout(5)
+    def log_message(self,*args): pass
+    def send(self,status,obj=None,headers=None,page=False):
+        data=b'' if obj is None else (obj.encode() if page else json.dumps(obj).encode())
+        self.send_response(status)
+        self.send_header('Cache-Control','no-store'); self.send_header('Referrer-Policy','strict-origin' if page else 'no-referrer'); self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Content-Security-Policy',"default-src 'none'; form-action 'self' https://chatgpt.com; frame-ancestors 'none'; base-uri 'none'")
+        if data: self.send_header('Content-Type','text/html; charset=utf-8' if page else 'application/json')
+        for k,v in (headers or {}).items(): self.send_header(k,v)
+        self.send_header('Content-Length',str(len(data))); self.end_headers()
+        if data: self.wfile.write(data)
+    def error(self,code='invalid_request',status=400): self.send(status,{'error':code})
+    def read(self,ctype):
+        if self.headers.get('Transfer-Encoding') or self.headers.get_content_type()!=ctype: raise ValueError('type')
+        n=int(self.headers.get('Content-Length','-1'))
+        if not 0<n<=16384: raise ValueError('size')
+        raw=self.rfile.read(n).decode(); return json.loads(raw) if ctype=='application/json' else form(raw)
+    def token_valid(self):
+        s=self.server
+        h=self.headers.get('Authorization',''); token=h[7:] if h.startswith('Bearer ') else ''
+        record=s.tokens.get(digest(token)) if token else None
+        return bool(record and record['exp']>time.monotonic() and record['resource']==s.resource and record['scope']==SCOPE)
+    def challenge_header(self):
+        return f'Bearer resource_metadata="{self.server.base}/.well-known/oauth-protected-resource", scope="{SCOPE}", error_description="OAuth login required"'
+    def transport_ok(self):
+        if self.headers.get('Origin') not in (None,self.server.base): self.send(403); return False
+        v=self.headers.get('MCP-Protocol-Version')
+        if v and v not in PROTOCOLS: self.send(400); return False
+        return True
+    def log_route(self):
+        path=urlsplit(self.path).path
+        if path in ('/mcp','/authorize','/approve','/token','/register','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp','/.well-known/oauth-authorization-server','/.well-known/openid-configuration'):
+            print(f'[HTTP] {self.command} {path}',flush=True)
+    def do_GET(self):
+        self.log_route(); u=urlsplit(self.path); s=self.server
+        if u.path in ('/icon.png','/favicon.ico'): serve_icon(self); return
+        if u.path in ('/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'):
+            self.send(200,{'resource':s.resource,'authorization_servers':[s.base],'scopes_supported':[SCOPE],'bearer_methods_supported':['header']}); return
+        if u.path=='/.well-known/oauth-authorization-server':
+            self.send(200,{'issuer':s.base,'authorization_endpoint':s.base+'/authorize','token_endpoint':s.base+'/token','registration_endpoint':s.base+'/register','client_id_metadata_document_supported':False,'response_types_supported':['code'],'grant_types_supported':['authorization_code','refresh_token'],'token_endpoint_auth_methods_supported':['none','client_secret_post','client_secret_basic'],'code_challenge_methods_supported':['S256'],'scopes_supported':[SCOPE],'authorization_response_iss_parameter_supported':True}); return
+        if u.path=='/mcp':
+            if self.transport_ok(): self.send(405,headers={'Allow':'POST'})
+            return
+        if u.path!='/authorize': self.send(404); return
+        try: p=form(u.query)
+        except ValueError: self.error(); return
+        client=s.clients.get(p.get('client_id','')); redirect=p.get('redirect_uri','')
+        if not client or redirect not in client['redirect_uris']:
+            print('[AUTH] Authorization rejected: client_id or redirect_uri',flush=True); self.error(); return
+        checks={'response_type':p.get('response_type')=='code','resource':p.get('resource')==s.resource,'scope':p.get('scope',SCOPE)==SCOPE,'code_challenge_method':p.get('code_challenge_method')=='S256','code_challenge':bool(re.fullmatch(r'[A-Za-z0-9_-]{43}',p.get('code_challenge',''))),'state':bool(p.get('state'))}
+        failed=[k for k,v in checks.items() if not v]
+        if failed:
+            print('[AUTH] Authorization rejected: fields='+','.join(failed),flush=True)
+            self.send(303,headers={'Location':redirect+'?'+urlencode({'error':'invalid_request','state':p.get('state',''),'iss':s.base})}); return
+        s.pending={k:v for k,v in s.pending.items() if v[1]>time.monotonic()}
+        if len(s.pending)>=32 or s.pair_used:
+            print('[AUTH] Authorization rejected: pairing already used or pending limit',flush=True); self.error('access_denied',403); return
+        nonce=secret(); s.pending[nonce]=(p,time.monotonic()+300)
+        page='<!doctype html><meta charset="utf-8"><title>Free Device to MCP M03.3</title><h1>Free Device to MCP M03.3 — Link device</h1><p>Allow fixed diagnostics and requests for individual commands. Review is the default. The owner can explicitly enable time-limited Full Access in the local dashboard. No automatic elevation.</p><p>Enter the one-time pairing code shown on your local dashboard. Do not use your Linux password.</p><form method="post" action="/approve"><input type="hidden" name="nonce" value="'+html.escape(nonce,quote=True)+'"><label>Pairing code <input name="pair" type="password" required autocomplete="off"></label><button>Authorize</button></form>'
+        self.send(200,page,page=True)
+    def do_DELETE(self):
+        if self.path=='/mcp' and self.transport_ok(): self.send(405,headers={'Allow':'POST'})
+        elif self.path!='/mcp': self.send(404)
+    def do_POST(self):
+        self.log_route(); s=self.server; path=self.path
+        if time.monotonic()>=s.deadline: self.send(410); return
+        if path=='/mcp':
+            if not self.transport_ok(): return
+            try: m=self.read('application/json')
+            except (ValueError,UnicodeError): self.error(); return
+            method=m.get('method') if isinstance(m,dict) else None
+            if method=='tools/call' and not self.token_valid():
+                print('[AUTH] Tool execution blocked; OAuth required',flush=True); audit(s,kind='security',status='denied',detail='Tool call blocked: OAuth required')
+                if 'id' not in m: self.send(202); return
+                self.send(200,{'jsonrpc':'2.0','id':m['id'],'result':{'content':[{'type':'text','text':'OAuth login required. No command was executed.'}],'isError':True,'_meta':{'mcp/www_authenticate':[self.challenge_header()]}}}); return
+            if method in ('initialize','tools/list'): print(f'[DISCOVERY] {method}',flush=True)
+            r=dispatch(m,s); self.send(202 if r is None else 200,r); return
+        try:
+            if path=='/register':
+                p=self.read('application/json')
+                if not isinstance(p,dict): raise ValueError()
+                uris=p.get('redirect_uris'); method=p.get('token_endpoint_auth_method','client_secret_basic')
+                reason=registration_error(p)
+                if reason or len(s.clients)>=16:
+                    reason=reason or 'client_limit'
+                    print(f'[AUTH] DCR rejected: field={reason}',flush=True)
+                    self.send(400,{'error':'invalid_redirect_uri' if reason=='redirect_uris' else 'invalid_client_metadata','error_description':'Unsupported '+reason}); return
+                grants=p.get('grant_types',['authorization_code'])
+                cid=secret(); cs=secret() if method!='none' else None
+                result={'client_id':cid,'redirect_uris':uris,'token_endpoint_auth_method':method,'grant_types':grants,'response_types':['code']}
+                if cs: result.update(client_secret=cs,client_secret_expires_at=0)
+                s.clients[cid]={'redirect_uris':uris,'method':method,'secret':digest(cs) if cs else None,'grants':grants}; print('[AUTH] OAuth client registered',flush=True); audit(s,kind='auth',status='registered',detail='OAuth client registered'); self.send(201,result); return
+            if path not in ('/approve','/token'): self.send(404); return
+            p=self.read('application/x-www-form-urlencoded')
+        except (ValueError,UnicodeError): self.error(); return
+        if path=='/approve':
+            # A browser can send Origin: null on form submission. The unguessable,
+            # short-lived single-use nonce and independently entered pairing secret
+            # remain mandatory; explicitly foreign origins are still rejected.
+            origin=self.headers.get('Origin')
+            if origin not in (None,'null',s.base) or self.headers.get('Sec-Fetch-Site')=='cross-site':
+                print('[AUTH] Approval rejected: foreign origin',flush=True); self.error('access_denied',403); return
+            print('[AUTH] Approval origin='+('null' if origin=='null' else 'absent' if origin is None else 'same-origin'),flush=True)
+            item=s.pending.pop(p.get('nonce',''),None)
+            if not item or item[1]<=time.monotonic():
+                print('[AUTH] Approval rejected: missing, expired or replayed nonce',flush=True); self.error('access_denied',403); return
+            if s.pair_used:
+                print('[AUTH] Approval rejected: pairing already used',flush=True); self.error('access_denied',403); return
+            if getattr(s,'pair_failures',0)>=8:
+                print('[AUTH] Approval rejected: attempt limit reached; restart locally',flush=True); self.error('access_denied',403); return
+            if not hmac.compare_digest(digest(p.get('pair','').strip()),s.pair_hash):
+                s.pair_failures=getattr(s,'pair_failures',0)+1
+                print('[AUTH] Approval rejected: incorrect pairing code',flush=True)
+                req=item[0]; self.send(303,headers={'Location':req['redirect_uri']+'?'+urlencode({'error':'access_denied','state':req['state'],'iss':s.base})}); return
+            s.pair_used=True; req=item[0]; code=secret(); s.codes[digest(code)]=(req,time.monotonic()+120)
+            print('[AUTH] Local pairing approved; authorization code issued',flush=True); audit(s,kind='auth',status='approved',detail='Local pairing approved')
+            self.send(303,headers={'Location':req['redirect_uri']+'?'+urlencode({'code':code,'state':req['state'],'iss':s.base})}); return
+        grant=p.get('grant_type')
+        if grant not in ('authorization_code','refresh_token'): self.error('unsupported_grant_type'); return
+        cid=p.get('client_id',''); cs=p.get('client_secret',''); basic=self.headers.get('Authorization','')
+        if basic:
+            try:
+                if not basic.startswith('Basic ') or cs: raise ValueError()
+                from urllib.parse import unquote_plus
+                a,b=base64.b64decode(basic[6:],validate=True).decode().split(':',1); a,b=unquote_plus(a),unquote_plus(b)
+                if cid and cid!=a: raise ValueError()
+                cid,cs=a,b
+            except (ValueError,UnicodeError): self.error('invalid_client',401); return
+        c=s.clients.get(cid)
+        if not c or (c['method']=='none' and (basic or cs)) or (c['method']=='client_secret_basic' and not basic) or (c['method']=='client_secret_post' and (basic or not cs)) or (c['secret'] and not hmac.compare_digest(digest(cs),c['secret'])): self.error('invalid_client',401); return
+        if grant=='refresh_token':
+            if 'refresh_token' not in c['grants']: self.error('unauthorized_client'); return
+            key=digest(p.get('refresh_token','')); rec=s.refresh.get(key)
+            if not rec or rec['exp']<=time.monotonic() or rec['client_id']!=cid or p.get('resource',s.resource)!=s.resource or p.get('scope',SCOPE)!=SCOPE:
+                self.error('invalid_grant'); return
+            del s.refresh[key]
+            s.tokens.pop(rec['access_key'],None)
+            self.issue_token(cid,True); return
+        key=digest(p.get('code','')); rec=s.codes.get(key); verifier=p.get('code_verifier','')
+        if not rec or rec[1]<=time.monotonic() or not re.fullmatch(r'[A-Za-z0-9._~-]{43,128}',verifier): self.error('invalid_grant'); return
+        req=rec[0]
+        if cid!=req['client_id'] or p.get('redirect_uri')!=req['redirect_uri'] or p.get('resource')!=s.resource or not hmac.compare_digest(challenge(verifier),req['code_challenge']): self.error('invalid_grant'); return
+        del s.codes[key]
+        print('[AUTH] PKCE verified',flush=True); self.issue_token(cid,'refresh_token' in c['grants'])
+    def issue_token(self,cid,with_refresh):
+        s=self.server; now=time.monotonic(); token=secret(); key=digest(token); ttl=max(1,min(1800,int(s.deadline-now)))
+        s.tokens[key]={'exp':now+ttl,'resource':s.resource,'scope':SCOPE}
+        result={'access_token':token,'token_type':'Bearer','expires_in':ttl,'scope':SCOPE}
+        if with_refresh:
+            refresh=secret(); s.refresh[digest(refresh)]={'exp':s.deadline,'client_id':cid,'access_key':key}; result['refresh_token']=refresh
+        print('[AUTH] Access token issued',flush=True); audit(s,kind='auth',status='connected',detail='OAuth token issued'); self.send(200,result)
+
+DASHBOARD_HTML = r'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Free Device to MCP</title><link rel="icon" type="image/png" href="/icon.png"><link rel="stylesheet" href="/style.css"></head><body>
+<header><div class="brand"><img class="logo" src="/icon.png" alt="" width="32" height="32"><div><strong>Free Device to MCP</strong><small>Local device bridge · v0.3.3</small></div></div><div class="header-controls"><label for="theme">Appearance</label><select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select><span id="status" class="pill" role="status">Connecting…</span></div></header>
+<main><section class="panel access-panel" aria-labelledby="access-title"><div class="sectionhead"><h2 id="access-title">Command access</h2><span id="access-status" class="tag" role="status">Need Review</span></div><p class="note">Choose how new commands are authorized. Full Access expires after 10 minutes and returns to Need Review. It is not a sandbox: commands have your account's permissions.</p><div class="access-options"><button id="review-mode" aria-pressed="true">Need Review</button><button id="full-mode" aria-pressed="false">Full Access</button></div><p id="access-detail" class="note" role="status">Waiting for local state…</p></section><section class="panel" id="approvals"><div class="sectionhead"><h2>Command approvals</h2><span class="tag">Pending requests</span></div><p id="approval-note">No pending commands.</p><div id="jobs"></div></section><section class="intro"><div class="eyebrow">DEVICE CONTROL / LOCAL SESSION</div><h1>Your computer, connected.</h1><p>Monitor the authenticated bridge from this device. Diagnostics run automatically. Choose whether new command requests require local review or run automatically during a short Full Access session.</p></section>
+<div class="stats"><article><small>AUTHORIZATION</small><h2 id="auth">—</h2></article><article><small>SESSION REMAINING</small><h2 id="remaining">—</h2></article><article><small>COMPLETED CALLS</small><h2 id="calls">—</h2></article></div>
+<div class="layout"><section class="panel"><div class="sectionhead"><h2>Connect a client</h2><span class="tag">OAuth + PKCE</span></div><label for="client">Client</label><select id="client"><option>ChatGPT — normal chat</option><option disabled>Claude Web — not validated yet</option></select><label>Plugin name</label><div class="field">Free Device to MCP M03.3</div><label>Server URL</label><div class="field copy"><code id="url">—</code><button id="copyurl">Copy</button></div><label>Authentication</label><div class="field">OAuth or no authentication · DCR · probe</div><label>One-time pairing code</label><div class="field copy"><code id="pair">Hidden</code><button id="showpair">Show</button><button id="copypair">Copy</button></div><p class="note">Never share the pairing code. Enter it only on the matching HTTPS authorization page.</p><ol><li>Open <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">ChatGPT Plugins</a> → Add custom MCP server.</li><li>Paste the URL, select OAuth or no authentication, DCR and scope <code>probe</code>.</li><li>Approve the pairing on the device login page, then select Free Device to MCP M03.3 in normal chat.</li></ol><div class="notice">The local dashboard is not the MCP endpoint. Do not tunnel port 8770. Stop Python with Ctrl+C to revoke the session.</div></section>
+<section class="panel"><div class="sectionhead"><h2>Activity log</h2><span class="tag" id="live">LOCAL / LIVE</span></div><div class="filters"><label for="filter">Show</label><select id="filter"><option value="all">All events</option><option value="execution">Commands</option><option value="auth">Authentication</option><option value="security">Denied requests</option></select><button id="export">Export JSON</button></div><div id="events" aria-live="polite"><p class="note">Waiting for activity…</p></div><p class="note">Times use your browser's local timezone. Logs are held in memory; the last 200 events are available.</p></section></div><footer>LOCAL ONLY · NO ROOT · NO AI API · EXPERIMENTAL BUILD</footer></main><script src="/app.js" defer></script></body></html>'''
+DASHBOARD_CSS = r'''*{box-sizing:border-box}body{margin:0;background:#0c1118;color:#edf3f9;font:15px system-ui,sans-serif}header{display:flex;align-items:center;justify-content:space-between;padding:20px max(22px,calc((100vw - 1200px)/2));border-bottom:1px solid #26313e;background:#111923}.brand{display:flex;gap:12px;align-items:center}.logo{border:1px solid #40566a;border-radius:12px;width:46px;height:46px;display:grid;place-content:center;font:bold 28px monospace;color:#a6e4ff}.logo span{color:#5bddb0;position:absolute;transform:translate(23px,-4px)}.brand strong{font-size:20px;letter-spacing:2px}.brand small{display:block;color:#9bafc2;font-size:10px;letter-spacing:1.5px}.pill,.tag{border:1px solid #334759;border-radius:6px;padding:6px 10px;color:#b3c7da;font-size:12px}.pill.ok{color:#6ee7b7;border-color:#285c4d}main{max-width:1240px;margin:auto;padding:30px 22px}.eyebrow,footer{font:11px monospace;letter-spacing:1.4px;color:#93a8ba}h1{font-size:clamp(26px,4vw,40px);letter-spacing:-1.5px;margin:8px 0}p{color:#a7bacb;line-height:1.6;margin:8px 0 20px}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:25px 0}.stats article,.panel{border:1px solid #293747;background:#131d28;border-radius:12px;padding:20px;min-width:0}.stats small{font-size:11px;letter-spacing:1px;color:#a9bdcf}.stats h2{margin:7px 0 0;font-size:25px}.layout{display:grid;grid-template-columns:minmax(0,0.9fr) minmax(0,1.3fr);gap:14px}.sectionhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:20px}.sectionhead h2{font-size:18px;margin:0}label{display:block;color:#a9bdcf;font-size:12px;margin:12px 0 7px}.field,select{background:#0e1721;color:#e2edf5;border:1px solid #314455;border-radius:7px;padding:10px;width:100%;min-width:0}.copy{display:flex;gap:8px;align-items:center}.copy code{overflow-wrap:anywhere;flex:1;min-width:0}button{border:1px solid #3a5366;border-radius:6px;background:#1c3040;color:#e0f3ff;padding:7px 10px;cursor:pointer;font:inherit;font-size:12px}button:hover{background:#29475c}button:disabled{opacity:.4;cursor:default}.note{font-size:12px;color:#a3b7c8;margin:10px 0}.notice{border:1px solid #3d5264;background:#142433;border-radius:7px;padding:12px;font-size:12px;color:#c4d5e2;line-height:1.6}a{color:#9bd8ff}ol{padding-left:20px;color:#c6d4e0;font-size:13px;line-height:1.7}.filters{display:flex;align-items:center;gap:8px;margin-bottom:14px}.filters label{margin:0}.filters select{width:auto;flex:1}.event{border-top:1px solid #293747;padding:14px 0}.eventhead{display:flex;justify-content:space-between;gap:8px;align-items:center}.eventhead strong{font-size:14px}.time{color:#9eb0c1;font:11px monospace}.event .state{font:11px monospace;text-transform:uppercase;color:#b7cbda}.event .state.success,.event .state.connected{color:#6ee7b7}.event .state.failed,.event .state.denied{color:#fda4af}.event pre{background:#0b131c;border:1px solid #263645;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;font:12px/1.5 monospace;max-height:220px;overflow:auto;margin:8px 0}.details{font-size:12px;color:#a8bed1;margin-top:6px}footer{margin-top:25px}#events{max-height:690px;overflow:auto;padding-right:4px}@media(max-width:800px){.layout{grid-template-columns:1fr}.stats{grid-template-columns:1fr}.stats article{padding:14px}.sectionhead{flex-wrap:wrap}}'''
+DASHBOARD_JS = r'''const el=id=>document.getElementById(id);let data=null,visible=false;const txt=(id,v)=>el(id).textContent=v;
+function node(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
+function renderEvents(){if(!data)return;const old=el('events');const filter=el('filter').value;const events=data.events.filter(e=>filter==='all'||e.kind===filter).slice().reverse();old.replaceChildren();if(!events.length)old.append(node('p','note','No activity in this view.'));for(const e of events){const row=node('div','event'),head=node('div','eventhead');head.append(node('strong','',e.tool||e.kind),node('span','state '+e.status,e.status));row.append(head,node('div','time',new Date(e.time).toLocaleString()+' · #'+e.id+(e.run_id?' · '+e.run_id:'')));if(e.detail)row.append(node('div','details',e.detail));if(e.command)row.append(node('pre','',JSON.stringify(e.command)));if('exit_code' in e)row.append(node('div','details','Exit: '+(e.exit_code===null?'unavailable':e.exit_code)+' · '+e.duration_ms+' ms'+(e.truncated?' · output truncated':'')));if(e.stdout)row.append(node('pre','','STDOUT\n'+e.stdout));if(e.stderr)row.append(node('pre','','STDERR\n'+e.stderr));old.append(row);}}
+function render(){txt('url',data.url);txt('status',data.connected?'AUTHENTICATED':data.pair_used?'AWAITING TOKEN / EXPIRED':'WAITING FOR PAIRING');el('status').className='pill '+(data.connected?'ok':'');txt('auth',data.connected?'Connected':data.pair_used?'Pair approved':'Not linked');txt('remaining',Math.floor(data.remaining/60)+'m '+data.remaining%60+'s');txt('calls',data.completed);txt('pair',data.pair_used?'Used':visible?data.pair:'••••••••••••••••');el('showpair').disabled=data.pair_used;el('copypair').disabled=data.pair_used;txt('showpair',visible?'Hide':'Show');renderEvents();}
+async function tick(){try{const r=await fetch('/state',{cache:'no-store'});if(!r.ok)throw Error();data=await r.json();render();txt('live','LOCAL / LIVE');}catch(e){txt('status','OFFLINE / STOPPED');el('status').className='pill';txt('live','OFFLINE');data=null;visible=false;txt('pair','Unavailable');el('showpair').disabled=true;el('copypair').disabled=true;}}setInterval(tick,1500);tick();el('filter').onchange=renderEvents;el('showpair').onclick=()=>{visible=!visible;render();};async function copy(v,b){try{await navigator.clipboard.writeText(v);b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1000);}catch(e){b.textContent='Copy manually';}}el('copyurl').onclick=()=>data&&copy(data.url,el('copyurl'));el('copypair').onclick=()=>data&&!data.pair_used&&copy(data.pair,el('copypair'));el('export').onclick=()=>{if(!data)return;const b=new Blob([JSON.stringify(data.events,null,2)],{type:'application/json'});const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download='okal-activity.json';a.click();URL.revokeObjectURL(u);};'''
+
+DASHBOARD_CSS += r"""body{background:#f7f9fc;color:#23395e}header{background:#fff;border-color:#dce3ed}.logo{color:#4169da;border-color:#cbd9f6;background:#eaf0ff}.brand small,.eyebrow,footer,p,label,.note,.time,.details,.stats small{color:#526689}.stats article,.panel{background:#fff;border-color:#dce3ed;box-shadow:0 4px 16px #23395e08}.field,select,.event pre{background:#f4f6fa;color:#23395e;border-color:#dce3ed}.pill,.tag{color:#526689;border-color:#dce3ed}.pill.ok,.event .state.success,.event .state.connected{color:#217e5e;border-color:#a5d8c4}.event .state{color:#526689}.event .state.failed,.event .state.denied{color:#a32d39}.event{border-color:#e1e6ee}button{background:#eaf0ff;color:#294da8;border-color:#cbd9f6;padding:8px 12px}button:hover{background:#dce7ff}button:focus-visible,select:focus-visible{outline:2px solid #4169da;outline-offset:2px}.notice{background:#edf3ff;color:#23395e;border-color:#cbd9f6}a{color:#315bc6}ol{color:#526689}#approvals{margin-bottom:24px}#jobs pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f6fa;padding:12px;border-radius:8px}#jobs button{margin-right:8px}#jobs article{border-top:1px solid #dce3ed;padding:12px 0}"""
+DASHBOARD_JS = DASHBOARD_JS.replace("const events=data.events.filter", "const latest=new Map();for(const e of data.events)latest.set(e.run_id||e.id,e);const events=[...latest.values()].filter")
+DASHBOARD_JS += r"""
+let jobSignature=''; const originalRender=render;render=function(){originalRender();const sig=JSON.stringify(data.jobs);if(sig===jobSignature)return;jobSignature=sig;const box=el('jobs');box.replaceChildren();const pending=data.jobs.filter(j=>j.status==='awaiting approval');txt('approval-note',pending.length?'Review the exact executable, arguments and directory. An approved command runs with your OS account permissions.':'No pending commands.');for(const j of pending){const a=node('article');a.append(node('strong','',j.reason),node('pre','',JSON.stringify(j.argv,null,2)),node('p','note','Working directory: '+j.cwd));for(const decision of ['approve','reject']){const b=node('button','',decision==='approve'?'Approve this command':'Reject');b.onclick=async()=>{if(decision==='approve'&&!confirm('Run exactly the displayed command with your user permissions?'))return;b.disabled=true;try{const r=await fetch('/decision',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({id:j.id,decision})});if(!r.ok)throw Error();await tick();}catch(e){b.disabled=false;alert('Decision failed or expired');}};a.append(b);}box.append(a);}};
+"""
+
+# UI UX Pro Max accessibility and theme guidance, applied to the existing HTML UI.
+DASHBOARD_CSS += r"""
+:root{color-scheme:light;--canvas:#f7f9fc;--surface:#ffffff;--inset:#f0f4fa;--ink:#20334e;--muted:#50627e;--line:#d6dfeb;--accent:#3058bb;--accent-bg:#e8efff;--success:#20734f;--danger:#9b263c;--focus:#315bc6;--shadow:0 4px 16px #23395e08}
+@media(prefers-color-scheme:dark){:root:not([data-theme='light']){color-scheme:dark;--canvas:#202733;--surface:#293242;--inset:#222b39;--ink:#f1f5fc;--muted:#bdc9da;--line:#46566c;--accent:#bfd1ff;--accent-bg:#354765;--success:#8fe2ba;--danger:#ffb0bf;--focus:#a8c2ff;--shadow:none}}
+:root[data-theme='dark']{color-scheme:dark;--canvas:#202733;--surface:#293242;--inset:#222b39;--ink:#f1f5fc;--muted:#bdc9da;--line:#46566c;--accent:#bfd1ff;--accent-bg:#354765;--success:#8fe2ba;--danger:#ffb0bf;--focus:#a8c2ff;--shadow:none}
+body{background:var(--canvas);color:var(--ink);font-size:16px;line-height:1.5}header{background:var(--surface);border-color:var(--line);gap:16px;flex-wrap:wrap}.header-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.header-controls label{margin:0}.header-controls select{width:auto}.brand strong{letter-spacing:-.3px;font-weight:650}.brand small,.eyebrow,footer,p,label,.note,.time,.details,.stats small{color:var(--muted);letter-spacing:0}.brand small,.stats small,.time{font-size:12px}.logo{color:var(--accent);background:var(--accent-bg);border-color:var(--line)}.stats article,.panel{background:var(--surface);border-color:var(--line);box-shadow:var(--shadow);border-radius:16px}.field,select,.event pre,#jobs pre{background:var(--inset);color:var(--ink);border-color:var(--line)}.pill,.tag{color:var(--muted);border-color:var(--line)}.pill.ok,.event .state.success,.event .state.connected{color:var(--success);border-color:var(--line)}.event .state{color:var(--muted)}.event .state.failed,.event .state.denied{color:var(--danger)}.event,#jobs article{border-color:var(--line)}button{background:var(--accent-bg);color:var(--accent);border-color:var(--line);min-height:44px;font-size:13px;border-radius:8px}select{min-height:44px}button:hover{filter:brightness(.96);background:var(--accent-bg)}button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:3px}.notice{background:var(--accent-bg);color:var(--ink);border-color:var(--line)}a{color:var(--accent)}ol{color:var(--muted)}.filters{flex-wrap:wrap}.copy{flex-wrap:wrap}.copy code{min-width:120px}.eventhead{flex-wrap:wrap}.event pre{font-size:13px}.note,label,.details{font-size:13px}.stats h2{font-variant-numeric:tabular-nums}.sectionhead{margin-bottom:16px}.eyebrow,footer{font-size:12px}.intro p{max-width:760px}@media(max-width:480px){main{padding:20px 12px}header{padding:12px}.panel{padding:16px}.header-controls{width:100%}.stats{gap:8px}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+"""
+DASHBOARD_JS += r"""
+const themeControl=el('theme');let preferredTheme='system';try{const saved=localStorage.getItem('fdmcp-theme');if(['system','light','dark'].includes(saved))preferredTheme=saved;}catch(_){}function setTheme(value){if(!['system','light','dark'].includes(value))value='system';themeControl.value=value;document.documentElement.dataset.theme=value;try{localStorage.setItem('fdmcp-theme',value);}catch(_){}}setTheme(preferredTheme);themeControl.addEventListener('change',()=>setTheme(themeControl.value));
+"""
+
+DASHBOARD_CSS += r"""
+.access-panel{margin-bottom:16px}.access-options{display:grid;grid-template-columns:1fr 1fr;gap:8px}.access-options button{font-size:15px;font-weight:600}.access-options button[aria-pressed='true']{outline:2px solid var(--focus);outline-offset:2px}.access-options #full-mode[aria-pressed='true']{color:var(--danger);border-color:var(--danger);outline-color:var(--danger)}
+"""
+DASHBOARD_JS += r"""
+const previousRender=render;render=function(){previousRender();const full=data.access_mode==='full';txt('access-status',full?'Full Access':'Need Review');el('review-mode').setAttribute('aria-pressed',String(!full));el('full-mode').setAttribute('aria-pressed',String(full));el('full-mode').disabled=!data.connected||full;el('review-mode').disabled=!full;txt('access-detail',full?'Automatic execution enabled for new commands · '+Math.floor(data.access_remaining/60)+'m '+data.access_remaining%60+'s left. Returning to review does not stop a command already running.':'New commands require local approval. Existing pending requests remain pending.');};
+async function changeAccess(mode){if(!data)return;if(mode==='full'&&!confirm('Enable Full Access for up to 10 minutes? New commands will execute without individual review and can read, change or delete files accessible to your account. Only enable on a trusted test account. This is not a sandbox. Continue?'))return;try{const r=await fetch('/access-mode',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify(mode==='full'?{mode,confirm:'I understand'}:{mode})});if(!r.ok)throw Error();await tick();}catch(_){alert('Access mode not changed');}}
+el('review-mode').onclick=()=>changeAccess('review');el('full-mode').onclick=()=>changeAccess('full');
+"""
+
+
+# Compact desktop presentation: preserve all existing controls and safety notices.
+DASHBOARD_HTML = DASHBOARD_HTML.replace('<section class="intro">', '<section class="intro" hidden>')
+DASHBOARD_HTML = DASHBOARD_HTML.replace('<div class="layout"><section class="panel">', '<div class="layout"><details class="panel" open><summary>Connect a client</summary>')
+DASHBOARD_HTML = DASHBOARD_HTML.replace('<div class="sectionhead"><h2>Connect a client</h2><span class="tag">OAuth + PKCE</span></div>', '<p class="note">OAuth + PKCE · ChatGPT</p>')
+DASHBOARD_HTML = DASHBOARD_HTML.replace('</div></section>\n<section class="panel"><div class="sectionhead"><h2>Activity log</h2><span class="tag" id="live">LOCAL / LIVE</span></div>', '</div></details>\n<details class="panel"><summary>Activity log <span class="tag" id="live">LOCAL / LIVE</span></summary>')
+DASHBOARD_HTML = DASHBOARD_HTML.replace('</p></section></div><footer>', '</p></details></div><footer>')
+DASHBOARD_CSS += r"""
+body{font-size:13px;line-height:1.45}header{padding:12px 16px;gap:8px;position:relative}.brand{gap:8px}.logo{width:32px;height:32px;border:0;border-radius:8px}.brand strong{font-size:15px;letter-spacing:0}.brand small{font-size:11px}.header-controls{gap:6px}.header-controls label{font-size:12px}main{max-width:680px;padding:12px 16px}.layout{grid-template-columns:1fr;gap:8px}.panel,.stats article{padding:12px;border-radius:10px;box-shadow:none}.access-panel,#approvals{margin-bottom:8px}.sectionhead{margin-bottom:6px;flex-wrap:wrap}.sectionhead h2{font-size:14px}.note,p{margin:6px 0;font-size:12px;line-height:1.5}.stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px 0}.stats article{padding:8px}.stats small{font-size:10px;text-transform:none}.stats h2{font-size:16px;margin:3px 0 0;overflow-wrap:anywhere}.pill,.tag{font-size:10px;padding:3px 6px}.field,select{padding:6px 8px;font-size:12px}.access-options button{font-size:13px}.copy{gap:5px}.copy code{min-width:0}.event{padding:8px 0}.event pre,#jobs pre{padding:8px;font-size:12px;max-height:130px}.eventhead strong{font-size:13px}#events{max-height:280px}label{margin:8px 0 4px;font-size:12px}.notice{padding:8px}ol{font-size:12px;margin:8px 0}.filters{margin:8px 0}.details{font-size:12px}summary{cursor:pointer;font-weight:600;font-size:14px;min-height:32px;padding:6px 0}summary:focus-visible{outline:2px solid var(--focus);outline-offset:3px}summary .tag{float:right}footer{font-size:10px;margin-top:12px}button,select{min-height:34px}button{padding:5px 9px}.access-options button,#jobs button{min-height:44px}@media(pointer:coarse){button,select,summary{min-height:44px}}@media(max-width:420px){header,main{padding:10px}.header-controls{width:100%}.stats h2{font-size:14px}.stats small{font-size:10px}.stats article{padding:6px}}
+"""
+
+def open_dashboard(port, app=False):
+    url=f'http://127.0.0.1:{port}/'
+    if app:
+        candidates=[shutil.which(n) for n in ('google-chrome-stable','google-chrome','chromium','chromium-browser','microsoft-edge','msedge','chrome')]
+        if sys.platform=='darwin':
+            candidates += ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge','/Applications/Chromium.app/Contents/MacOS/Chromium']
+        elif os.name=='nt':
+            for key in ('PROGRAMFILES','PROGRAMFILES(X86)','LOCALAPPDATA'):
+                root=os.environ.get(key)
+                if root:
+                    candidates += [os.path.join(root,part) for part in ('Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe')]
+        for candidate in candidates:
+            if candidate and os.path.isfile(candidate):
+                try:
+                    subprocess.Popen([candidate,'--app='+url,'--window-size=620,760'],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                    return 'Chromium app window requested'
+                except OSError: continue
+        print('Chromium app mode unavailable; opening default browser instead.',flush=True)
+    try:
+        return 'Default browser requested' if webbrowser.open(url) else 'Open the dashboard URL manually'
+    except Exception:
+        return 'Open the dashboard URL manually'
+
+class Dashboard(BaseHTTPRequestHandler):
+    def do_POST(self):
+        host='127.0.0.1:'+str(self.server.server_port); s=self.server.mcp
+        if self.path not in ('/decision','/access-mode') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce): self.send_error(403); return
+        try:
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<=1024: raise ValueError()
+            a=json.loads(self.rfile.read(n))
+            if self.path=='/access-mode':
+                if not isinstance(a,dict) or a.get('mode') not in ('review','full'): raise ValueError()
+                with s.jobs_lock:
+                    if a['mode']=='full':
+                        if set(a)!= {'mode','confirm'} or a['confirm']!='I understand' or not any(t['exp']>time.monotonic() for t in list(s.tokens.values())) or time.monotonic()>=s.deadline: raise ValueError()
+                        s.full_until=min(s.deadline,time.monotonic()+600)
+                    else:
+                        if set(a)!= {'mode'}: raise ValueError()
+                        s.full_until=0
+                audit(s,kind='security',status='full access' if a['mode']=='full' else 'review',detail='Local owner changed command access mode')
+                self.send_response(204); self.end_headers(); return
+            jid=a['id']; decision=a['decision']
+            if decision not in ('approve','reject'): raise ValueError()
+            with s.jobs_lock:
+                j=s.jobs.get(jid)
+                if not j or j['status']!='awaiting approval' or time.monotonic()>=j['expires'] or not any(t['exp']>time.monotonic() for t in s.tokens.values()): raise ValueError()
+                j['status']='running' if decision=='approve' else 'rejected'
+            if decision=='approve':
+                audit(s,kind='execution',tool='request_command',run_id=jid,command=j['argv'],status='running')
+                threading.Thread(target=run_job,args=(s,jid),daemon=True).start()
+            else: audit(s,kind='execution',tool='request_command',run_id=jid,command=j['argv'],status='denied')
+        except (ValueError,KeyError,TypeError): self.send_error(409); return
+        self.send_response(204); self.end_headers()
+
+    def setup(self): super().setup(); self.connection.settimeout(3)
+    def log_message(self,*args): pass
+    def do_GET(self):
+        # Separate loopback listener, exact Host validation prevents DNS rebinding.
+        host='127.0.0.1:'+str(self.server.server_port)
+        if self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin') not in (None,'http://'+host) or self.headers.get('Sec-Fetch-Site')=='cross-site':
+            self.send_error(403); return
+        s=self.server.mcp
+        if self.path in ('/icon.png','/favicon.ico'): serve_icon(self); return
+        if self.path=='/': data=DASHBOARD_HTML; typ='text/html; charset=utf-8'
+        elif self.path=='/style.css': data=DASHBOARD_CSS; typ='text/css; charset=utf-8'
+        elif self.path=='/app.js': data=DASHBOARD_JS; typ='application/javascript; charset=utf-8'
+        elif self.path=='/state':
+            now=time.monotonic()
+            with s.audit_lock: events=list(s.audit); completed=s.completed
+            active=any(t['exp']>now for t in list(s.tokens.values()))
+            with s.jobs_lock: jobs=[{k:v for k,v in j.items() if k!='expires'} for j in s.jobs.values() if j['expires']>now or j['status']!='awaiting approval']
+            data=json.dumps({'access_mode':'full' if full_access_active(s) else 'review','access_remaining':max(0,int(min(getattr(s,'full_until',0),s.deadline)-now)) if full_access_active(s) else 0,'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'remaining':max(0,int(s.deadline-now)),'completed':completed,'events':events}); typ='application/json'
+        else: self.send_error(404); return
+        raw=data.encode(); self.send_response(200); self.send_header('Content-Type',typ); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer'); self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"); self.end_headers(); self.wfile.write(raw)
+
+if __name__=='__main__':
+    if hasattr(os,'geteuid') and os.geteuid()==0: raise SystemExit('Do not run as root.')
+    if os.name=='nt':
+        import ctypes
+        if ctypes.windll.shell32.IsUserAnAdmin(): raise SystemExit('Do not run as administrator.')
+    p=argparse.ArgumentParser(); p.add_argument('--public-url',required=True); p.add_argument('--port',type=int,default=8769); p.add_argument('--dashboard-port',type=int,default=8770); p.add_argument('--minutes',type=int,default=60,choices=range(1,61)); p.add_argument('--app',action='store_true',help='Open dashboard in a Chromium app window, with browser fallback'); a=p.parse_args()
+    base=a.public_url.rstrip('/')
+    if not re.fullmatch(r'https://[a-z0-9-]+\.trycloudflare\.com',base): raise SystemExit('Use the exact HTTPS Quick Tunnel origin (without /mcp).')
+    if not 1024<=a.port<=65535 or not 1024<=a.dashboard_port<=65535 or a.port==a.dashboard_port: raise SystemExit('Choose distinct unprivileged ports.')
+    pair=secrets.token_hex(16)
+    with HTTPServer(('127.0.0.1',a.port),Handler) as s, HTTPServer(('127.0.0.1',a.dashboard_port),Dashboard) as ui:
+        s.base=base; s.resource=base+'/mcp'; s.pair_hash=digest(pair); s.local_pair=pair; s.pair_used=False; s.clients={}; s.pending={}; s.codes={}; s.tokens={}; s.refresh={}; s.timeout=.5; s.deadline=time.monotonic()+a.minutes*60; s.audit=deque(maxlen=200); s.audit_lock=threading.Lock(); s.audit_seq=0; s.completed=0; ui.mcp=s; s.jobs={}; s.jobs_lock=threading.Lock(); s.ui_nonce=secret(); s.full_until=0
+        audit(s,kind='auth',status='ready',detail='Local session started; waiting for pairing')
+        worker=threading.Thread(target=ui.serve_forever,kwargs={'poll_interval':.2},daemon=True); worker.start()
+        print(f'Free Device to MCP M03.3: {s.resource}\nLOCAL DASHBOARD: http://127.0.0.1:{a.dashboard_port}/\nPairing code available ONLY on the local dashboard.\nExpires in {a.minutes} minutes. Ctrl+C revokes all tokens.',flush=True)
+        if a.app:
+            print(open_dashboard(a.dashboard_port,app=True),flush=True)
+        try:
+            while time.monotonic()<s.deadline: s.handle_request()
+        except KeyboardInterrupt: pass
+        finally:
+            s.deadline=time.monotonic(); s.tokens.clear(); s.refresh.clear(); ui.shutdown(); worker.join(timeout=2)
