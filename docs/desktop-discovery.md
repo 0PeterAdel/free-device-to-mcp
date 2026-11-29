@@ -28,3 +28,7 @@ The M03.3 experimental build advertises its original 128x128 PNG in serverInfo.i
 - Preserve existing authentication and execution policy.
 
 M03.3 prototype is tracked under prototype/free_device_to_mcp.py. HTTP icon and metadata checks passed locally. Browser rendering could not be verified in the execution environment; real device and provider display validation are outstanding.
+
+## Compact provider and terminal view
+
+The dashboard shows a green ChatGPT authorization indicator only while a valid token and session exist. This is authorization status, not proof of an active chat heartbeat. Claude and other clients remain unsupported by the current callback allowlist. Connect opens optional setup details; it does not create a provider connection by itself. The existing command review, time-limited access and authentication controls are unchanged. Activity uses a read-only terminal-style log with plain-text arguments and output, status labels, filters, and JSON export. No terminal input is exposed. Visual OS/client validation remains pending.

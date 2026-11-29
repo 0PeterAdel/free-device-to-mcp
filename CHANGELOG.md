@@ -8,3 +8,5 @@
 - Added cross-platform loopback smoke tests and prototype run instructions.
 
 - Extracted fixed diagnostics into a portable adapter with Windows memory/uptime, macOS memory/uptime discovery and cross-platform disk reporting.
+
+- Refined dashboard with compact provider status, on-demand setup, and read-only terminal-style activity with semantic success/error colors.
