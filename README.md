@@ -29,3 +29,7 @@ The experimental single-file runtime is [available here](prototype/free_device_t
 Code, tests, accessibility, translations, docs, and platform reports are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [ROADMAP.md](ROADMAP.md). Do not post pairing codes, tokens, personal paths or private output.
 
 Licensed under Apache-2.0.
+
+### Quick start (configured ngrok account)
+
+Run `python3 start.py` from the repository root. The launcher reuses a matching local tunnel or starts one and opens the dashboard. See installation documentation for prerequisites and session expiry limitations.
