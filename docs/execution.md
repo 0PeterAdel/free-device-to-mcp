@@ -1,6 +1,6 @@
 # Command execution and recovery
 
-FreeMCP runs locally approved jobs asynchronously. The tools require OAuth. Need Review is the default; Full Access requires a local confirmation, expires within one hour and resets on restart. Neither mode is a sandbox. Use a regular dedicated test account.
+FreeMCP runs locally approved jobs asynchronously. The tools require OAuth. Need Review is the default; Full Access requires a local confirmation, defaults to one hour, permits a locally confirmed custom duration or no access timer within the bridge lifetime and valid OAuth, and resets on restart. Neither mode is a sandbox. Use a regular dedicated test account.
 
 ## Submit once, then poll
 

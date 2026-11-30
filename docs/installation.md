@@ -21,7 +21,7 @@ freemcp stop
 freemcp app
 ```
 
-Search Free Device to MCP in your application menu. The native GTK window embeds a local WebKitGTK view, not a Chromium/browser window. Start and stop the bridge from its toolbar. Closing the window leaves the user service running until stopped or expired. No automatic startup at boot. If an older foreground bridge is still running, stop it before starting the service. An existing independent ngrok service remains running after freemcp stop.
+Search Free Device to MCP in your application menu. The native GTK window embeds a local WebKitGTK view, not a Chromium/browser window. Start and stop the bridge from its toolbar. Closing the window leaves the user service running until stopped or expired. Automatic startup is off by default. In the native Settings modal, enable Start FreeMCP at sign-in to enable the existing systemd user service. This does not start the service immediately, enable system-wide boot/linger, or restore OAuth or Full Access. If an older foreground bridge is still running, stop it before starting the service. An existing independent ngrok service remains running after freemcp stop.
 
 `freemcp logs` displays user-service journal logs. To remove the installation, use `freemcp uninstall`; saved OAuth registration and ngrok configuration are intentionally retained. Existing ngrok services are not removed.
 
@@ -29,7 +29,7 @@ Search Free Device to MCP in your application menu. The native GTK window embeds
 
 Python 3.11+ and an authenticated ngrok agent are required. On Linux/macOS use `python3 start.py`; Windows use `py -3 start.py`. Use `--url https://YOUR-ASSIGNED.ngrok-free.dev` if discovery fails. The launcher reuses matching forwarding to 127.0.0.1:8769 or starts its own ngrok child. The dashboard remains loopback-only on port 8770. Do not tunnel it. Quick Tunnel is no longer supported.
 
-`--no-expiration` keeps the bridge running until stopped; `--minutes 60` chooses timed startup. Settings allow a live duration change, which resets access to Need Review. Full Access requires explicit local confirmation and lasts at most one hour, bounded by session lifetime and valid OAuth. It is not a sandbox. OAuth access tokens expire within 30 minutes and refresh grants within 24 hours. No-expiration does not make tokens permanent.
+`--no-expiration` keeps the bridge running until stopped; `--minutes 60` chooses timed startup. Settings allow a live duration change, which resets access to Need Review. Full Access requires explicit local confirmation and defaults to one hour; the local owner can choose 1–1440 minutes or no access timer in Settings, bounded by session lifetime and valid OAuth. The duration preference may be saved locally; the grant itself is not retained. Changing an active grant requires confirmation. It is not a sandbox. OAuth access tokens expire within 30 minutes and refresh grants within 24 hours. No-expiration does not make tokens permanent.
 
 ## Reconnect
 

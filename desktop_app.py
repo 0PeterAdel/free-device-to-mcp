@@ -10,7 +10,23 @@ OFFLINE="about:blank"
 ALLOWED_EXTERNAL="https://chatgpt.com/plugins"
 WORLD="freemcp-desktop-controls"
 CHANNEL="freemcpService"
-ACTIONS={"start","stop","refresh"}
+ACTIONS={"start","stop","refresh","enable-startup","disable-startup"}
+
+
+def service_command(verb):
+    operation={"start":"start","stop":"stop","enable-startup":"enable","disable-startup":"disable"}.get(verb)
+    if operation is None: raise ValueError("Unsupported service action")
+    return ["systemctl","--user",operation,"freemcp.service"]
+
+
+def startup_state():
+    try:
+        result=subprocess.run(["systemctl","--user","is-enabled","freemcp.service"],capture_output=True,text=True,timeout=1)
+        state=result.stdout.strip()
+        if state=="enabled": return True
+        if state=="disabled": return False
+    except (OSError,subprocess.SubprocessError): pass
+    return None
 
 # Runs in an isolated WebKit world, not in the page's ordinary JS context.
 CONTROL_SCRIPT=r"""
@@ -41,12 +57,50 @@ CONTROL_SCRIPT=r"""
   status.textContent='Checking…';
   group.append(status);
   header.prepend(group);
-  window.freemcpDesktopState=(online,busy,message,error)=>{
+  // The browser dashboard has no service-control bridge. Only the native
+  // isolated script inserts this control, including the offline document.
+  let slot=document.getElementById('desktop-startup-slot');
+  let dialog=document.getElementById('session-editor');
+  if(!dialog){
+    dialog=document.createElement('dialog');dialog.id='session-editor';dialog.className='panel session-editor';
+    dialog.setAttribute('aria-label','Settings');
+    const body=document.createElement('div');body.className='settings-content';
+    const heading=document.createElement('div');heading.className='settings-heading';
+    const h=document.createElement('h2');h.textContent='Settings';
+    const close=document.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','Close settings');
+    heading.append(h,close);body.append(heading);
+    const section=document.createElement('section');section.className='settings-section';
+    const title=document.createElement('h3');title.textContent='Startup';section.append(title);
+    slot=document.createElement('div');slot.id='desktop-startup-slot';section.append(slot);
+    const note=document.createElement('p');note.className='note';note.textContent='Start the bridge when you sign in. Other settings are available while the bridge is online. Full Access is never enabled automatically.';section.append(note);body.append(section);dialog.append(body);document.body.append(dialog);
+    const open=document.createElement('button');open.type='button';open.textContent='Settings';open.setAttribute('aria-haspopup','dialog');open.setAttribute('aria-controls','session-editor');header.append(open);
+    open.addEventListener('click',e=>{if(e.isTrusted)dialog.showModal();});
+    close.addEventListener('click',e=>{if(e.isTrusted)dialog.close();});
+    dialog.addEventListener('click',e=>{if(e.isTrusted&&e.target===dialog)dialog.close();});
+    dialog.addEventListener('close',()=>open.focus());
+  }
+  const startupSection=document.getElementById('desktop-startup-section');
+  if(startupSection)startupSection.hidden=false;
+  let startup=null,startupLabel=null;
+  if(slot){
+    const row=document.createElement('div');row.className='settings-switch';
+    startup=document.createElement('input');startup.type='checkbox';startup.id='desktop-startup';startup.disabled=true;
+    const label=document.createElement('label');label.htmlFor=startup.id;label.textContent='Start FreeMCP at sign-in';
+    startupLabel=document.createElement('p');startupLabel.className='note';startupLabel.setAttribute('role','status');startupLabel.textContent='Checking startup preference…';
+    row.append(label,startup);slot.append(row,startupLabel);
+    startup.addEventListener('change',e=>{
+      if(!e.isTrusted||startup.disabled)return;
+      const requested=startup.checked;startup.disabled=true;
+      window.webkit.messageHandlers.freemcpService.postMessage(requested?'enable-startup':'disable-startup');
+    });
+  }
+  window.freemcpDesktopState=(online,busy,message,error,autoStart)=>{
     buttons.start.disabled=busy||online;
     buttons.stop.disabled=busy;
     buttons.refresh.disabled=busy;
     status.textContent=message;
     status.dataset.state=error?'error':online?'online':'offline';
+    if(startup){startup.disabled=busy||autoStart===null;startup.indeterminate=autoStart===null;startup.checked=autoStart===true;startupLabel.textContent=error?'Service action failed · see logs':autoStart===null?'Startup status unavailable':autoStart?'Enabled at sign-in':'Disabled · start manually';}
   };
 })();
 """
@@ -97,12 +151,14 @@ def main():
             self.pending_verb=None
             self.error=False
             self.poll_id=None
+            self.auto_start=None
 
         def do_activate(self):
             if self.window is not None:
                 self.window.present()
                 return
             self.ready=None
+            self.auto_start=startup_state()
             self.window=Gtk.ApplicationWindow(application=self,title="Free Device to MCP")
             self.window.set_default_size(620,760)
             self.window.set_icon_name("free-device-to-mcp")
@@ -157,9 +213,9 @@ def main():
             if not allowed_action(self.web.get_uri(),"refresh",self.ready is False):
                 return
             busy=self.pending is not None
-            label=("Starting…" if self.pending_verb=="start" else "Stopping…") if busy else (
+            label=({"start":"Starting…","stop":"Stopping…","enable-startup":"Saving startup…","disable-startup":"Saving startup…"}.get(self.pending_verb,"Working…")) if busy else (
                 "Action failed · see logs" if self.error else "Running" if self.ready else "Offline")
-            args=json.dumps([bool(self.ready),busy,label,self.error])
+            args=json.dumps([bool(self.ready),busy,label,self.error,self.auto_start])
             js="if(typeof window.freemcpDesktopState==='function') window.freemcpDesktopState(..."+args+");"
             self.web.run_javascript_in_world(js,WORLD,None,None,None)
 
@@ -176,6 +232,7 @@ def main():
             if not allowed_action(self.web.get_uri(),verb,self.ready is False):
                 return
             if verb=="refresh":
+                self.auto_start=startup_state()
                 self.error=False
                 self.poll(force=True)
                 return
@@ -183,7 +240,7 @@ def main():
                 return
             self.error=False
             try:
-                self.pending=subprocess.Popen(["systemctl","--user",verb,"freemcp.service"],
+                self.pending=subprocess.Popen(service_command(verb),
                     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 self.pending_verb=verb
             except OSError:
@@ -195,6 +252,7 @@ def main():
                 return False
             if self.pending is not None and self.pending.poll() is not None:
                 self.error=bool(self.pending.returncode)
+                if self.pending_verb in ("enable-startup","disable-startup"): self.auto_start=startup_state()
                 self.pending=None
                 self.pending_verb=None
             conn=http.client.HTTPConnection("127.0.0.1",8770,timeout=.35)

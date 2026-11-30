@@ -113,6 +113,13 @@ def queue_command(s,a):
     return {'id':jid,'status':'awaiting approval','message':'Review command locally, then poll command_status.'}
 
 
+def full_access_remaining(s,now=None):
+    if not full_access_active(s): return 0
+    if now is None: now=time.monotonic()
+    until=min(getattr(s,'full_until',0),s.deadline)
+    return None if until==float('inf') else max(0,int(until-now))
+
+
 def full_access_active(s):
     now=time.monotonic()
     return now<min(getattr(s,'full_until',0),s.deadline) and any(t['exp']>now for t in list(s.tokens.values()))
@@ -541,10 +548,10 @@ class Handler(BaseHTTPRequestHandler):
         print('[AUTH] Access token issued',flush=True); audit(s,kind='auth',status='connected',detail='OAuth token issued'); self.send(200,result)
 
 DASHBOARD_HTML = r'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Free Device to MCP</title><link rel="icon" type="image/png" href="/icon.png"><link rel="stylesheet" href="/style.css"></head><body>
-<header><div class="brand"><img class="logo" src="/icon.png" alt="" width="32" height="32"><div><strong>Free Device to MCP</strong><small>Local device bridge · v0.3.3</small></div></div><div class="header-controls"><button id="session-settings" type="button" aria-expanded="false" aria-controls="session-editor">Settings ▾</button><span id="status" class="pill" role="status">Connecting…</span></div></header>
-<main><section class="panel access-panel" aria-labelledby="access-title"><div class="sectionhead"><h2 id="access-title">Command access</h2><span id="access-status" class="tag" role="status">Need Review</span></div><p class="note">Choose how new commands are authorized. Full Access expires after 60 minutes and returns to Need Review. It is not a sandbox: commands have your account's permissions.</p><div class="access-options"><button id="review-mode" aria-pressed="true">Need Review</button><button id="full-mode" aria-pressed="false">Full Access</button></div><p id="access-detail" class="note" role="status">Waiting for local state…</p></section><section class="panel" id="approvals"><div class="sectionhead"><h2>Command approvals</h2><span class="tag">Pending requests</span></div><p id="approval-note">No pending commands.</p><div id="jobs"></div></section><section class="intro"><div class="eyebrow">DEVICE CONTROL / LOCAL SESSION</div><h1>Your computer, connected.</h1><p>Monitor the authenticated bridge from this device. Diagnostics run automatically. Choose whether new command requests require local review or run automatically during a short Full Access session.</p></section>
+<header><div class="brand"><img class="logo" src="/icon.png" alt="" width="32" height="32"><div><strong>Free Device to MCP</strong><small>Local device bridge · v0.3.3</small></div></div><div class="header-controls"><button id="session-settings" type="button" aria-expanded="false" aria-haspopup="dialog" aria-controls="session-editor">Settings</button><span id="status" class="pill" role="status">Connecting…</span></div></header>
+<main><section class="panel access-panel" aria-labelledby="access-title"><div class="sectionhead"><h2 id="access-title">Command access</h2><span id="access-status" class="tag" role="status">Need Review</span></div><p class="note">Choose how new commands are authorized. Full Access uses the duration selected in Settings and requires local confirmation. It is not a sandbox: commands have your account's permissions.</p><div class="access-options"><button id="review-mode" aria-pressed="true">Need Review</button><button id="full-mode" aria-pressed="false">Full Access</button></div><p id="access-detail" class="note" role="status">Waiting for local state…</p></section><section class="panel" id="approvals"><div class="sectionhead"><h2>Command approvals</h2><span class="tag">Pending requests</span></div><p id="approval-note">No pending commands.</p><div id="jobs"></div></section><section class="intro"><div class="eyebrow">DEVICE CONTROL / LOCAL SESSION</div><h1>Your computer, connected.</h1><p>Monitor the authenticated bridge from this device. Diagnostics run automatically. Choose whether new command requests require local review or run automatically during a short Full Access session.</p></section>
 <div class="stats"><article><small>AUTHORIZATION</small><h2 id="auth">—</h2></article><article><small>SESSION REMAINING</small><h2 id="remaining">—</h2></article><article><small>COMPLETED CALLS</small><h2 id="calls">—</h2></article></div>
-<section id="session-editor" class="panel session-editor" hidden><div class="sectionhead"><h2>Settings</h2></div><label for="theme">Appearance</label><select id="theme"><option value="system">System</option><option value="light">Glass Light</option><option value="dark">Glass Dark</option></select><label for="session-choice">Bridge session duration</label><select id="session-choice"><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="480">8 hours</option><option value="720">12 hours</option><option value="1440">24 hours</option><option value="never">No expiration (until stopped)</option><option value="custom">Custom duration</option></select><div id="session-custom" hidden><label for="session-minutes">Minutes from now (1–1440)</label><input id="session-minutes" type="number" min="1" max="1440" step="1" value="60"></div><div class="session-actions"><button type="button" id="save-session">Apply duration</button><button type="button" id="cancel-session">Cancel</button></div><p class="note">No expiration keeps the bridge running until stopped, not OAuth credentials or Full Access. Applying a duration returns access to Need Review. OAuth access and refresh grants remain time-limited. Restarting revokes tokens, while supported stable-origin registrations are retained. Appearance changes apply immediately.</p><p id="session-feedback" class="note" role="status"></p></section><div class="layout"><section class="panel providers" aria-labelledby="providers-title"><div class="sectionhead"><h2 id="providers-title">Providers</h2><button id="connect-more" aria-expanded="false" aria-controls="connection-setup">+ Connect</button></div>
+<dialog id="session-editor" class="panel session-editor" aria-labelledby="settings-title"><div class="settings-content"><div class="settings-heading"><div><small class="eyebrow">DEVICE PREFERENCES</small><h2 id="settings-title">Settings</h2></div><button id="cancel-session" type="button" aria-label="Close settings">×</button></div><section class="settings-section"><h3>Appearance</h3><label for="theme">Theme</label><select id="theme"><option value="system">System</option><option value="light">Glass Light</option><option value="dark">Glass Dark</option></select></section><section class="settings-section" id="desktop-startup-section" hidden><h3>Startup</h3><div id="desktop-startup-slot"></div><p class="note">Start the bridge at sign-in. Full Access is never enabled automatically.</p></section><section class="settings-section"><h3>Command access</h3><label for="full-choice">Full Access duration</label><select id="full-choice"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour (default)</option><option value="120">2 hours</option><option value="480">8 hours</option><option value="720">12 hours</option><option value="1440">24 hours</option><option value="never">No expiration (until revoked or stopped)</option><option value="custom">Custom duration</option></select><div id="full-custom" hidden><label for="full-minutes">Minutes (1–1440)</label><input id="full-minutes" type="number" min="1" max="1440" step="1" value="60"></div><button id="save-full" type="button">Save access duration</button><p class="note">Changes to active Full Access require confirmation. No expiration never bypasses OAuth or the bridge deadline. Restart returns to Need Review.</p><p id="full-feedback" class="note" role="status"></p></section><section class="settings-section"><h3>Bridge session</h3><label for="session-choice">Bridge session duration</label><select id="session-choice"><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="480">8 hours</option><option value="720">12 hours</option><option value="1440">24 hours</option><option value="never">No expiration (until stopped)</option><option value="custom">Custom duration</option></select><div id="session-custom" hidden><label for="session-minutes">Minutes from now (1–1440)</label><input id="session-minutes" type="number" min="1" max="1440" step="1" value="60"></div><button type="button" id="save-session">Apply bridge duration</button><p class="note">Changing the bridge duration returns access to Need Review. OAuth credentials retain their own expiry.</p><p id="session-feedback" class="note" role="status"></p></section></div></dialog><div class="layout"><section class="panel providers" aria-labelledby="providers-title"><div class="sectionhead"><h2 id="providers-title">Providers</h2><button id="connect-more" aria-expanded="false" aria-controls="connection-setup">+ Connect</button></div>
 <div class="provider-list"><div class="provider"><span class="provider-icon chat-icon" aria-hidden="true">G</span><strong>ChatGPT</strong><span class="provider-status" id="chat-status" data-state="off" role="status"><span class="led"></span><span id="chat-label">Not connected</span></span></div><div class="provider"><span class="provider-icon claude-icon" aria-hidden="true">C</span><strong>Claude</strong><span class="provider-status" data-state="off"><span class="led"></span>Not supported yet</span></div></div>
 <div id="connection-setup" hidden><label for="client">Provider</label><select id="client"><option value="chatgpt">ChatGPT</option><option value="claude">Claude — coming later</option><option value="other">Other MCP client — coming later</option></select><p id="provider-unavailable" class="note" hidden>Provider compatibility has not been verified. No connection will be attempted.</p><div id="chat-setup"><label>Server URL</label><div class="field copy"><code id="url">—</code><button id="copyurl">Copy</button></div><label>Authentication</label><div class="field">OAuth · DCR · scope: probe</div><label>One-time pairing code</label><div class="field copy"><code id="pair">Hidden</code><button id="showpair">Show</button><button id="copypair">Copy</button></div><p class="note">Never share the pairing code. Enter it only on the matching HTTPS authorization page.</p><p class="note">Open <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">ChatGPT Plugins</a>, add a custom MCP server and complete OAuth pairing. After restart, previously saved registrations can reconnect using a fresh pairing code. A used pairing code cannot be reused.</p></div><p class="notice">Never tunnel the dashboard port 8770. Stop Python with Ctrl+C to revoke the session.</p></div></section>
 <section class="panel activity-panel"><div class="sectionhead"><h2>Activity log</h2><span class="tag" id="live">LOCAL / LIVE</span></div><div class="filters"><label for="filter">Show</label><select id="filter"><option value="all">All events</option><option value="execution">Commands</option><option value="auth">Authentication</option><option value="security">Denied requests</option></select><button id="export">Export JSON</button></div><div class="terminal"><div class="terminal-bar"><span class="terminal-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Local terminal</span><span class="terminal-meta">READ ONLY</span></div><div id="events" role="log" aria-live="polite" aria-label="Command activity" tabindex="0"><p class="note">Waiting for activity…</p></div></div><p class="note">Times use your browser's local timezone. Logs are held in memory; the last 200 events are available.</p></section></div><footer>LOCAL ONLY · NO ROOT · NO AI API · EXPERIMENTAL BUILD</footer></main><script src="/app.js" defer></script></body></html>'''
@@ -559,10 +566,12 @@ function renderEvents(){
   const events=[...latest.values()].filter(e=>filter==='all'||e.kind===filter).reverse();
   const sig=JSON.stringify([filter,events]);if(sig===eventSignature)return;eventSignature=sig;
   const scroll=root.scrollTop, focused=document.activeElement===root;
+  const first=Array.from(root.children).find(n=>n.getBoundingClientRect().bottom>root.getBoundingClientRect().top);
+  const anchor=scroll>4&&first?{key:first.dataset.eventKey,top:first.getBoundingClientRect().top-root.getBoundingClientRect().top}:null;
   root.replaceChildren();
   if(!events.length)root.append(node('p','terminal-empty','No activity in this view.'));
   for(const e of events){
-    const row=node('article','terminal-entry'),head=node('div','terminal-entry-head');
+    const row=node('article','terminal-entry'),head=node('div','terminal-entry-head');row.dataset.eventKey=String(e.run_id||e.id);
     const state=String(e.status||'unknown');
     const status=node('span','terminal-state',state);status.dataset.state=state;
     head.append(node('span','terminal-time',new Date(e.time).toLocaleTimeString()),node('span','terminal-tool',e.tool||e.kind),status);
@@ -574,7 +583,8 @@ function renderEvents(){
     if('exit_code' in e)row.append(node('div','terminal-result','exit '+(e.exit_code===null?'unavailable':e.exit_code)+' · '+e.duration_ms+' ms'+(e.truncated?' · truncated':'')));
     root.append(row);
   }
-  root.scrollTop=scroll;
+  const match=anchor&&Array.from(root.children).find(n=>n.dataset.eventKey===anchor.key);
+  root.scrollTop=match?root.scrollTop+match.getBoundingClientRect().top-root.getBoundingClientRect().top-anchor.top:scroll;
   if(focused)root.focus({preventScroll:true});
 }
 
@@ -601,8 +611,15 @@ DASHBOARD_CSS += r"""
 .access-panel{margin-bottom:16px}.access-options{display:grid;grid-template-columns:1fr 1fr;gap:8px}.access-options button{font-size:15px;font-weight:600}.access-options button[aria-pressed='true']{outline:2px solid var(--focus);outline-offset:2px}.access-options #full-mode[aria-pressed='true']{color:var(--danger);border-color:var(--danger);outline-color:var(--danger)}
 """
 DASHBOARD_JS += r"""
-const previousRender=render;render=function(){previousRender();const full=data.access_mode==='full';txt('access-status',full?'Full Access':'Need Review');el('review-mode').setAttribute('aria-pressed',String(!full));el('full-mode').setAttribute('aria-pressed',String(full));el('full-mode').disabled=!data.connected||full;el('review-mode').disabled=!full;txt('access-detail',full?'Automatic execution enabled for new commands · '+Math.floor(data.access_remaining/60)+'m '+data.access_remaining%60+'s left. Returning to review does not stop a command already running.':'New commands require local approval. Existing pending requests remain pending.');};
-async function changeAccess(mode){if(!data)return;if(mode==='full'&&!confirm('Enable Full Access for up to 60 minutes? New commands will execute without individual review and can read, change or delete files accessible to your account. Only enable on a trusted test account. This is not a sandbox. Continue?'))return;try{const r=await fetch('/access-mode',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify(mode==='full'?{mode,confirm:'I understand'}:{mode})});if(!r.ok)throw Error();await tick();}catch(_){alert('Access mode not changed');}}
+const previousRender=render;render=function(){previousRender();const full=data.access_mode==='full';txt('access-status',full?'Full Access':'Need Review');el('review-mode').setAttribute('aria-pressed',String(!full));el('full-mode').setAttribute('aria-pressed',String(full));el('full-mode').disabled=!data.connected||full;el('review-mode').disabled=!full;txt('access-detail',full?'Automatic execution enabled for new commands · '+(data.access_remaining===null?'No expiration.':Math.floor(data.access_remaining/60)+'m '+data.access_remaining%60+'s left.')+' Returning to review does not stop a command already running.':'New commands require local approval. Existing pending requests remain pending.');};
+let fullPreference=60;
+try{const saved=JSON.parse(localStorage.getItem('fdmcp-full-duration')||'60');if(saved===null||Number.isInteger(saved)&&saved>=1&&saved<=1440)fullPreference=saved;}catch(_){}
+async function changeAccess(mode,minutes=fullPreference){
+ if(!data)return false;
+ if(mode==='full'&&!confirm('Enable Full Access '+(minutes===null?'without a timer (until revoked or bridge stops)':'for up to '+minutes+' minutes')+'? New commands execute without individual review and can read, change or delete files accessible to your account. Only enable on a trusted test account. This is not a sandbox. Continue?'))return false;
+ const payload=mode==='full'?{mode,confirm:'I understand',...(minutes===null?{no_expiration:true}:{minutes})}:{mode};
+ try{const r=await fetch('/access-mode',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify(payload)});if(!r.ok)throw Error();await tick();return true;}catch(_){alert('Access mode not changed');return false;}
+}
 el('review-mode').onclick=()=>changeAccess('review');el('full-mode').onclick=()=>changeAccess('full');
 """
 
@@ -634,13 +651,27 @@ DASHBOARD_CSS += r"""
 .session-editor{margin-bottom:8px}.session-editor input{width:100%;min-height:36px;border:1px solid var(--line);border-radius:7px;padding:7px;background:var(--inset);color:var(--ink);font:inherit}.session-actions{display:flex;gap:8px;margin-top:8px}.session-actions button{min-height:44px}.session-editor input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 """
 DASHBOARD_JS += r"""
-const sessionEditor=el('session-editor'),sessionSettings=el('session-settings'),sessionMinutes=el('session-minutes'),sessionChoice=el('session-choice'),saveSession=el('save-session');
+const sessionEditor=el('session-editor'),sessionSettings=el('session-settings'),sessionMinutes=el('session-minutes'),sessionChoice=el('session-choice'),saveSession=el('save-session'),fullChoice=el('full-choice'),fullMinutes=el('full-minutes'),saveFull=el('save-full');
 function syncSessionChoice(){el('session-custom').hidden=sessionChoice.value!=='custom';}
-sessionChoice.onchange=syncSessionChoice;
-function closeSessionEditor(){sessionEditor.hidden=true;sessionSettings.setAttribute('aria-expanded','false');sessionSettings.focus();}
-sessionSettings.onclick=()=>{if(!sessionEditor.hidden){closeSessionEditor();return;}sessionEditor.hidden=false;sessionSettings.setAttribute('aria-expanded','true');if(data){if(data.remaining===null){sessionChoice.value='never';}else{const n=Math.min(1440,Math.max(1,Math.ceil(data.remaining/60)));sessionMinutes.value=n;sessionChoice.value=['30','60','120','480','720','1440'].includes(String(n))?String(n):'custom';}}syncSessionChoice();txt('session-feedback','');sessionChoice.focus();};
+function syncFullChoice(){el('full-custom').hidden=fullChoice.value!=='custom';}
+sessionChoice.onchange=syncSessionChoice;fullChoice.onchange=syncFullChoice;
+function closeSessionEditor(){if(sessionEditor.open)sessionEditor.close();}
+sessionEditor.addEventListener('close',()=>{sessionSettings.setAttribute('aria-expanded','false');sessionSettings.focus();});
+sessionEditor.addEventListener('click',e=>{if(e.target===sessionEditor)closeSessionEditor();});
+sessionSettings.onclick=()=>{if(sessionEditor.open)return;
+ if(data){if(data.remaining===null)sessionChoice.value='never';else{const n=Math.min(1440,Math.max(1,Math.ceil(data.remaining/60)));sessionMinutes.value=n;sessionChoice.value=['30','60','120','480','720','1440'].includes(String(n))?String(n):'custom';}}
+ fullMinutes.value=fullPreference===null?60:fullPreference;fullChoice.value=fullPreference===null?'never':['15','30','60','120','480','720','1440'].includes(String(fullPreference))?String(fullPreference):'custom';
+ syncSessionChoice();syncFullChoice();txt('session-feedback','');txt('full-feedback','');sessionEditor.showModal();sessionSettings.setAttribute('aria-expanded','true');el('cancel-session').focus();};
 el('cancel-session').onclick=closeSessionEditor;
-saveSession.onclick=async()=>{const never=sessionChoice.value==='never';const custom=sessionChoice.value==='custom';const minutes=Number(custom?sessionMinutes.value:sessionChoice.value);if(!data||(!never&&((custom&&!sessionMinutes.checkValidity())||!Number.isInteger(minutes)||minutes<1||minutes>1440))){txt('session-feedback','Choose a valid duration while the bridge is online.');return;}saveSession.disabled=true;try{const r=await fetch('/session-duration',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify(never?{no_expiration:true}:{minutes})});if(!r.ok)throw Error();await tick();closeSessionEditor();}catch(_){txt('session-feedback','Session duration not changed. The bridge may have expired.');}finally{saveSession.disabled=false;}};
+saveFull.onclick=async()=>{const never=fullChoice.value==='never',custom=fullChoice.value==='custom',minutes=never?null:Number(custom?fullMinutes.value:fullChoice.value);
+ if(!never&&((custom&&!fullMinutes.checkValidity())||!Number.isInteger(minutes)||minutes<1||minutes>1440)){txt('full-feedback','Choose a valid duration.');return;}
+ saveFull.disabled=true;
+ try{if(data&&data.access_mode==='full'&&!await changeAccess('full',minutes)){txt('full-feedback','Active access was not changed.');return;}fullPreference=minutes;try{localStorage.setItem('fdmcp-full-duration',JSON.stringify(minutes));}catch(_){}txt('full-feedback','Saved. Full Access still requires local confirmation.');}finally{saveFull.disabled=false;}
+};
+saveSession.onclick=async()=>{const never=sessionChoice.value==='never',custom=sessionChoice.value==='custom',minutes=Number(custom?sessionMinutes.value:sessionChoice.value);
+ if(!data||(!never&&((custom&&!sessionMinutes.checkValidity())||!Number.isInteger(minutes)||minutes<1||minutes>1440))){txt('session-feedback','Choose a valid duration while the bridge is online.');return;}
+ saveSession.disabled=true;try{const r=await fetch('/session-duration',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify(never?{no_expiration:true}:{minutes})});if(!r.ok)throw Error();await tick();txt('session-feedback','Bridge duration applied. Access reset to Need Review.');}catch(_){txt('session-feedback','Session duration not changed. The bridge may have expired.');}finally{saveSession.disabled=false;}
+};
 """
 
 DASHBOARD_CSS += r"""
@@ -712,7 +743,16 @@ def open_dashboard(port, app=False):
 class Dashboard(BaseHTTPRequestHandler):
     def do_POST(self):
         host='127.0.0.1:'+str(self.server.server_port); s=self.server.mcp
-        if self.path not in ('/decision','/access-mode','/session-duration','/cancel-command') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce): self.send_error(403); return
+        if self.path not in ('/decision','/access-mode','/session-duration','/cancel-command') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce):
+            # Drain only a bounded, declared body before rejecting. Closing a
+            # socket with unread data can reset the response on Windows.
+            self.close_connection=True
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not self.headers.get('Transfer-Encoding') and 0<length<=1024:
+                    self.rfile.read(length)
+            except (ValueError,OSError): pass
+            self.send_error(403); return
         try:
             n=int(self.headers.get('Content-Length','0'))
             if not 0<n<=1024: raise ValueError()
@@ -736,8 +776,13 @@ class Dashboard(BaseHTTPRequestHandler):
                 if not isinstance(a,dict) or a.get('mode') not in ('review','full'): raise ValueError()
                 with s.jobs_lock:
                     if a['mode']=='full':
-                        if set(a)!= {'mode','confirm'} or a['confirm']!='I understand' or not any(t['exp']>time.monotonic() for t in list(s.tokens.values())) or time.monotonic()>=s.deadline: raise ValueError()
-                        s.full_until=min(s.deadline,time.monotonic()+3600)
+                        if a.get('confirm')!='I understand' or not any(t['exp']>time.monotonic() for t in list(s.tokens.values())) or time.monotonic()>=s.deadline: raise ValueError()
+                        keys=set(a)
+                        if keys=={'mode','confirm'}: minutes=60
+                        elif keys=={'mode','confirm','minutes'} and type(a['minutes']) is int and 1<=a['minutes']<=1440: minutes=a['minutes']
+                        elif keys=={'mode','confirm','no_expiration'} and a['no_expiration'] is True: minutes=None
+                        else: raise ValueError()
+                        s.full_until=min(s.deadline,float('inf') if minutes is None else time.monotonic()+minutes*60)
                     else:
                         if set(a)!= {'mode'}: raise ValueError()
                         s.full_until=0
@@ -776,9 +821,15 @@ class Dashboard(BaseHTTPRequestHandler):
             active=now<s.deadline and any(t['exp']>now for t in list(s.tokens.values()))
             with s.jobs_lock:
                 jobs=[{k:(v[:2048] if k in ('stdout','stderr') else v) for k,v in j.items() if k!='expires'} for j in s.jobs.values() if j['status'] in ('running','cancelling') or (j['status']=='awaiting approval' and j['expires']>now)]
-            data=json.dumps({'access_mode':'full' if full_access_active(s) else 'review','access_remaining':max(0,int(min(getattr(s,'full_until',0),s.deadline)-now)) if full_access_active(s) else 0,'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events}); typ='application/json'
+            data=json.dumps({'access_mode':'full' if full_access_active(s) else 'review','access_remaining':full_access_remaining(s,now),'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events}); typ='application/json'
         else: self.send_error(404); return
         raw=data.encode(); self.send_response(200); self.send_header('Content-Type',typ); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer'); self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"); self.end_headers(); self.wfile.write(raw)
+
+# Modal settings and one scroll surface for all command output.
+DASHBOARD_CSS += r"""
+dialog.session-editor{position:fixed;inset:0;margin:auto;width:min(480px,calc(100% - 32px));max-height:calc(100dvh - 36px);padding:0;overflow:auto;overscroll-behavior:contain;color:var(--ink);border:1px solid var(--line);border-radius:16px;background:var(--glass-surface,var(--surface));box-shadow:0 20px 70px #0007}
+dialog.session-editor:not([open]){display:none}dialog.session-editor::backdrop{background:#080b1480;backdrop-filter:blur(5px)}.settings-content{padding:18px}.settings-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.settings-heading h2{font-size:20px;margin:0}.settings-heading button{font-size:22px;line-height:1;min-width:34px}.settings-section{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}.settings-section h3{font-size:13px;margin:0 0 6px}.settings-section>button{margin-top:8px}.settings-switch{display:flex;align-items:center;justify-content:space-between;gap:12px}.settings-switch input{width:20px!important;min-height:20px!important;accent-color:var(--focus)}.settings-switch label{margin:0;flex:1}.terminal #events{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable;max-height:clamp(240px,42vh,560px)}.terminal #events .terminal-entry,.terminal #events .terminal-entry-head{position:static}.terminal #events pre.terminal-output{max-height:none;height:auto;overflow:visible;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-width:0}.terminal #events .terminal-entry{min-width:0}
+"""
 
 if __name__=='__main__':
     if hasattr(os,'geteuid') and os.geteuid()==0: raise SystemExit('Do not run as root.')
@@ -813,3 +864,4 @@ if __name__=='__main__':
                 if not active: break
                 time.sleep(.1)
             ui.shutdown(); worker.join(timeout=2)
+

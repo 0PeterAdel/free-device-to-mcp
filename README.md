@@ -13,10 +13,10 @@ FreeMCP is an experimental local device bridge that connects compatible AI assis
 ## What it does
 
 - Authenticated MCP over an assigned, stable ngrok HTTPS hostname.
-- Local command review by default; optional, locally confirmed, time-limited Full Access.
+- Local command review by default; optional, locally confirmed Full Access with configurable duration.
 - Asynchronous command jobs, live bounded output, cancellation, recent job recovery and optional request deduplication.
 - Compact Linux desktop window with Glass Light, Glass Dark and System appearance.
-- Interactive Linux setup, systemd user service, app-menu shortcut and CLI.
+- Interactive Linux setup, systemd user service with optional sign-in startup, app-menu shortcut and CLI.
 - Portable read-only diagnostics on Linux, Windows and macOS.
 
 ## Get started — Linux
