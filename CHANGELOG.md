@@ -26,3 +26,5 @@
 - Integrated native service controls into the glass header; removed duplicate GTK toolbar and added matching offline document. Native operations remain restricted to the local desktop shell.
 
 - Improved async jobs with 120-second default / 900-second maximum timeout, live bounded output pages, cancellation, bounded retention, optional submission deduplication, job recovery and transport response logging.
+
+- Added a glass Settings modal with close/backdrop/Escape, opt-in native sign-in startup, separately configurable Full Access timer with local confirmation, and a single scroll region for activity output.
