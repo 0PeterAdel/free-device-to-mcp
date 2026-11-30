@@ -914,7 +914,7 @@ DASHBOARD_JS += r"""
      if(key==='Tab'){close(true);return;}
      if(key==='Escape'){e.preventDefault();e.stopPropagation();close(true);return;}
      if(key==='ArrowDown'||key==='ArrowUp'){e.preventDefault();move(key==='ArrowDown'?1:-1);}
-     else if(key==='Home'||key==='End'){e.preventDefault();const indices=Array.from(select.options.keys());if(key==='End')indices.reverse();setCurrent(indices.find(i=>!select.options[i].disabled)??-1);}
+     else if(key==='Home'||key==='End'){e.preventDefault();const indices=Array.from(select.options,(_,i)=>i);if(key==='End')indices.reverse();setCurrent(indices.find(i=>!select.options[i].disabled)??-1);}
      else if(key==='Enter'||key===' '){e.preventDefault();choose(current);}
      else if(key.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey){const now=Date.now();typed=(now-lastTyped>650?'':typed)+key.toLowerCase();lastTyped=now;const i=Array.from(select.options).findIndex(o=>!o.disabled&&o.text.toLowerCase().startsWith(typed));if(i>=0){e.preventDefault();setCurrent(i);}}
    });
@@ -925,8 +925,8 @@ DASHBOARD_JS += r"""
    if(dialog){new MutationObserver(()=>{sync();if(!dialog.open)close();}).observe(dialog,{attributes:true,attributeFilter:['open']});dialog.addEventListener('close',()=>close());}
    wrap.append(trigger,list);select.after(wrap);sync();select.hidden=true;
  }
- document.addEventListener('pointerdown',e=>{if(active&&!active.wrap.contains(e.target))active.close();},true);
- document.addEventListener('focusin',e=>{if(active&&!active.wrap.contains(e.target))active.close();});
+ // Dismiss after the outside click lands, avoiding a layout shift before activation.
+ document.addEventListener('click',e=>{if(active&&!active.wrap.contains(e.target))active.close();});
 })();
 """
 
