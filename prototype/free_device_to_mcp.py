@@ -743,7 +743,16 @@ def open_dashboard(port, app=False):
 class Dashboard(BaseHTTPRequestHandler):
     def do_POST(self):
         host='127.0.0.1:'+str(self.server.server_port); s=self.server.mcp
-        if self.path not in ('/decision','/access-mode','/session-duration','/cancel-command') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce): self.send_error(403); return
+        if self.path not in ('/decision','/access-mode','/session-duration','/cancel-command') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce):
+            # Drain only a bounded, declared body before rejecting. Closing a
+            # socket with unread data can reset the response on Windows.
+            self.close_connection=True
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not self.headers.get('Transfer-Encoding') and 0<length<=1024:
+                    self.rfile.read(length)
+            except (ValueError,OSError): pass
+            self.send_error(403); return
         try:
             n=int(self.headers.get('Content-Length','0'))
             if not 0<n<=1024: raise ValueError()
