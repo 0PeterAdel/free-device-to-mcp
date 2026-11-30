@@ -129,3 +129,48 @@ class SessionTests(unittest.TestCase):
         self.assertLessEqual(self.state.full_until-time.monotonic(),3600)
         self.assertEqual(change({'mode':'review'}),204)
         self.assertEqual(self.state.full_until,0)
+
+    def test_custom_and_unlimited_full_access_are_local_and_oauth_bounded(self):
+        self.state.deadline=float('inf')
+        self.state.full_until=0
+        def change(payload,nonce='test-nonce',origin=None):
+            conn=http.client.HTTPConnection('127.0.0.1',self.http.server_port,timeout=5)
+            try:
+                conn.request('POST','/access-mode',json.dumps(payload),{'Content-Type':'application/json','Origin':origin or 'http://127.0.0.1:'+str(self.http.server_port),'X-Local-Nonce':nonce})
+                r=conn.getresponse();r.read();return r.status
+            finally:conn.close()
+        base={'mode':'full','confirm':'I understand'}
+        for value in (0,1441,True,'60',None,2.5):
+            self.assertEqual(change({**base,'minutes':value}),409)
+        for extra in ({'no_expiration':False},{'no_expiration':1},{'minutes':60,'no_expiration':True}):
+            self.assertEqual(change({**base,**extra}),409)
+        self.assertEqual(change({**base,'no_expiration':True},'bad'),403)
+        self.assertEqual(change({**base,'no_expiration':True},origin='https://foreign.invalid'),403)
+        self.assertEqual(change({'mode':'full','no_expiration':True}),409)
+        self.assertEqual(self.state.full_until,0)
+        exp=self.state.tokens['test']['exp']
+        self.assertEqual(change({**base,'minutes':15}),204)
+        self.assertGreater(m.full_access_remaining(self.state),890)
+        self.assertLessEqual(m.full_access_remaining(self.state),900)
+        self.assertEqual(change({**base,'no_expiration':True}),204)
+        self.assertIsNone(m.full_access_remaining(self.state))
+        self.assertEqual(self.state.tokens['test']['exp'],exp)
+        self.state.jobs={};self.state.completed=0;self.state.resource='https://fixture.ngrok-free.dev/mcp';self.state.pair_used=True
+        conn=http.client.HTTPConnection('127.0.0.1',self.http.server_port,timeout=5)
+        try:
+            conn.request('GET','/state')
+            r=conn.getresponse()
+            self.assertEqual(r.status,200)
+            self.assertIsNone(json.loads(r.read())['access_remaining'])
+        finally:conn.close()
+        self.state.tokens['test']['exp']=time.monotonic()-1
+        self.assertFalse(m.full_access_active(self.state))
+        self.assertEqual(change({**base,'no_expiration':True}),409)
+        self.assertEqual(change({'mode':'review'}),204)
+        self.assertEqual(self.state.full_until,0)
+
+    def test_no_access_timer_still_bounded_by_bridge(self):
+        self.state.deadline=time.monotonic()+30
+        self.state.full_until=float('inf')
+        self.assertGreater(m.full_access_remaining(self.state),25)
+        self.assertLessEqual(m.full_access_remaining(self.state),30)
