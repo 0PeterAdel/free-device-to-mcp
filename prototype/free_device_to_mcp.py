@@ -460,7 +460,7 @@ class Handler(BaseHTTPRequestHandler):
             started=time.monotonic()
             r=dispatch(m,s)
             try: self.send(202 if r is None else 200,r)
-            except (BrokenPipeError,ConnectionResetError,TimeoutError):
+            except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError,TimeoutError):
                 print('[MCP] Transport disconnected while returning response; jobs retained in memory',flush=True)
                 return
             print('[MCP] Response status='+str(202 if r is None else 200)+' duration_ms='+str(round((time.monotonic()-started)*1000)),flush=True)

@@ -4,6 +4,10 @@ from pathlib import Path
 import hashlib
 import http.client
 import json
+import socket
+import sys
+import tempfile
+from unittest.mock import patch
 import threading
 import time
 from collections import deque
@@ -95,6 +99,54 @@ class RuntimeSmokeTests(unittest.TestCase):
 
     def test_review_is_default(self):
         self.assertFalse(m.full_access_active(self.s))
+
+    def test_recover_after_lost_submission_response(self):
+        # Simulate a transport loss after dispatch, before the client receives
+        # its job ID. Reconnect using a new HTTP connection to the same bridge.
+        token=m.secret()
+        self.s.tokens[m.digest(token)]={"exp":time.monotonic()+30,"resource":self.s.resource,"scope":m.SCOPE}
+        self.s.full_until=time.monotonic()+25
+        hdr={"Authorization":"Bearer "+token}
+        args={"argv":[sys.executable,"-I","-u","-c","print('recovery-marker')"],
+              "cwd":tempfile.gettempdir(),"reason":"synthetic recovery test","request_id":"lost-submit-001"}
+        real_send=m.Handler.send
+        dropped=threading.Event()
+        def lose_response(handler,status,obj=None,headers=None,page=False):
+            if not dropped.is_set() and status==200 and isinstance(obj,dict) and "result" in obj:
+                dropped.set()
+                handler.close_connection=True
+                try: handler.connection.shutdown(socket.SHUT_RDWR)
+                except OSError: pass
+                raise ConnectionAbortedError("synthetic response disconnect")
+            return real_send(handler,status,obj,headers,page)
+        with patch.object(m.Handler,"send",lose_response):
+            with self.assertRaises((http.client.RemoteDisconnected,ConnectionResetError,ConnectionAbortedError,BrokenPipeError)):
+                self.rpc("tools/call",{"name":"request_command","arguments":args},hdr)
+        self.assertTrue(dropped.is_set())
+        def call(name,arguments):
+            result=self.rpc("tools/call",{"name":name,"arguments":arguments},hdr)["result"]
+            self.assertFalse(result["isError"],result)
+            return json.loads(result["content"][0]["text"])
+        self.assertEqual(self.rpc("ping",headers=hdr)["result"],{})
+        jobs=call("list_commands",{})["jobs"]
+        self.assertEqual(len(jobs),1)
+        jid=jobs[0]["id"]
+        replay=call("request_command",args)
+        self.assertEqual(replay["id"],jid)
+        self.assertTrue(replay["deduplicated"])
+        end=time.monotonic()+10
+        while time.monotonic()<end:
+            result=call("command_status",{"id":jid})
+            if result["status"] not in m.ACTIVE_STATES: break
+            time.sleep(.05)
+        self.assertEqual(result["status"],"success")
+        self.assertEqual(result["stdout"].strip(),"recovery-marker")
+        self.assertEqual(len(self.s.jobs),1)
+        self.s.tokens[m.digest(token)]["exp"]=time.monotonic()-1
+        blocked=self.rpc("tools/call",{"name":"command_status","arguments":{"id":jid}},hdr)["result"]
+        self.assertTrue(blocked["isError"])
+        self.assertFalse(m.full_access_active(self.s))
+
 
 if __name__ == "__main__":
     unittest.main()
