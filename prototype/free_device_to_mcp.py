@@ -831,6 +831,105 @@ dialog.session-editor{position:fixed;inset:0;margin:auto;width:min(480px,calc(10
 dialog.session-editor:not([open]){display:none}dialog.session-editor::backdrop{background:#080b1480;backdrop-filter:blur(5px)}.settings-content{padding:18px}.settings-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}.settings-heading h2{font-size:20px;margin:0}.settings-heading button{font-size:22px;line-height:1;min-width:34px}.settings-section{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}.settings-section h3{font-size:13px;margin:0 0 6px}.settings-section>button{margin-top:8px}.settings-switch{display:flex;align-items:center;justify-content:space-between;gap:12px}.settings-switch input{width:20px!important;min-height:20px!important;accent-color:var(--focus)}.settings-switch label{margin:0;flex:1}.terminal #events{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable;max-height:clamp(240px,42vh,560px)}.terminal #events .terminal-entry,.terminal #events .terminal-entry-head{position:static}.terminal #events pre.terminal-output{max-height:none;height:auto;overflow:visible;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-width:0}.terminal #events .terminal-entry{min-width:0}
 """
 
+# Glass selects retain the native select as the source of truth and fallback.
+DASHBOARD_CSS += r"""
+select{background:var(--glass-button,var(--inset));color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:var(--glass-edge,none);padding:8px 12px}
+.glass-select{position:relative;min-width:0;width:100%}
+.filters .glass-select{flex:1 1 140px;width:auto}
+.glass-select-trigger{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:38px;padding:8px 12px;text-align:left;color:var(--ink);border:1px solid var(--line);border-radius:10px;background:var(--glass-button,var(--inset));box-shadow:var(--glass-edge,none);font:inherit;cursor:pointer}
+.glass-select-trigger:hover{filter:brightness(1.08);border-color:var(--accent)}
+.glass-select-trigger[aria-expanded=true]{border-color:var(--focus)}
+.glass-select-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.glass-chevron{width:8px;height:8px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);margin:0 3px 4px 0;flex:none;color:var(--muted);transition:transform .15s ease}
+.glass-select-trigger[aria-expanded=true] .glass-chevron{transform:rotate(225deg);margin-bottom:0}
+.glass-select-list{position:relative;z-index:2;margin:5px 0 0;padding:4px;max-height:220px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:11px;background:var(--glass-surface,var(--surface));box-shadow:var(--glass-edge,none),0 8px 22px #0003;color:var(--ink);outline:none}
+.glass-select-option{display:flex;align-items:center;gap:10px;min-height:32px;padding:7px 9px;border:1px solid transparent;border-radius:7px;cursor:pointer;font-size:12px;overflow-wrap:anywhere}
+.glass-select-option span:first-child{flex:1;min-width:0}
+.glass-select-option[aria-selected=true]{background:var(--glass-button,var(--inset));border-color:var(--line)}
+.glass-select-option.is-active{border-color:var(--focus);background:var(--accent-bg,var(--inset))}
+.glass-select-option[aria-disabled=true]{opacity:.5;cursor:default}
+.glass-select-tick{visibility:hidden;color:var(--accent);font-weight:700}
+.glass-select-option[aria-selected=true] .glass-select-tick{visibility:visible}
+@media(pointer:coarse){.glass-select-trigger,.glass-select-option{min-height:44px}}
+@media(prefers-reduced-motion:reduce){.glass-chevron{transition:none}}
+"""
+DASHBOARD_JS += r"""
+// Progressive enhancement: original select values and change events remain intact.
+(()=>{
+ let active=null;
+ for(const select of document.querySelectorAll('select:not([multiple])')){
+   const wrap=document.createElement('div');wrap.className='glass-select';
+   const trigger=document.createElement('button');trigger.type='button';trigger.className='glass-select-trigger';
+   trigger.id=select.id+'-glass-trigger';trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-expanded','false');
+   const value=document.createElement('span');value.className='glass-select-value';value.id=select.id+'-glass-value';
+   const chevron=document.createElement('span');chevron.className='glass-chevron';chevron.setAttribute('aria-hidden','true');trigger.append(value,chevron);
+   const list=document.createElement('div');list.className='glass-select-list';list.id=select.id+'-glass-list';list.setAttribute('role','listbox');list.tabIndex=-1;list.hidden=true;
+   trigger.setAttribute('aria-controls',list.id);
+   const label=select.labels&&select.labels[0];
+   if(label){if(!label.id)label.id=select.id+'-glass-label';trigger.setAttribute('aria-labelledby',label.id+' '+value.id);list.setAttribute('aria-labelledby',label.id);}
+   else{trigger.setAttribute('aria-labelledby',value.id);list.setAttribute('aria-label',select.id+' options');}
+   let current=-1,typed='',lastTyped=0;
+   const entries=Array.from(select.options).map((option,i)=>{
+     const row=document.createElement('div');row.className='glass-select-option';row.id=list.id+'-'+i;row.setAttribute('role','option');
+     const text=document.createElement('span');text.textContent=option.text;
+     const tick=document.createElement('span');tick.className='glass-select-tick';tick.textContent='✓';tick.setAttribute('aria-hidden','true');row.append(text,tick);list.append(row);
+     row.addEventListener('pointermove',()=>{if(!option.disabled)setCurrent(i,false);});
+     row.addEventListener('click',()=>choose(i));return row;
+   });
+   function sync(){
+     value.textContent=select.selectedOptions[0]?.text||'Select';
+     trigger.disabled=select.disabled;
+     entries.forEach((row,i)=>{row.setAttribute('aria-selected',String(i===select.selectedIndex));row.setAttribute('aria-disabled',String(select.options[i].disabled));});
+   }
+   function setCurrent(i,scroll=true){
+     if(i<0||i>=entries.length||select.options[i].disabled)return;
+     current=i;entries.forEach((row,j)=>row.classList.toggle('is-active',i===j));
+     list.setAttribute('aria-activedescendant',entries[i].id);
+     if(scroll)entries[i].scrollIntoView({block:'nearest'});
+   }
+   function close(restore=false){
+     list.hidden=true;trigger.setAttribute('aria-expanded','false');list.removeAttribute('aria-activedescendant');
+     if(active===control)active=null;if(restore&&trigger.isConnected)trigger.focus({preventScroll:true});
+   }
+   function open(){
+     if(select.disabled)return;if(active&&active!==control)active.close();
+     sync();list.hidden=false;trigger.setAttribute('aria-expanded','true');active=control;typed='';
+     const i=select.selectedIndex;setCurrent(i>=0&&!select.options[i].disabled?i:Array.from(select.options).findIndex(o=>!o.disabled));
+     list.focus({preventScroll:true});
+   }
+   function choose(i){
+     if(i<0||i>=entries.length||select.options[i].disabled)return;
+     const changed=select.selectedIndex!==i;select.selectedIndex=i;
+     if(changed){select.dispatchEvent(new Event('input',{bubbles:true}));select.dispatchEvent(new Event('change',{bubbles:true}));}
+     sync();close(true);
+   }
+   function move(direction){
+     for(let i=current+direction;i>=0&&i<entries.length;i+=direction){if(!select.options[i].disabled){setCurrent(i);break;}}
+   }
+   const control={wrap,close,sync};
+   trigger.addEventListener('click',()=>list.hidden?open():close(true));
+   trigger.addEventListener('keydown',e=>{if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();open();}});
+   list.addEventListener('keydown',e=>{
+     const key=e.key;
+     if(key==='Tab'){close(true);return;}
+     if(key==='Escape'){e.preventDefault();e.stopPropagation();close(true);return;}
+     if(key==='ArrowDown'||key==='ArrowUp'){e.preventDefault();move(key==='ArrowDown'?1:-1);}
+     else if(key==='Home'||key==='End'){e.preventDefault();const indices=Array.from(select.options.keys());if(key==='End')indices.reverse();setCurrent(indices.find(i=>!select.options[i].disabled)??-1);}
+     else if(key==='Enter'||key===' '){e.preventDefault();choose(current);}
+     else if(key.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey){const now=Date.now();typed=(now-lastTyped>650?'':typed)+key.toLowerCase();lastTyped=now;const i=Array.from(select.options).findIndex(o=>!o.disabled&&o.text.toLowerCase().startsWith(typed));if(i>=0){e.preventDefault();setCurrent(i);}}
+   });
+   select.addEventListener('change',sync);
+   if(label)label.addEventListener('click',e=>{e.preventDefault();trigger.focus();});
+   new MutationObserver(sync).observe(select,{attributes:true,subtree:true,attributeFilter:['disabled','selected']});
+   const dialog=select.closest('dialog');
+   if(dialog){new MutationObserver(()=>{sync();if(!dialog.open)close();}).observe(dialog,{attributes:true,attributeFilter:['open']});dialog.addEventListener('close',()=>close());}
+   wrap.append(trigger,list);select.after(wrap);sync();select.hidden=true;
+ }
+ document.addEventListener('pointerdown',e=>{if(active&&!active.wrap.contains(e.target))active.close();},true);
+ document.addEventListener('focusin',e=>{if(active&&!active.wrap.contains(e.target))active.close();});
+})();
+"""
+
 if __name__=='__main__':
     if hasattr(os,'geteuid') and os.geteuid()==0: raise SystemExit('Do not run as root.')
     if os.name=='nt':
