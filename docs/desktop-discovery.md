@@ -27,3 +27,5 @@ The dashboard shows a green ChatGPT authorization indicator only while a valid t
 
 ## Integrated desktop controls
 Start, Stop and Refresh are inserted into the glass dashboard header by an isolated WebKit script world. The same header is available in the local offline document, so the user can start the service without an already-running bridge. No HTTP or MCP lifecycle endpoint is added. Ordinary browser dashboards do not expose these native controls. Standard window-manager decorations remain available. Real GTK rendering and interactive controls need device validation.
+
+Settings opens as a modal over the dashboard, dismissible with X, Escape or an outside click. The isolated native shell adds the sign-in startup switch even when the bridge is offline; it invokes only fixed user-service enable/disable commands. It does not modify system-wide boot or automatically restore access. Online Settings also exposes the separate Full Access duration preference and bridge duration. Activity output shares one vertical scroll surface and preserves a visible event anchor during updates. Actual WebKitGTK interaction and restart testing remain required.
