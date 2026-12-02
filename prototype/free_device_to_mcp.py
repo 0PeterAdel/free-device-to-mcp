@@ -40,17 +40,23 @@ else:
 COMMANDS=build_commands()
 TOOLS.append({'name':'execute_command','description':'Execute a predefined read-only diagnostic available on this device. OAuth required.', 'inputSchema':{'type':'object','properties':{'command':{'type':'string','enum':list(COMMANDS)}},'required':['command'],'additionalProperties':False}})
 TOOLS.extend([
- {'name':'request_command','description':'Request a command on the local computer. Returns an ID. The device owner chooses Review or time-limited Full Access locally. Review requires approval; Full Access automatically runs new requests as the server user. This is not a sandbox. Use absolute executable path. Never request secrets, destructive commands, or privilege escalation.','inputSchema':{'type':'object','properties':{'argv':{'type':'array','items':{'type':'string'},'minItems':1,'maxItems':32},'cwd':{'type':'string'},'reason':{'type':'string'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':900,'default':120},'request_id':{'type':'string','pattern':'^[A-Za-z0-9_-]{8,64}$'}},'required':['argv','reason'],'additionalProperties':False}},
+ {'name':'request_command','description':'Request a command on the local computer. Returns an ID. The device owner chooses Review or time-limited Full Access locally. Review requires approval; Full Access automatically runs new requests as the server user. This is not a sandbox. Use absolute executable path. Never request secrets, destructive commands, or privilege escalation.','inputSchema':{'type':'object','properties':{'argv':{'type':'array','items':{'type':'string'},'minItems':1,'maxItems':32},'cwd':{'type':'string'},'reason':{'type':'string'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':900,'default':120},'request_id':{'type':'string','pattern':'^[A-Za-z0-9_-]{8,64}$'},'workspace_id':{'type':'string','description':'Explicit workspace ID from create_workspace; omit for legacy default workspace'}},'required':['argv','reason'],'additionalProperties':False}},
  {'name':'command_status','description':'Poll a job without waiting. Use stdout_offset and stderr_offset for subsequent output pages; offsets are character counts. Running jobs return live output.','inputSchema':{'type':'object','properties':{'id':{'type':'string'},'stdout_offset':{'type':'integer','minimum':0},'stderr_offset':{'type':'integer','minimum':0}},'required':['id'],'additionalProperties':False}}
 ])
 TOOLS.extend([
- {'name':'list_commands','description':'Recover recent command IDs and statuses after a transport disconnect. Does not execute commands.','inputSchema':{'type':'object','properties':{},'additionalProperties':False}},
+ {'name':'list_commands','description':'Recover job IDs and statuses after disconnect; optionally filter by workspace. Page using offset and next_offset. Results exist only for retained jobs in this bridge process.','inputSchema':{'type':'object','properties':{'workspace_id':{'type':'string'},'offset':{'type':'integer','minimum':0,'maximum':128}},'additionalProperties':False}},
  {'name':'cancel_command','description':'Request cancellation of a pending or running command by its exact job ID. Does not start a command.','inputSchema':{'type':'object','properties':{'id':{'type':'string'}},'required':['id'],'additionalProperties':False}}
+])
+TOOLS.extend([
+ {'name':'get_capabilities','description':'Discover current bridge capabilities, access mode, limits and supported workflows before using other tools. OAuth required.','inputSchema':{'type':'object','properties':{},'additionalProperties':False}},
+ {'name':'create_workspace','description':'Create a logical grouping for one project or conversation. Retain the returned ID and use it on every request. Workspaces do not isolate OS permissions or files.','inputSchema':{'type':'object','properties':{'name':{'type':'string','minLength':1,'maxLength':80}},'required':['name'],'additionalProperties':False}},
+ {'name':'list_workspaces','description':'List logical workspaces in this bridge process, including the legacy default. No chat identity is inferred.','inputSchema':{'type':'object','properties':{},'additionalProperties':False}}
 ])
 for t in TOOLS:
     t.update(annotations={'readOnlyHint':True,'destructiveHint':False,'openWorldHint':False},securitySchemes=[{'type':'oauth2','scopes':[SCOPE]}],_meta={'securitySchemes':[{'type':'oauth2','scopes':[SCOPE]}]})
 
 for t in TOOLS:
+    if t['name']=='create_workspace': t['annotations']={'readOnlyHint':False,'destructiveHint':False,'openWorldHint':False}
     if t['name'] in ('request_command','cancel_command'): t['annotations']={'readOnlyHint':False,'destructiveHint':True,'openWorldHint':True}
 
 DEFAULT_JOB_TIMEOUT=120
@@ -60,7 +66,73 @@ MAX_PENDING=32
 MAX_REQUEST_IDS=4096
 OUTPUT_LIMIT=65536
 OUTPUT_PAGE=8192
-ACTIVE_STATES={'awaiting approval','running','cancelling'}
+ACTIVE_STATES={'awaiting approval','queued','running','cancelling'}
+MAX_WORKSPACES=16
+MAX_QUEUE=32
+WORKFLOW_INSTRUCTIONS=(
+    'FreeMCP controls a locally authorized computer; it is not a sandbox. '
+    'Call get_capabilities to discover current limits. For a new project or chat create_workspace and retain its ID. '
+    'Workspaces are logical labels, not OS or privacy isolation. Submit request_command once with a unique request_id '
+    'and workspace_id, then poll command_status by job ID. Queued or awaiting approval is not failure; never blindly retry. '
+    'After disconnect, reconnect and use list_commands with workspace_id and offset. '
+    'Jobs and workspaces are retained in memory only and bounded; restart loses them. '
+    'Local approval and OAuth remain mandatory. File exchange and screenshot capture are not yet available.'
+)
+
+
+def workspace_map(s):
+    # Called under jobs_lock; legacy calls remain in the default workspace.
+    if not hasattr(s,'workspaces'):
+        s.workspaces={'default':{'id':'default','name':'Default','created':stamp()}}
+    return s.workspaces
+
+
+def create_workspace(s,name):
+    if not isinstance(name,str) or not name.strip() or len(name)>80 or any(ord(c)<32 for c in name):
+        raise ValueError('Invalid workspace name')
+    with s.jobs_lock:
+        spaces=workspace_map(s)
+        if len(spaces)>=MAX_WORKSPACES: raise ValueError('Workspace limit reached')
+        wid=secrets.token_hex(12)
+        spaces[wid]={'id':wid,'name':name.strip(),'created':stamp()}
+        return dict(spaces[wid])
+
+
+def list_workspaces(s):
+    with s.jobs_lock:
+        return {'workspaces':[dict(w) for w in workspace_map(s).values()],'scope':'current process; logical grouping only'}
+
+
+def capabilities(s):
+    return {'workflow':WORKFLOW_INSTRUCTIONS,'access_mode':'full' if full_access_active(s) else 'review',
+            'workspace_limit':MAX_WORKSPACES,'queue_limit':MAX_QUEUE,'execution_parallelism':1,
+            'default_timeout_seconds':DEFAULT_JOB_TIMEOUT,'max_timeout_seconds':MAX_JOB_TIMEOUT,
+            'history_limit':MAX_JOBS,'output_bytes_per_stream':OUTPUT_LIMIT,'output_page_chars':OUTPUT_PAGE,
+            'restart_recovery':False,'file_exchange':False,'screenshots':False,'automatic_chat_identity':False,
+            'tools':[t['name'] for t in TOOLS]}
+
+
+def schedule_next(s):
+    # Reserve exactly one FIFO worker under lock. Queued automatic grants
+    # never survive a local mode change, expiration or session change.
+    start=None
+    with s.jobs_lock:
+        if any(j['status'] in ('running','cancelling') for j in s.jobs.values()): return
+        now=time.monotonic()
+        for j in s.jobs.values():
+            if j['status']!='queued': continue
+            if now>=s.deadline or not any(t['exp']>now for t in list(s.tokens.values())):
+                j.update(status='expired',finished=stamp()); continue
+            if j.get('approval')=='full_access' and (not full_access_active(s) or j.get('grant_epoch',0)!=getattr(s,'grant_epoch',0)):
+                j.update(status='awaiting approval',expires=min(s.deadline,now+300))
+                j.pop('approval',None)
+                continue
+            j['status']='running';start=(j['id'],list(j['argv']));break
+    if start:
+        jid,argv=start
+        audit(s,kind='execution',tool='request_command',run_id=jid,command=argv,status='running')
+        threading.Thread(target=run_job,args=(s,jid),daemon=True).start()
+
 
 
 def prune_jobs(s):
@@ -77,7 +149,8 @@ def prune_jobs(s):
 
 def queue_command(s,a):
     argv=a.get('argv'); reason=a.get('reason'); cwd=a.get('cwd',os.path.expanduser('~'))
-    timeout=a.get('timeout_seconds',DEFAULT_JOB_TIMEOUT); request_id=a.get('request_id')
+    timeout=a.get('timeout_seconds',DEFAULT_JOB_TIMEOUT); request_id=a.get('request_id'); wid=a.get('workspace_id','default')
+    if not isinstance(wid,str): raise ValueError('Invalid workspace ID')
     if type(timeout) is not int or not 1<=timeout<=MAX_JOB_TIMEOUT: raise ValueError('timeout_seconds must be 1–900')
     if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{8,64}',request_id)): raise ValueError('Invalid request_id')
     if not isinstance(argv,list) or not 1<=len(argv)<=32 or any(not isinstance(x,str) or not x or len(x)>2048 or '\x00' in x or any(ord(c)<32 for c in x) for x in argv): raise ValueError('Invalid argv')
@@ -88,10 +161,12 @@ def queue_command(s,a):
     fingerprint=digest(json.dumps([argv,cwd,reason,timeout],ensure_ascii=True))
     with s.jobs_lock:
         if time.monotonic()>=s.deadline: raise ValueError('Session expired')
+        if wid not in workspace_map(s): raise ValueError('Unknown workspace ID')
+        key=request_id if wid=='default' else (wid,request_id)
         ids=getattr(s,'request_ids',None)
         if ids is None: s.request_ids=ids={}
-        if request_id is not None and request_id in ids:
-            prior,old_fingerprint=ids[request_id]
+        if request_id is not None and key in ids:
+            prior,old_fingerprint=ids[key]
             if old_fingerprint!=fingerprint: raise ValueError('request_id already used with different arguments')
             if prior not in s.jobs: raise ValueError('Original job history evicted; request was not repeated')
             return {'id':prior,'status':s.jobs[prior]['status'],'deduplicated':True,'message':'Original request retained; use command_status.'}
@@ -99,18 +174,18 @@ def queue_command(s,a):
         prune_jobs(s)
         if sum(j['status']=='awaiting approval' for j in s.jobs.values())>=MAX_PENDING: raise ValueError('Pending approval limit reached')
         auto=full_access_active(s)
-        if auto and any(j['status'] in ('running','cancelling') for j in s.jobs.values()): raise ValueError('Full Access busy; poll command_status or list_commands')
+        if auto and sum(j['status']=='queued' for j in s.jobs.values())>=MAX_QUEUE: raise ValueError('Command queue full; poll existing jobs')
         jid=secrets.token_hex(12)
-        s.jobs[jid]={'id':jid,'argv':list(argv),'cwd':cwd,'reason':reason,'timeout_seconds':timeout,'status':'awaiting approval','created':stamp(),'expires':min(s.deadline,time.monotonic()+300)}
+        s.jobs[jid]={'id':jid,'workspace_id':wid,'argv':list(argv),'cwd':cwd,'reason':reason,'timeout_seconds':timeout,'status':'awaiting approval','created':stamp(),'expires':min(s.deadline,time.monotonic()+300)}
         if request_id is not None:
             s.jobs[jid]['request_id']=request_id
-            ids[request_id]=(jid,fingerprint)
-        if auto: s.jobs[jid].update(status='running',approval='full_access')
+            ids[key]=(jid,fingerprint)
+        if auto: s.jobs[jid].update(status='queued',approval='full_access',grant_epoch=getattr(s,'grant_epoch',0))
     if auto:
-        audit(s,kind='execution',tool='request_command',run_id=jid,command=argv,status='running',detail='Full Access: automatic execution')
-        threading.Thread(target=run_job,args=(s,jid),daemon=True).start()
-        return {'id':jid,'status':'running','message':'Command started. Poll command_status for live output; do not resubmit.'}
-    return {'id':jid,'status':'awaiting approval','message':'Review command locally, then poll command_status.'}
+        schedule_next(s)
+        with s.jobs_lock: status=s.jobs[jid]['status']
+        return {'id':jid,'workspace_id':wid,'status':status,'message':'Command accepted. Poll command_status; do not resubmit.'}
+    return {'id':jid,'workspace_id':wid,'status':'awaiting approval','message':'Review command locally, then poll command_status.'}
 
 
 def full_access_remaining(s,now=None):
@@ -142,20 +217,24 @@ def job_status(s,jid,stdout_offset=0,stderr_offset=0):
         return result
 
 
-def list_commands(s):
+def list_commands(s,workspace_id=None,offset=0):
+    if type(offset) is not int or not 0<=offset<=MAX_JOBS: raise ValueError('Invalid offset')
+    if workspace_id is not None and not isinstance(workspace_id,str): raise ValueError('Invalid workspace ID')
     with s.jobs_lock:
         now=time.monotonic()
         for j in s.jobs.values():
             if j['status']=='awaiting approval' and now>=j['expires']: j['status']='expired'
-        return {'jobs':[{k:j[k] for k in ('id','request_id','status','created','timeout_seconds','exit_code','finished') if k in j} for j in reversed(list(s.jobs.values()))][:64],
-                'retained':len(s.jobs),'history_limit':MAX_JOBS,'scope':'current bridge process only'}
+        if workspace_id is not None and workspace_id not in workspace_map(s): raise ValueError('Unknown workspace ID')
+        jobs=[j for j in reversed(list(s.jobs.values())) if workspace_id is None or j.get('workspace_id','default')==workspace_id]
+        page=[{k:j[k] for k in ('id','workspace_id','request_id','status','created','timeout_seconds','exit_code','finished') if k in j} for j in jobs[offset:offset+32]]
+        return {'jobs':page,'retained':len(jobs),'next_offset':offset+len(page) if offset+len(page)<len(jobs) else None,'history_limit':MAX_JOBS,'scope':'current bridge process only'}
 
 
 def cancel_command(s,jid):
     with s.jobs_lock:
         j=s.jobs.get(jid)
         if not j: raise ValueError('Unknown command ID')
-        if j['status']=='awaiting approval': j.update(status='cancelled',finished=stamp())
+        if j['status'] in ('awaiting approval','queued'): j.update(status='cancelled',finished=stamp())
         elif j['status']=='running': j['status']='cancelling'
         status=j['status']
     audit(s,kind='security',status=status,detail='Cancellation requested for job '+jid)
@@ -181,7 +260,7 @@ def run_job(s,jid):
             cancelled=j['status']=='cancelling'
         if cancelled: status='cancelled'; raise ValueError('Cancelled before execution')
         if started>=s.deadline: raise ValueError('Session expired')
-        if j.get('approval')=='full_access' and not full_access_active(s): raise ValueError('Full Access ended before execution')
+        if j.get('approval')=='full_access' and (not full_access_active(s) or j.get('grant_epoch',0)!=getattr(s,'grant_epoch',0)): raise ValueError('Full Access ended before execution')
         proc=subprocess.Popen(argv,cwd=cwd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,shell=False,env={k:v for k,v in os.environ.items() if k in ('SYSTEMROOT','WINDIR','PATH','LANG','LC_ALL','TEMP','TMP')},start_new_session=os.name=='posix')
         def drain(stream,i):
             try:
@@ -223,6 +302,7 @@ def run_job(s,jid):
     for key in ('stdout','stderr'): preview[key]=preview.get(key,'')[:2048]
     if any(len(result.get(key,''))>2048 for key in ('stdout','stderr')): preview['truncated']=True
     audit(s,kind='execution',tool='request_command',run_id=jid,command=argv,status=status,**preview)
+    schedule_next(s)
 
 def digest(s): return hashlib.sha256(s.encode()).hexdigest()
 def challenge(s): return base64.urlsafe_b64encode(hashlib.sha256(s.encode()).digest()).decode().rstrip('=')
@@ -247,22 +327,31 @@ def dispatch(m,s):
     p=m.get('params',{}); method=m['method']
     if not isinstance(p,dict): return err(-32602,'Invalid params')
     if method=='initialize':
-        v=p.get('protocolVersion'); result={'protocolVersion':v if isinstance(v,str) and v in PROTOCOLS else '2025-11-25','capabilities':{'tools':{}},'serverInfo':{'name':'free-device-to-mcp','version':'0.3.3'}}
+        v=p.get('protocolVersion'); result={'protocolVersion':v if isinstance(v,str) and v in PROTOCOLS else '2025-11-25','capabilities':{'tools':{}},'instructions':WORKFLOW_INSTRUCTIONS,'serverInfo':{'name':'free-device-to-mcp','version':'0.3.3'}}
         if result['protocolVersion']=='2025-11-25':
             result['serverInfo'].update(title='Free Device to MCP',icons=[{'src':s.base+'/icon.png','mimeType':'image/png','sizes':['128x128']}])
     elif method=='ping': result={}
     elif method=='tools/list': result={'tools':TOOLS}
     elif method=='tools/call':
         n=p.get('name'); a=p.get('arguments',{})
-        if n in ('request_command','command_status','list_commands','cancel_command'):
+        if n in ('request_command','command_status','list_commands','cancel_command','get_capabilities','create_workspace','list_workspaces'):
             try:
                 if not isinstance(a,dict): raise ValueError('Invalid arguments')
                 if n=='request_command':
-                    if not set(a)<= {'argv','cwd','reason','timeout_seconds','request_id'}: raise ValueError('Invalid arguments')
+                    if not set(a)<= {'argv','cwd','reason','timeout_seconds','request_id','workspace_id'}: raise ValueError('Invalid arguments')
                     o=queue_command(s,a)
                 elif n=='list_commands':
+                    if not set(a)<= {'workspace_id','offset'}: raise ValueError('Invalid arguments')
+                    o=list_commands(s,a.get('workspace_id'),a.get('offset',0))
+                elif n=='get_capabilities':
                     if a: raise ValueError('Invalid arguments')
-                    o=list_commands(s)
+                    o=capabilities(s)
+                elif n=='create_workspace':
+                    if set(a)!={'name'}: raise ValueError('Invalid arguments')
+                    o=create_workspace(s,a['name'])
+                elif n=='list_workspaces':
+                    if a: raise ValueError('Invalid arguments')
+                    o=list_workspaces(s)
                 elif n=='cancel_command':
                     if set(a)!={'id'} or not isinstance(a['id'],str): raise ValueError('Invalid ID')
                     o=cancel_command(s,a['id'])
@@ -593,7 +682,7 @@ async function tick(){try{const r=await fetch('/state',{cache:'no-store'});if(!r
 
 DASHBOARD_CSS += r"""body{background:#f7f9fc;color:#23395e}header{background:#fff;border-color:#dce3ed}.logo{color:#4169da;border-color:#cbd9f6;background:#eaf0ff}.brand small,.eyebrow,footer,p,label,.note,.time,.details,.stats small{color:#526689}.stats article,.panel{background:#fff;border-color:#dce3ed;box-shadow:0 4px 16px #23395e08}.field,select,.event pre{background:#f4f6fa;color:#23395e;border-color:#dce3ed}.pill,.tag{color:#526689;border-color:#dce3ed}.pill.ok,.event .state.success,.event .state.connected{color:#217e5e;border-color:#a5d8c4}.event .state{color:#526689}.event .state.failed,.event .state.denied{color:#a32d39}.event{border-color:#e1e6ee}button{background:#eaf0ff;color:#294da8;border-color:#cbd9f6;padding:8px 12px}button:hover{background:#dce7ff}button:focus-visible,select:focus-visible{outline:2px solid #4169da;outline-offset:2px}.notice{background:#edf3ff;color:#23395e;border-color:#cbd9f6}a{color:#315bc6}ol{color:#526689}#approvals{margin-bottom:24px}#jobs pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f6fa;padding:12px;border-radius:8px}#jobs button{margin-right:8px}#jobs article{border-top:1px solid #dce3ed;padding:12px 0}"""
 DASHBOARD_JS += r"""
-let jobSignature=''; const originalRender=render;render=function(){originalRender();const sig=JSON.stringify(data.jobs);if(sig===jobSignature)return;jobSignature=sig;const box=el('jobs');box.replaceChildren();const pending=data.jobs.filter(j=>j.status==='awaiting approval');const running=data.jobs.filter(j=>['running','cancelling'].includes(j.status));for(const j of running){const a=node('article');a.append(node('strong','',j.status==='cancelling'?'Cancelling…':'Command running'),node('pre','',JSON.stringify(j.argv)),node('p','note','Timeout: '+j.timeout_seconds+' seconds'));const b=node('button','','Cancel command');b.disabled=j.status==='cancelling';b.onclick=async()=>{if(!confirm('Cancel this command?'))return;b.disabled=true;try{const r=await fetch('/cancel-command',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({id:j.id})});if(!r.ok)throw Error();await tick();}catch(e){b.disabled=false;alert('Cancellation failed');}};a.append(b);box.append(a);}txt('approval-note',pending.length?'Review the exact executable, arguments and directory. An approved command runs with your OS account permissions.':'No pending commands.');for(const j of pending){const a=node('article');a.append(node('strong','',j.reason),node('pre','',JSON.stringify(j.argv,null,2)),node('p','note','Working directory: '+j.cwd+' · Timeout: '+j.timeout_seconds+'s'));for(const decision of ['approve','reject']){const b=node('button','',decision==='approve'?'Approve this command':'Reject');b.onclick=async()=>{if(decision==='approve'&&!confirm('Run exactly the displayed command with your user permissions?'))return;b.disabled=true;try{const r=await fetch('/decision',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({id:j.id,decision})});if(!r.ok)throw Error();await tick();}catch(e){b.disabled=false;alert('Decision failed or expired');}};a.append(b);}box.append(a);}};
+let jobSignature=''; const originalRender=render;render=function(){originalRender();const sig=JSON.stringify(data.jobs);if(sig===jobSignature)return;jobSignature=sig;const box=el('jobs');box.replaceChildren();const pending=data.jobs.filter(j=>j.status==='awaiting approval');const running=data.jobs.filter(j=>['queued','running','cancelling'].includes(j.status));for(const j of running){const a=node('article');a.append(node('strong','',j.status==='cancelling'?'Cancelling…':j.status==='queued'?'Command queued':'Command running'),node('pre','',JSON.stringify(j.argv)),node('p','note','Workspace: '+(j.workspace_id||'default')+' · Timeout: '+j.timeout_seconds+' seconds'));const b=node('button','','Cancel command');b.disabled=j.status==='cancelling';b.onclick=async()=>{if(!confirm('Cancel this command?'))return;b.disabled=true;try{const r=await fetch('/cancel-command',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({id:j.id})});if(!r.ok)throw Error();await tick();}catch(e){b.disabled=false;alert('Cancellation failed');}};a.append(b);box.append(a);}txt('approval-note',pending.length?'Review the exact executable, arguments and directory. An approved command runs with your OS account permissions.':'No pending commands.');for(const j of pending){const a=node('article');a.append(node('strong','',j.reason),node('pre','',JSON.stringify(j.argv,null,2)),node('p','note','Workspace: '+(j.workspace_id||'default')+' · Working directory: '+j.cwd+' · Timeout: '+j.timeout_seconds+'s'));for(const decision of ['approve','reject']){const b=node('button','',decision==='approve'?'Approve this command':'Reject');b.onclick=async()=>{if(decision==='approve'&&!confirm('Run exactly the displayed command with your user permissions?'))return;b.disabled=true;try{const r=await fetch('/decision',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({id:j.id,decision})});if(!r.ok)throw Error();await tick();}catch(e){b.disabled=false;alert('Decision failed or expired');}};a.append(b);}box.append(a);}};
 """
 
 # UI UX Pro Max accessibility and theme guidance, applied to the existing HTML UI.
@@ -770,6 +859,7 @@ class Dashboard(BaseHTTPRequestHandler):
                     if now>=s.deadline: raise ValueError()
                     s.deadline=float('inf') if unlimited else now+a['minutes']*60
                     s.full_until=0
+                    s.grant_epoch=getattr(s,'grant_epoch',0)+1
                 audit(s,kind='security',status='review',detail='Local owner set session duration to '+('no expiration' if unlimited else str(a['minutes'])+' minutes')+'; access reset to Need Review')
                 self.send_response(204); self.end_headers(); return
             if self.path=='/access-mode':
@@ -786,6 +876,7 @@ class Dashboard(BaseHTTPRequestHandler):
                     else:
                         if set(a)!= {'mode'}: raise ValueError()
                         s.full_until=0
+                    s.grant_epoch=getattr(s,'grant_epoch',0)+1
                 audit(s,kind='security',status='full access' if a['mode']=='full' else 'review',detail='Local owner changed command access mode')
                 self.send_response(204); self.end_headers(); return
             jid=a['id']; decision=a['decision']
@@ -793,12 +884,11 @@ class Dashboard(BaseHTTPRequestHandler):
             with s.jobs_lock:
                 j=s.jobs.get(jid)
                 if not j or j['status']!='awaiting approval' or time.monotonic()>=j['expires'] or not any(t['exp']>time.monotonic() for t in s.tokens.values()): raise ValueError()
-                if decision=='approve' and any(x['status'] in ('running','cancelling') for x in s.jobs.values()): raise ValueError('Another command is running')
-                j['status']='running' if decision=='approve' else 'rejected'
+                if decision=='approve' and sum(x['status']=='queued' for x in s.jobs.values())>=MAX_QUEUE: raise ValueError('Command queue full')
+                j['status']='queued' if decision=='approve' else 'rejected'
                 if decision=='approve': j['approval']='local_review'
             if decision=='approve':
-                audit(s,kind='execution',tool='request_command',run_id=jid,command=j['argv'],status='running')
-                threading.Thread(target=run_job,args=(s,jid),daemon=True).start()
+                schedule_next(s)
             else: audit(s,kind='execution',tool='request_command',run_id=jid,command=j['argv'],status='denied')
         except (ValueError,KeyError,TypeError): self.send_error(409); return
         self.send_response(204); self.end_headers()
@@ -820,7 +910,7 @@ class Dashboard(BaseHTTPRequestHandler):
             with s.audit_lock: events=list(s.audit); completed=s.completed
             active=now<s.deadline and any(t['exp']>now for t in list(s.tokens.values()))
             with s.jobs_lock:
-                jobs=[{k:(v[:2048] if k in ('stdout','stderr') else v) for k,v in j.items() if k!='expires'} for j in s.jobs.values() if j['status'] in ('running','cancelling') or (j['status']=='awaiting approval' and j['expires']>now)]
+                jobs=[{k:(v[:2048] if k in ('stdout','stderr') else v) for k,v in j.items() if k!='expires'} for j in s.jobs.values() if j['status'] in ('queued','running','cancelling') or (j['status']=='awaiting approval' and j['expires']>now)]
             data=json.dumps({'access_mode':'full' if full_access_active(s) else 'review','access_remaining':full_access_remaining(s,now),'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events}); typ='application/json'
         else: self.send_error(404); return
         raw=data.encode(); self.send_response(200); self.send_header('Content-Type',typ); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer'); self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"); self.end_headers(); self.wfile.write(raw)
