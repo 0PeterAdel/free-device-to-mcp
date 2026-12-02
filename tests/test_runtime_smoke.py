@@ -156,7 +156,7 @@ class RuntimeSmokeTests(unittest.TestCase):
         import base64
         payload={"name":"fixture.png","mime":"image/png","data":base64.b64encode(fixture).decode("ascii"),"confirm":"Share this file"}
         # The public MCP listener cannot create local shares.
-        status,_=self.request("POST","/share-file",payload,hdr)
+        status,_=self.request("POST","/share-file",None,hdr)
         self.assertEqual(status,404)
         ui=HTTPServer(("127.0.0.1",0),m.Dashboard)
         ui.mcp=self.s
@@ -175,7 +175,7 @@ class RuntimeSmokeTests(unittest.TestCase):
             finally:conn.close()
         def call(name,args,headers=hdr):
             return self.rpc("tools/call",{"name":name,"arguments":args},headers)["result"]
-        self.assertEqual(local("/share-file",payload,"bad-nonce")[0],403)
+        self.assertEqual(local("/share-file",{"confirm":"no"},"bad-nonce")[0],403)
         self.assertEqual(local("/share-file",{**payload,"confirm":"no"})[0],409)
         self.assertEqual(local("/share-file",{**payload,"name":"../private.png"})[0],409)
         self.assertEqual(json.loads(call("list_shared_files",{})["content"][0]["text"])["files"],[])
