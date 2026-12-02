@@ -120,3 +120,21 @@ class SetupTests(unittest.TestCase):
             for name,source in [('dashboard.js',runtime.DASHBOARD_JS),('native.js',CONTROL_SCRIPT)]:
                 path=Path(tmp)/name;path.write_text(source,encoding='utf-8')
                 subprocess.run([shutil.which('node'),'--check',str(path)],check=True,capture_output=True)
+
+    def test_glass_selects_preserve_native_values_and_change_events(self):
+        for name in ('theme','full-choice','session-choice','client','filter'):
+            self.assertIn('<select id="'+name+'">',runtime.DASHBOARD_HTML)
+        js=runtime.DASHBOARD_JS
+        css=runtime.DASHBOARD_CSS
+        self.assertIn("select.after(wrap);sync();select.hidden=true",js)
+        self.assertIn("select.dispatchEvent(new Event('change',{bubbles:true}))",js)
+        self.assertIn("list.setAttribute('role','listbox')",js)
+        self.assertIn("row.setAttribute('role','option')",js)
+        self.assertIn("aria-activedescendant",js)
+        self.assertIn("key==='Escape'",js)
+        self.assertIn("key==='ArrowDown'||key==='ArrowUp'",js)
+        self.assertIn("if(dialog){new MutationObserver",js)
+        self.assertIn(".glass-select-trigger",css)
+        self.assertIn(".glass-select-list",css)
+        self.assertIn("background:var(--glass-button,var(--inset))",css)
+        self.assertIn(".glass-select-option[aria-selected=true]",css)

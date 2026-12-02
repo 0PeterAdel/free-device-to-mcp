@@ -28,3 +28,5 @@
 - Improved async jobs with 120-second default / 900-second maximum timeout, live bounded output pages, cancellation, bounded retention, optional submission deduplication, job recovery and transport response logging.
 
 - Added a glass Settings modal with close/backdrop/Escape, opt-in native sign-in startup, separately configurable Full Access timer with local confirmation, and a single scroll region for activity output.
+
+- Unified dashboard select fields and their expanded menus with Glass Dark and Glass Light; retains native select state, keyboard navigation and change events. Menus expand within the settings scroll surface to avoid clipping.
