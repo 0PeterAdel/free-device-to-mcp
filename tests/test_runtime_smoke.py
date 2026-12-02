@@ -148,5 +148,71 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertFalse(m.full_access_active(self.s))
 
 
+    def test_local_share_grants_and_provider_image_content(self):
+        token=m.secret()
+        self.s.tokens[m.digest(token)]={"exp":time.monotonic()+30,"resource":self.s.resource,"scope":m.SCOPE,"client_id":"fixture-client"}
+        hdr={"Authorization":"Bearer "+token}
+        fixture=m.ICON_PNG
+        import base64
+        payload={"name":"fixture.png","mime":"image/png","data":base64.b64encode(fixture).decode("ascii"),"confirm":"Share this file"}
+        # The public MCP listener cannot create local shares.
+        status,_=self.request("POST","/share-file",payload,hdr)
+        self.assertEqual(status,404)
+        ui=HTTPServer(("127.0.0.1",0),m.Dashboard)
+        ui.mcp=self.s
+        self.s.ui_nonce="local-fixture"
+        worker=threading.Thread(target=ui.serve_forever,kwargs={"poll_interval":.05},daemon=True)
+        worker.start()
+        self.addCleanup(ui.server_close)
+        self.addCleanup(worker.join,2)
+        self.addCleanup(ui.shutdown)
+        def local(path,payload,nonce="local-fixture"):
+            conn=http.client.HTTPConnection("127.0.0.1",ui.server_port,timeout=5)
+            try:
+                conn.request("POST",path,json.dumps(payload),{"Content-Type":"application/json","Origin":"http://127.0.0.1:"+str(ui.server_port),"X-Local-Nonce":nonce})
+                r=conn.getresponse()
+                return r.status,r.read()
+            finally:conn.close()
+        def call(name,args,headers=hdr):
+            return self.rpc("tools/call",{"name":name,"arguments":args},headers)["result"]
+        self.assertEqual(local("/share-file",payload,"bad-nonce")[0],403)
+        self.assertEqual(local("/share-file",{**payload,"confirm":"no"})[0],409)
+        self.assertEqual(local("/share-file",{**payload,"name":"../private.png"})[0],409)
+        self.assertEqual(json.loads(call("list_shared_files",{})["content"][0]["text"])["files"],[])
+        status,body=local("/share-file",payload)
+        self.assertEqual(status,201)
+        sid=json.loads(body)["id"]
+        self.assertEqual(json.loads(call("list_shared_files",{})["content"][0]["text"])["files"][0]["id"],sid)
+        result=call("read_shared_file",{"id":sid})
+        self.assertFalse(result["isError"])
+        self.assertEqual(result["content"][1],{"type":"image","mimeType":"image/png","data":payload["data"]})
+        self.assertTrue(call("read_shared_file",{"id":sid},{})["isError"])
+        # A different OAuth principal cannot access a grant.
+        self.s.tokens[m.digest(token)]["client_id"]="other-client"
+        self.assertTrue(call("read_shared_file",{"id":sid})["isError"])
+        self.s.tokens[m.digest(token)]["client_id"]="fixture-client"
+        self.assertEqual(local("/revoke-share",{"id":sid})[0],204)
+        self.assertTrue(call("read_shared_file",{"id":sid})["isError"])
+
+    def test_share_size_expiry_and_text_resource(self):
+        import base64
+        self.s.tokens["fixture"]={"exp":time.monotonic()+30,"client_id":"fixture-client"}
+        def payload(raw,name="fixture.txt",mime="text/plain"):
+            return {"name":name,"mime":mime,"data":base64.b64encode(raw).decode("ascii"),"confirm":"Share this file"}
+        with self.assertRaises(ValueError):m.share_file(self.s,payload(b"x"*(m.SHARE_LIMIT+1)))
+        with self.assertRaises(ValueError):m.share_file(self.s,payload(b"not an image","bad.png","image/png"))
+        sid=m.share_file(self.s,payload(b"hello"))["id"]
+        self.assertEqual(m.read_shared_file(self.s,sid,"fixture-client")[1]["resource"]["text"],"hello")
+        self.s.shares[sid]["expires"]=time.monotonic()-1
+        self.assertEqual(m.shared_files(self.s,"fixture-client"),[])
+        with self.assertRaises(ValueError):m.read_shared_file(self.s,sid,"fixture-client")
+
+    def test_provider_discovery_is_truthful(self):
+        init=self.rpc("initialize",{"protocolVersion":"2025-11-25"})["result"]
+        self.assertIn("get_capabilities",init["instructions"])
+        names={t["name"] for t in self.rpc("tools/list")["result"]["tools"]}
+        self.assertTrue({"get_capabilities","create_workspace","list_workspaces","list_shared_files","read_shared_file"}<=names)
+        self.assertTrue(self.rpc("tools/call",{"name":"get_capabilities","arguments":{}})["result"]["isError"])
+
 if __name__ == "__main__":
     unittest.main()
