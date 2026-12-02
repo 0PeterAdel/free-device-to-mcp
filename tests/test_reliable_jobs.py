@@ -94,3 +94,60 @@ class ReliableJobs(unittest.TestCase):
         self.assertEqual(result['status'],'success')
         self.assertEqual(result['stdout'].strip(),'long-ok')
         self.assertGreaterEqual(result['duration_ms'],21000)
+
+    def test_workspace_queue_and_scoped_request_ids(self):
+        a=m.create_workspace(self.s,'Project A')['id']
+        b=m.create_workspace(self.s,'Project B')['id']
+        first=m.queue_command(self.s,self.args("import time;print('first',flush=True);time.sleep(1.5)",workspace_id=a,request_id='shared-key'))
+        self.until(first['id'],lambda j:'first' in j['stdout'])
+        second_args=self.args("print('second')",workspace_id=b,request_id='shared-key')
+        second=m.queue_command(self.s,second_args)
+        self.assertEqual(second['status'],'queued')
+        self.assertNotEqual(first['id'],second['id'])
+        self.assertEqual(m.queue_command(self.s,second_args)['id'],second['id'])
+        self.assertEqual([j['id'] for j in m.list_commands(self.s,a)['jobs']],[first['id']])
+        self.assertEqual([j['id'] for j in m.list_commands(self.s,b)['jobs']],[second['id']])
+        self.assertEqual(self.done(first['id'])['status'],'success')
+        self.assertEqual(self.done(second['id'])['stdout'].strip(),'second')
+
+    def test_queued_access_change_requires_fresh_review(self):
+        first=m.queue_command(self.s,self.args("import time;print('started',flush=True);time.sleep(1.5)"))
+        self.until(first['id'],lambda j:'started' in j['stdout'])
+        second=m.queue_command(self.s,self.args("print('must-not-run')"))
+        self.assertEqual(second['status'],'queued')
+        with self.s.jobs_lock:
+            self.s.grant_epoch=1
+        self.done(first['id'])
+        state=self.until(second['id'],lambda j:j['status']=='awaiting approval')
+        self.assertEqual(state['stdout'],'')
+        self.assertEqual(m.cancel_command(self.s,second['id'])['status'],'cancelled')
+
+    def test_cancel_queued_job_never_starts(self):
+        first=m.queue_command(self.s,self.args("import time;time.sleep(1)"))
+        second=m.queue_command(self.s,self.args("print('must-not-run')"))
+        self.assertEqual(second['status'],'queued')
+        self.assertEqual(m.cancel_command(self.s,second['id'])['status'],'cancelled')
+        self.done(first['id'])
+        self.assertEqual(m.job_status(self.s,second['id'])['stdout'],'')
+
+    def test_workspace_bounds_and_discovery(self):
+        with self.assertRaises(ValueError):m.create_workspace(self.s,'')
+        with self.assertRaises(ValueError):m.queue_command(self.s,self.args('print(1)',workspace_id='nonexistent'))
+        caps=m.capabilities(self.s)
+        self.assertEqual(caps['execution_parallelism'],1)
+        self.assertFalse(caps['restart_recovery'])
+        for i in range(m.MAX_WORKSPACES-1):m.create_workspace(self.s,'Project '+str(i))
+        with self.assertRaises(ValueError):m.create_workspace(self.s,'overflow')
+        self.assertEqual(len(m.list_workspaces(self.s)['workspaces']),m.MAX_WORKSPACES)
+
+    def test_job_list_pagination(self):
+        self.s.full_until=0
+        for i in range(35):
+            jid=m.queue_command(self.s,self.args('print(1)'))['id']
+            m.cancel_command(self.s,jid)
+        first=m.list_commands(self.s,'default')
+        second=m.list_commands(self.s,'default',first['next_offset'])
+        self.assertEqual(len(first['jobs']),32)
+        self.assertEqual(len(second['jobs']),3)
+        self.assertIsNone(second['next_offset'])
+        self.assertFalse({j['id'] for j in first['jobs']}&{j['id'] for j in second['jobs']})
