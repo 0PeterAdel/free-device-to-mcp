@@ -1,6 +1,6 @@
 # Roadmap
 
-Experimental development; private repository. Milestones describe evidence and scope, not a stable release promise.
+Experimental development; public source repository. Milestones describe evidence and scope, not a stable release promise.
 
 | Workstream | Current status | Evidence / tracker |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Experimental development; private repository. Milestones describe evidence and s
 | Durable OAuth and restart recovery | Partial; client registration retained on POSIX only | #14 |
 | Transport termination investigation | Open; longer execution alone does not prove resolution | [#30](https://github.com/0PeterAdel/free-device-to-mcp/issues/30) |
 | Independent security review | Pending | Release gate |
-| Public beta / stable release | Blocked on release gates | No release yet |
+| Public beta / stable release | Blocked on release gates | Source is public; no stable release yet |
 
 ## Next priorities
 
@@ -32,6 +32,13 @@ Experimental development; private repository. Milestones describe evidence and s
 - Verified command cancellation and process cleanup.
 - Real client compatibility and accurate plan/limit documentation.
 - No credentials, private endpoints or personal command output in the repository.
-- Explicit maintainer approval before changing repository visibility or publishing packages.
+- Explicit maintainer approval before publishing packages or declaring a stable release.
 
 Use GitHub Issues as the source of truth. Close items only after acceptance criteria are met.
+
+## Device Workspace generation
+
+- #38: logical project groups, bounded FIFO and scoped request IDs.
+- #39: opt-in durable history, principal binding and interrupted-job recovery; no automatic replay.
+- #40: locally approved sharing foundation, then provider attachments and interactive OS screenshot picker.
+- #41: verify actual provider discovery, schema refresh, image/resource output and negotiated Tasks support.
