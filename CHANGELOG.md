@@ -30,3 +30,5 @@
 - Added a glass Settings modal with close/backdrop/Escape, opt-in native sign-in startup, separately configurable Full Access timer with local confirmation, and a single scroll region for activity output.
 
 - Unified dashboard select fields and their expanded menus with Glass Dark and Glass Light; retains native select state, keyboard navigation and change events. Menus expand within the settings scroll surface to avoid clipping.
+
+- Device workspace foundation: logical workspaces, bounded serial queue, scoped idempotency, paged history and authenticated capability discovery. Local explicit file/screenshot selection with expiring OAuth-client-bound image/resource output. No durable restart recovery, automatic screenshot capture or provider attachment import yet.
