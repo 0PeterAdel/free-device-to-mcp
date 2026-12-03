@@ -1,0 +1,85 @@
+import base64
+import json
+import unittest
+from unittest.mock import patch
+from prototype.screen_access import ScreenAccess,MAX_SCREEN_BYTES
+import native_screen
+
+
+class ScreenTests(unittest.TestCase):
+    def setUp(self):
+        self.now=100
+        self.s=ScreenAccess(lambda:self.now)
+        self.client='client-a'
+        self.workspace='workspace-a'
+        self.image=base64.b64encode(b'\xff\xd8\xffsynthetic-jpeg\xff\xd9').decode()
+
+    def allow(self):
+        self.s.claim(self.client)
+        self.s.allow(self.client,self.workspace,10,1000)
+
+    def request(self):
+        return self.s.request(self.client,self.workspace,'Verify UI')['id']
+
+    def test_permission_claim_and_image_result(self):
+        with self.assertRaises(ValueError):self.request()
+        with self.assertRaises(ValueError):self.s.allow(self.client,self.workspace,10,1000)
+        self.allow()
+        sid=self.request()
+        self.assertEqual(json.loads(self.s.result(self.client,self.workspace,sid)[0]['text'])['status'],'queued')
+        self.assertIsNone(self.s.claim('other'))
+        self.assertEqual(self.s.claim(self.client)['id'],sid)
+        self.assertIsNone(self.s.claim(self.client))
+        self.s.complete(self.client,sid,self.image)
+        self.assertEqual(self.s.result(self.client,self.workspace,sid)[1],{'type':'image','mimeType':'image/jpeg','data':self.image})
+        with self.assertRaises(ValueError):self.s.result('other',self.workspace,sid)
+        with self.assertRaises(ValueError):self.s.result(self.client,'other',sid)
+        self.s.revoke()
+        with self.assertRaises(ValueError):self.s.result(self.client,self.workspace,sid)
+
+    def test_limits_expiry_and_heartbeat(self):
+        self.allow()
+        sid=self.request()
+        with self.assertRaises(ValueError):self.request()
+        self.s.claim(self.client)
+        with self.assertRaises(ValueError):self.s.complete(self.client,sid,'not-base64')
+        with self.assertRaises(ValueError):self.s.complete(self.client,sid,base64.b64encode(b'x'*(MAX_SCREEN_BYTES+1)).decode())
+        self.s.complete(self.client,sid,None)
+        with self.assertRaises(ValueError):self.request()
+        self.now+=9
+        self.assertIsNone(self.s.state(local=True)['grant'])
+        self.s.claim(self.client)
+        with self.assertRaises(ValueError):self.request()
+        self.s.allow(self.client,self.workspace,1,1000)
+        for i in range(6):
+            if i:
+                self.now+=5;self.s.claim(self.client)
+                self.now+=5;self.s.claim(self.client)
+            sid=self.request();self.s.claim(self.client);self.s.complete(self.client,sid,self.image)
+        self.now+=5;self.s.claim(self.client)
+        self.assertEqual(self.s.state(local=True)['grant']['remaining_captures'],0)
+        self.now+=5;self.s.claim(self.client)
+        with self.assertRaises(ValueError):self.request()
+
+    def test_revocation_during_capture(self):
+        self.allow();sid=self.request();self.s.claim(self.client);self.s.revoke()
+        with self.assertRaises(ValueError):self.s.complete(self.client,sid,self.image)
+        self.assertIsNone(self.s.state(local=True)['job'])
+
+    def test_native_helper_notifies_then_captures_once(self):
+        calls=[]
+        def request(method,path,body=None,nonce=None):
+            calls.append(path)
+            if path=='/screen-helper':return {'nonce':'fixture'}
+            if path=='/screen-claim':return {'job':{'id':'fixture-id'}}
+            self.assertEqual(body,{'id':'fixture-id','data':self.image})
+            return {}
+        with patch.object(native_screen,'available',return_value=True),patch.object(native_screen,'local_request',side_effect=request),patch.object(native_screen,'capture_jpeg',side_effect=lambda _:calls.append('capture') or self.image):
+            native_screen.step(lambda:True,lambda:calls.append('notify') or True)
+        self.assertEqual(calls,['/screen-helper','/screen-claim','notify','capture','/screen-result'])
+
+    def test_native_helper_denies_capture_without_notification(self):
+        with patch.object(native_screen,'available',return_value=True),patch.object(native_screen,'local_request',side_effect=[{'nonce':'fixture'},{'job':{'id':'fixture-id'}},{}]) as request,patch.object(native_screen,'capture_jpeg') as capture:
+            native_screen.step(lambda:True,lambda:False)
+            capture.assert_not_called()
+            self.assertEqual(request.call_args.args[2],{'id':'fixture-id','data':None})
