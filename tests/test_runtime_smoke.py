@@ -214,5 +214,17 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertTrue({"get_capabilities","create_workspace","list_workspaces","list_shared_files","read_shared_file"}<=names)
         self.assertTrue(self.rpc("tools/call",{"name":"get_capabilities","arguments":{}})["result"]["isError"])
 
+    def test_share_rejects_ambiguous_active_principals(self):
+        import base64
+        self.s.tokens['one']={'exp':time.monotonic()+30,'client_id':'fixture-client'}
+        self.s.tokens['unknown']={'exp':time.monotonic()+30}
+        self.assertIsNone(m.active_principal(self.s))
+        with self.assertRaises(ValueError):
+            m.share_file(self.s,{'name':'fixture.txt','mime':'text/plain',
+                'data':base64.b64encode(b'hello').decode(),'confirm':'Share this file'})
+        self.s.tokens.pop('unknown')
+        self.assertEqual(m.active_principal(self.s),'fixture-client')
+
+
 if __name__ == "__main__":
     unittest.main()
