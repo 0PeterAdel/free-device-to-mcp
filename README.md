@@ -144,7 +144,7 @@ The local dashboard is not the public MCP endpoint. General terminal execution i
 | macOS / Windows | Portable runtime tests in CI; native desktop installers and end-to-end support pending. |
 | ChatGPT | Custom OAuth connection, diagnostics and asynchronous command workflow verified on maintainer's account. Newer file/image tools require live validation. |
 | Claude / other MCP clients | Not yet supported by the current OAuth callback policy. |
-| Free client tiers | Eligibility and compatibility not verified. |
+| Free client tiers | ChatGPT Free and Claude Free are not verified. Eligibility and usage limits vary by provider. |
 
 Automated CI covers Python 3.11 and 3.13 across Linux, Windows and macOS. Passing tests does not establish full native platform or provider compatibility. See [validation](docs/validation.md) and [roadmap](ROADMAP.md).
 
