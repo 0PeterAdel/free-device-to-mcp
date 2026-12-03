@@ -1295,7 +1295,15 @@ if __name__=='__main__':
         if a.app:
             print(open_dashboard(a.dashboard_port,app=True),flush=True)
         try:
-            while time.monotonic()<s.deadline: s.handle_request()
+            next_history_cleanup=time.monotonic()+60
+            while time.monotonic()<s.deadline:
+                s.handle_request()
+                if time.monotonic()>=next_history_cleanup:
+                    next_history_cleanup=time.monotonic()+60
+                    with s.jobs_lock:
+                        if s.job_archive is not None:
+                            try: s.job_archive.prune()
+                            except (OSError,ValueError): s.history_error=True
         except KeyboardInterrupt: pass
         finally:
             s.deadline=time.monotonic(); s.tokens.clear(); s.refresh.clear()
