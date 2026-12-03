@@ -15,7 +15,7 @@ FreeMCP is an experimental local device bridge that connects compatible AI assis
 - Authenticated MCP over an assigned, stable ngrok HTTPS hostname.
 - Local command review by default; optional, locally confirmed Full Access with configurable duration.
 - Asynchronous command jobs, bounded FIFO queue, logical workspaces, live output, cancellation, recent job recovery and optional workspace-scoped request deduplication.
-- Local user-selected file/screenshot sharing with short-lived grants; no automatic screen capture or attachment import yet.
+- Locally granted project folder access (POSIX) and on-demand screenshots with temporary permission in the open Linux Wayland app; optional individual shares. Provider attachment import remains pending.
 - Authenticated capability discovery and workflow instructions for MCP clients.
 - Optional POSIX private job result archive (disabled by default); bounded restart recovery after fresh OAuth for the same paired client. No automatic replay.
 - Compact Linux desktop window with Glass Light, Glass Dark and System appearance.
