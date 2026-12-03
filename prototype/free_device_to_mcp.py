@@ -126,12 +126,12 @@ def list_workspaces(s):
         return {'workspaces':[dict(w) for w in workspace_map(s).values()],'scope':'current process; logical grouping only'}
 
 
-def capabilities(s):
+def capabilities(s,principal=None):
     return {'workflow':WORKFLOW_INSTRUCTIONS,'access_mode':'full' if full_access_active(s) else 'review',
             'workspace_limit':MAX_WORKSPACES,'queue_limit':MAX_QUEUE,'execution_parallelism':1,
             'default_timeout_seconds':DEFAULT_JOB_TIMEOUT,'max_timeout_seconds':MAX_JOB_TIMEOUT,
             'history_limit':MAX_JOBS,'output_bytes_per_stream':OUTPUT_LIMIT,'output_page_chars':OUTPUT_PAGE,
-            'restart_recovery':getattr(s,'job_archive',None) is not None,'history_supported':os.name=='posix','history_retention_seconds':RETENTION_SECONDS,'history_error':bool(getattr(s,'history_error',False)),'file_exchange':'local individual shares and read-only project scopes','scoped_file_access':file_scopes_supported(),'scoped_file_max_bytes':MAX_FILE_BYTES,'screenshots':'local temporary grant with native Wayland helper, or user-selected PNG/JPEG','screen_access':screen_state(s),'automatic_chat_identity':False,'share_limit_bytes':SHARE_LIMIT,'share_ttl_seconds':SHARE_TTL,'provider_attachment_import':False,
+            'restart_recovery':getattr(s,'job_archive',None) is not None,'history_supported':os.name=='posix','history_retention_seconds':RETENTION_SECONDS,'history_error':bool(getattr(s,'history_error',False)),'file_exchange':'local individual shares and read-only project scopes','scoped_file_access':file_scopes_supported(),'scoped_file_max_bytes':MAX_FILE_BYTES,'screenshots':'local temporary grant with native Wayland helper, or user-selected PNG/JPEG','screen_access':screen_state(s,principal),'automatic_chat_identity':False,'share_limit_bytes':SHARE_LIMIT,'share_ttl_seconds':SHARE_TTL,'provider_attachment_import':False,
             'tools':[t['name'] for t in TOOLS]}
 
 
@@ -605,7 +605,7 @@ def dispatch(m,s,principal=None):
                     o=list_commands(s,a.get('workspace_id'),a.get('offset',0))
                 elif n=='get_capabilities':
                     if a: raise ValueError('Invalid arguments')
-                    o=capabilities(s)
+                    o=capabilities(s,principal)
                 elif n=='create_workspace':
                     if set(a)!={'name'}: raise ValueError('Invalid arguments')
                     o=create_workspace(s,a['name'])
