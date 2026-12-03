@@ -1,32 +1,60 @@
-# Free Device to MCP
+<h1 align="center">FreeMCP</h1>
 
-**Your AI assistant. Your computer. Real execution.**
+<p align="center"><strong>Your AI assistant. Your computer. Real execution.</strong></p>
 
-FreeMCP is an experimental local device bridge that connects compatible AI assistants to a computer through the Model Context Protocol (MCP). Use your existing assistant as the reasoning layer and your own machine as the execution layer, without buying a separate agent or supplying an additional model API key.
+<p align="center">
+  An open-source, self-hosted Model Context Protocol (MCP) bridge that connects ChatGPT to your own computer — run terminal commands, inspect project files, request screenshots and manage long-running jobs with local approval.
+</p>
 
-[![CI](https://github.com/0PeterAdel/free-device-to-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/0PeterAdel/free-device-to-mcp/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-[![Status](https://img.shields.io/badge/status-experimental-orange)](ROADMAP.md)
+<p align="center">
+  <a href="https://github.com/0PeterAdel/free-device-to-mcp/actions/workflows/ci.yml"><img alt="Foundation CI" src="https://github.com/0PeterAdel/free-device-to-mcp/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="Apache-2.0 license" src="https://img.shields.io/badge/License-Apache--2.0-blue"></a>
+  <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB">
+  <img alt="Linux desktop" src="https://img.shields.io/badge/Desktop-Linux-64748b">
+  <a href="ROADMAP.md"><img alt="Experimental status" src="https://img.shields.io/badge/Status-Experimental-orange"></a>
+</p>
 
-> Public experimental development. No stable release, public marketplace listing, or independent security certification yet.
+<p align="center">
+  <a href="#quick-start-linux">Quick start</a> ·
+  <a href="#what-you-can-do">Features</a> ·
+  <a href="#try-it-in-chatgpt">Examples</a> ·
+  <a href="#compatibility">Compatibility</a> ·
+  <a href="https://github.com/0PeterAdel/free-device-to-mcp/issues">Contribute</a>
+</p>
 
-## What it does
+<p align="center">
+  <img src="docs/screenshots/dashboard.png" width="620" alt="FreeMCP Glass Dark dashboard showing local command access, device permissions, connected provider and terminal activity">
+</p>
+<p align="center"><sub>Actual dashboard rendering with synthetic demo data. No private device information.</sub></p>
 
-- Authenticated MCP over an assigned, stable ngrok HTTPS hostname.
-- Local command review by default; optional, locally confirmed Full Access with configurable duration.
-- Asynchronous command jobs, bounded FIFO queue, logical workspaces, live output, cancellation, recent job recovery and optional workspace-scoped request deduplication.
-- Locally granted project folder access (POSIX) and on-demand screenshots with temporary permission in the open Linux Wayland app; optional individual shares. Provider attachment import remains pending.
-- Authenticated capability discovery and workflow instructions for MCP clients.
-- Optional POSIX private job result archive (disabled by default); bounded restart recovery after fresh OAuth for the same paired client. No automatic replay.
-- Compact Linux desktop window with Glass Light, Glass Dark and System appearance.
-- Interactive Linux setup, systemd user service with optional sign-in startup, app-menu shortcut and CLI.
-- Portable read-only diagnostics on Linux, Windows and macOS.
+## Why FreeMCP?
 
-## Get started — Linux
+Your AI can write commands. FreeMCP lets a compatible AI client execute them on **your own machine**, with your permission.
 
-Requires Python 3.11+, a systemd user session and an ngrok account. Setup checks native desktop dependencies and can install missing packages with local consent. Run as a regular user, preferably in a dedicated test environment.
+Use your existing assistant as the reasoning layer and your own computer as the execution layer. No separate model API key is required. The bridge source is open and the runtime lives on your device; remote MCP connectivity uses your assigned ngrok HTTPS endpoint. Client eligibility, subscriptions and tunnel limits still apply.
 
-```sh
+> **Experimental preview:** Start with a dedicated, non-administrative test account and Need Review. Not a production sandbox, a verified security product or a marketplace-listed app.
+
+## What you can do
+
+| Capability | What it means |
+| --- | --- |
+| **Terminal execution** | Request commands, approve or reject locally, inspect output and cancel jobs. |
+| **Long-running jobs** | Asynchronous job IDs, bounded queues, paged output and recovery after transport interruption. |
+| **Project workspaces** | Organize tasks and request IDs by logical workspace. |
+| **Scoped file access** | Grant a project folder once; the assistant can list and read permitted files. Up to 100 MiB through chunked transfer; host-side attachment assembly is not yet verified. |
+| **Screen access** | Request on-demand screenshots with separate, temporary permission on supported Linux Wayland desktops. Up to 10 MiB; native capture and host rendering require live validation. |
+| **Local history** | Optional private POSIX result archive with bounded restart recovery after fresh OAuth; no automatic replay. |
+| **Desktop control** | Compact native Linux window, glass themes, tabbed settings, provider status and live activity log. |
+| **Permission settings** | Separate durations, file/screen size ceilings, explicit folder/display scope and revocation. |
+
+## Quick start (Linux)
+
+**Requirements:** Python 3.11+, Git, a systemd user session, an ngrok account and a compatible ChatGPT plan with custom MCP connections. Setup checks GTK3/WebKitGTK and ngrok; any package-manager installation requires your approval.
+
+Run as your regular user:
+
+```bash
 git clone https://github.com/0PeterAdel/free-device-to-mcp.git
 cd free-device-to-mcp
 ./setup
@@ -34,65 +62,109 @@ freemcp run
 freemcp app
 ```
 
-Search **Free Device to MCP** in your application menu after setup.
+Follow the interactive setup for your assigned ngrok hostname and authentication. If the CLI is not on PATH, add your local bin directory as described in the [installation guide](docs/installation.md).
+
+### Connect your assistant
+
+1. Open **Free Device to MCP** from your application menu (or run `freemcp app`).
+2. Select **+ Connect** in Providers. Copy the displayed HTTPS MCP server URL.
+3. Open [ChatGPT Plugins](https://chatgpt.com/plugins), add a custom MCP connection using that URL and OAuth with dynamic client registration where supported.
+4. Verify the authorization origin and enter the one-time pairing code shown in your local dashboard.
+5. Select FreeMCP in a chat. Ask it to check the connection, then try a harmless read-only command.
+
+Keep the bridge running while you use it. Never publish your pairing code, access tokens or tunnel credentials. Do not expose the loopback-only dashboard (port 8770).
+
+## Try it in ChatGPT
+
+After connecting, try:
+
+> Check the FreeMCP connection and tell me my Python version.
+
+> Run the tests for my project, return the job ID and retrieve the result when it finishes.
+
+> List the workspaces and tell me which project folders I have authorized. Read the README in an approved folder.
+
+> If screen access is enabled, request a screenshot of the display I authorized.
+
+The first diagnostic and command workflow has been verified with ChatGPT. The newer workspace, file and image tools depend on the client's tool discovery and rendering capabilities. If a tool is absent, refresh the connection and consult the [client guide](docs/clients.md). Do not work around denied permissions by using terminal commands.
+
+## Daily controls
 
 | Command | Purpose |
 | --- | --- |
-| `freemcp run` | Start local user service |
-| `freemcp status` | Inspect service status |
-| `freemcp stop` | Stop local bridge |
-| `freemcp app` | Open desktop window |
-| `freemcp logs` | Read service logs |
-| `freemcp uninstall` | Remove managed installation |
+| `freemcp run` | Start the bridge |
+| `freemcp app` | Open the native desktop window |
+| `freemcp status` | Check service status |
+| `freemcp stop` | Stop the bridge |
+| `freemcp logs` | Inspect service logs |
+| `freemcp uninstall` | Remove the managed installation |
 
-Use [the client guide](docs/clients.md) to connect your existing assistant to the assigned HTTPS hostname with /mcp appended. Complete OAuth with the one-time code shown locally. Never share that code or your ngrok credentials.
+Open **Settings** to manage appearance, startup, access duration, files, screen permissions and workspaces. Startup is opt-in; Full Access resets on restart.
 
-For portable development mode and updates, see [installation](docs/installation.md).
+<details>
+<summary>Update an existing installation</summary>
+
+Stop the bridge from a local terminal, update the checkout, then start it again:
+
+```bash
+cd free-device-to-mcp
+freemcp stop
+git pull --ff-only origin main
+freemcp run
+freemcp app
+```
+
+You may need to reconnect or refresh your MCP tools. See [installation and reconnect](docs/installation.md).
+
+</details>
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    A[AI assistant] -->|HTTPS MCP| B[ngrok]
-    B --> C[OAuth and MCP runtime]
-    C --> D[Local execution policy]
-    D --> E[Bounded command jobs]
-    E --> F[Local OS]
-    G[Desktop dashboard] -->|Local review and cancellation| D
-    E -->|Status and output| C
+    A[ChatGPT / MCP client] -->|HTTPS| B[ngrok tunnel]
+    B --> C[FreeMCP OAuth + tools]
+    C --> D[Local permission checks]
+    D --> E[Commands / jobs]
+    D --> F[Scoped files / screenshots]
+    G[Native dashboard] -->|Review / revoke| D
+    E -->|Results| C
+    F -->|Approved content| C
 ```
 
-The dashboard is loopback-only and must not be tunneled. Full Access is not a sandbox or administrator authorization; approved processes have the OS user's permissions. Need Review is recommended.
+The local dashboard is not the public MCP endpoint. General terminal execution is **not an OS sandbox**: approved commands run with your account's permissions, and file scopes restrict the dedicated file tools only. Read the [security model](SECURITY.md) before granting access.
 
-## Compatibility and evidence
+## Compatibility
 
-| Environment | Status |
+| Platform / provider | Status |
 | --- | --- |
-| Omarchy Linux, normal ChatGPT chat | Live OAuth, diagnostics, reviewed commands and 30- and 60-second asynchronous execution verified |
-| Linux desktop setup | Installed on maintainer device; systemd installation defect corrected; latest UI and lifecycle still need full validation |
-| Windows, macOS | Portable runtime/diagnostic tests pass in CI; native installation and end-to-end provider tests pending |
-| Claude and other MCP clients | Not supported by current OAuth callback policy |
-| Free AI client tiers | **ChatGPT Free and Claude Free are not verified** |
+| Linux (Arch / Omarchy) | Native desktop and setup installed on the maintainer's device; latest UI and device permissions need live validation. |
+| Linux (Debian / Ubuntu) | Setup target; automated runtime tests pass. Real clean-install validation pending. |
+| macOS / Windows | Portable runtime tests in CI; native desktop installers and end-to-end support pending. |
+| ChatGPT | Custom OAuth connection, diagnostics and asynchronous command workflow verified on maintainer's account. Newer file/image tools require live validation. |
+| Claude / other MCP clients | Not yet supported by the current OAuth callback policy. |
+| Free client tiers | Eligibility and compatibility not verified. |
 
-Previous runtime regression runs passed six CI jobs across Python 3.11/3.13 and three operating systems. New workspace and sharing functionality requires real provider validation. See [validation evidence](docs/validation.md).
-
-The bridge does not require a separate paid model API. ngrok and client plans, eligibility and usage limits remain subject to their providers.
+Automated CI covers Python 3.11 and 3.13 across Linux, Windows and macOS. Passing tests does not establish full native platform or provider compatibility. See [validation](docs/validation.md) and [roadmap](ROADMAP.md).
 
 ## Documentation
 
-| Guide | Contents |
+| Guide | Learn about |
 | --- | --- |
-| [Installation](docs/installation.md) | Setup, CLI, updates, settings and reconnect |
-| [Client setup](docs/clients.md) | OAuth and supported providers |
-| [Execution guide](docs/execution.md) | Jobs, timeouts, live output and recovery |
-| [Device workspaces](docs/device-workspaces.md) | Capability discovery, queues, approved sharing and planned durable recovery |
-| [Desktop](docs/desktop-discovery.md) | App discovery and native shell |
-| [Validation](docs/validation.md) | Real-device and CI evidence |
-| [Security](SECURITY.md) | Threat boundaries and release gates |
-| [Roadmap](ROADMAP.md) | Current progress and remaining work |
+| [Installation](docs/installation.md) | Setup, CLI, updates and reconnect |
+| [AI client setup](docs/clients.md) | OAuth and provider compatibility |
+| [Execution](docs/execution.md) | Jobs, timeouts, output and recovery |
+| [Device workspaces](docs/device-workspaces.md) | Files, screenshots, grants and tool discovery |
+| [Native desktop](docs/desktop-discovery.md) | App discovery and shell |
+| [Security](SECURITY.md) | Permission boundaries and private reporting |
+| [Validation](docs/validation.md) · [Roadmap](ROADMAP.md) | Evidence, limitations and next milestones |
 
-## Contributing
+## Help shape FreeMCP
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md), [GOVERNANCE.md](GOVERNANCE.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Report security issues privately as described in [SECURITY.md](SECURITY.md). Do not publish private command output, pairing codes, tokens or device identifiers.
+Try it, share reproducible compatibility reports, or contribute to the open issues. If it helps your workflow, a GitHub star makes it easier for others to find the project.
+
+- [Report a bug or suggest a feature](https://github.com/0PeterAdel/free-device-to-mcp/issues)
+- [Contributing guide](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Governance](GOVERNANCE.md)
+- Report vulnerabilities **privately** following [SECURITY.md](SECURITY.md), without posting credentials, device identifiers or personal output.
 
 Licensed under [Apache-2.0](LICENSE).
