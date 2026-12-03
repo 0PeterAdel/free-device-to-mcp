@@ -17,6 +17,7 @@ FreeMCP is an experimental local device bridge that connects compatible AI assis
 - Asynchronous command jobs, bounded FIFO queue, logical workspaces, live output, cancellation, recent job recovery and optional workspace-scoped request deduplication.
 - Local user-selected file/screenshot sharing with short-lived grants; no automatic screen capture or attachment import yet.
 - Authenticated capability discovery and workflow instructions for MCP clients.
+- Optional POSIX private job result archive (disabled by default); bounded restart recovery after fresh OAuth for the same paired client. No automatic replay.
 - Compact Linux desktop window with Glass Light, Glass Dark and System appearance.
 - Interactive Linux setup, systemd user service with optional sign-in startup, app-menu shortcut and CLI.
 - Portable read-only diagnostics on Linux, Windows and macOS.
