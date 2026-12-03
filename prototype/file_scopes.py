@@ -20,7 +20,7 @@ MAX_MINUTES=120
 
 
 def supported():
-    return os.name=='posix' and hasattr(os,'O_NOFOLLOW') and os.open in os.supports_dir_fd and os.listdir in os.supports_fd
+    return os.name=='posix' and hasattr(os,'O_NOFOLLOW') and os.open in os.supports_dir_fd and os.scandir in os.supports_fd
 
 
 def _parts(path,absolute=False):
@@ -43,7 +43,7 @@ def _directory_flags():
 
 def _absolute_directory(path):
     parts=_parts(path,True)
-    if os.path.normpath(path) in ('/',os.path.expanduser('~'),'/home','/Users','/tmp','/var','/etc','/usr','/opt'):
+    if os.path.normpath(path) in ('/',os.path.expanduser('~'),os.path.realpath(os.path.expanduser('~')),'/home','/Users','/tmp','/var','/etc','/usr','/opt'):
         raise ValueError('Choose a project subdirectory, not a broad system or home directory')
     fd=os.open('/',_directory_flags())
     try:
