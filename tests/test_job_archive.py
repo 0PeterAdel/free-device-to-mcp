@@ -93,3 +93,15 @@ class ArchiveTests(unittest.TestCase):
             a.save('paired-client',self.job(1))
             with self.assertRaises(ValueError):a.save('other-client',self.job(1,'success'))
             with self.assertRaises(ValueError):a.read('paired-client',self.job(1)['id'],True)
+
+    def test_persistent_opt_in_and_disable(self):
+        self.assertIsNone(JobArchive.open_if_enabled(self.resource,self.root))
+        with self.open() as a:
+            a.enable()
+            a.save('paired-client',self.job(1,'success',request_id='saved-request'))
+        with JobArchive.open_if_enabled(self.resource,self.root,lambda:self.now) as a:
+            self.assertEqual(a.find_request('paired-client','default','saved-request'),self.job(1)['id'])
+            self.assertIsNone(a.find_request('other-client','default','saved-request'))
+            a.disable()
+        self.assertIsNone(JobArchive.open_if_enabled(self.resource,self.root))
+
