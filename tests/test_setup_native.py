@@ -138,3 +138,93 @@ class SetupTests(unittest.TestCase):
         self.assertIn(".glass-select-list",css)
         self.assertIn("background:var(--glass-button,var(--inset))",css)
         self.assertIn(".glass-select-option[aria-selected=true]",css)
+
+    def test_home_and_settings_tab_structure(self):
+        from html.parser import HTMLParser
+        class Layout(HTMLParser):
+            def __init__(self):
+                super().__init__();self.stack=[];self.nodes={}
+            def handle_starttag(self,tag,attrs):
+                attrs=dict(attrs)
+                if 'id' in attrs:
+                    assert attrs['id'] not in self.nodes,attrs['id']
+                    self.nodes[attrs['id']]=(attrs,[x[1].get('id') for x in self.stack])
+                if tag not in {'area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'}:
+                    self.stack.append((tag,attrs))
+            def handle_endtag(self,tag):
+                for i in range(len(self.stack)-1,-1,-1):
+                    if self.stack[i][0]==tag:
+                        del self.stack[i:];break
+        page=Layout();page.feed(runtime.DASHBOARD_HTML)
+        expected={
+            'general':('theme','desktop-startup-slot','history-toggle'),
+            'access':('full-choice','session-choice'),
+            'files':('scope-root','scope-grant','file-duration-pref','file-size-pref','save-device-limits','share-input','scope-list'),
+            'screen':('screen-output','screen-grant','screen-revoke','screen-duration-pref','screen-size-pref','save-screen-limits'),
+            'workspaces':('workspace-list',)
+        }
+        for tab,controls in expected.items():
+            button=page.nodes['tab-'+tab][0]
+            panel=page.nodes['settings-'+tab][0]
+            self.assertEqual(button['aria-controls'],'settings-'+tab)
+            self.assertEqual(panel['aria-labelledby'],'tab-'+tab)
+            self.assertEqual(button['aria-selected'],str(tab=='general').lower())
+            self.assertEqual('hidden' in panel,tab!='general')
+            for control in controls:
+                self.assertIn('settings-'+tab,page.nodes[control][1])
+                self.assertIn('session-editor',page.nodes[control][1])
+        for control in ('auth','remaining','calls','review-mode','full-mode','jobs','events','connect-more','home-screen-revoke','home-file-status'):
+            self.assertNotIn('session-editor',page.nodes[control][1])
+        self.assertIn('hidden',page.nodes['approvals'][0])
+        self.assertIn("el('approvals').hidden=pending.length+running.length===0",runtime.DASHBOARD_JS)
+        self.assertIn("el('home-screen-revoke').onclick=()=>change('/screen-revoke',{})",runtime.DASHBOARD_JS)
+        self.assertIn("savePrefs(['fileMinutes','fileMiB']",runtime.DASHBOARD_JS)
+        self.assertIn("savePrefs(['screenMinutes','screenMiB']",runtime.DASHBOARD_JS)
+        self.assertIn(".settings-tab-body{flex:1;overflow-y:auto",runtime.DASHBOARD_CSS)
+
+    @unittest.skipUnless(shutil.which('node'),'Node.js required for tab interaction test')
+    def test_tab_navigation_and_focus_contract(self):
+        js=runtime.DASHBOARD_JS
+        start=js.index("(()=>{\n const tabs=Array.from(sessionEditor.querySelectorAll")
+        end=js.index("\n})();",start)+len("\n})();")
+        harness=r"""
+const assert=require('node:assert/strict');
+const ids=['general','access','files','screen','workspaces'];
+let focused='',opened=false;
+function element(id){return {id,hidden:false,tabIndex:-1,isConnected:true,attrs:{},listeners:{},
+ setAttribute(k,v){this.attrs[k]=v;},getAttribute(k){return this.attrs[k];},
+ addEventListener(k,fn){this.listeners[k]=fn;},focus(){focused=id;}};}
+const map=Object.fromEntries(ids.flatMap(id=>[['tab-'+id,element('tab-'+id)],['settings-'+id,element('settings-'+id)]]));
+const tabs=ids.map(id=>map['tab-'+id]);
+tabs.forEach(t=>t.attrs['aria-controls']='settings-'+t.id.slice(4));
+const body={scrollTop:99};
+const sessionEditor=element('dialog');
+sessionEditor.querySelectorAll=()=>tabs;sessionEditor.querySelector=()=>body;
+Object.defineProperty(sessionEditor,'open',{get:()=>opened});
+const sessionSettings=element('settings-button');
+sessionSettings.onclick=()=>{opened=true;};
+const quick=element('quick-screen');quick.dataset={settingsTab:'screen'};
+const document={querySelectorAll:()=>[quick]};
+const el=id=>map[id];
+"""
+        assertions=r"""
+assert.equal(map['settings-general'].hidden,false);
+assert.equal(map['settings-files'].hidden,true);
+sessionSettings.onclick();
+tabs[0].listeners.keydown({key:'End',preventDefault(){}});
+assert.equal(focused,'tab-workspaces');
+assert.equal(map['settings-workspaces'].hidden,false);
+assert.equal(map['settings-general'].hidden,true);
+assert.equal(tabs[4].tabIndex,0);
+assert.equal(body.scrollTop,0);
+tabs[4].listeners.keydown({key:'ArrowRight',preventDefault(){}});
+assert.equal(map['settings-general'].hidden,false);
+quick.listeners.click();
+assert.equal(map['settings-screen'].hidden,false);
+assert.equal(focused,'tab-screen');
+sessionEditor.listeners.close();
+assert.equal(focused,'quick-screen');
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'tab-test.js';path.write_text(harness+js[start:end]+assertions,encoding='utf-8')
+            subprocess.run([shutil.which('node'),str(path)],check=True,capture_output=True)

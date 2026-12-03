@@ -38,3 +38,5 @@
 - Added temporary local project-folder grants with direct scoped listing and file/image retrieval; added on-demand screen requests and native Wayland JPEG helper under separate, revocable screen consent. Individual local shares remain optional. No provider attachment import or continuous capture.
 
 - Device access settings: owner-selected duration (including no separate timer), 100 MiB file ceiling with chunked transfer, 5–10 MiB screenshot ceiling and per-display scope. Existing permissions never silently extend.
+
+- Simplified Home: live connection, quick command controls, conditional command approvals, compact file/screen permission status and Activity Log. Settings now uses five glass tabs (General, Access, Files, Screen, Workspaces), independent file/screen preference saves and workspace-to-grant shortcuts. No changes to permission enforcement or tool limits.
