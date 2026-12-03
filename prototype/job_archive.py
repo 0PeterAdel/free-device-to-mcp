@@ -80,6 +80,40 @@ class JobArchive:
         except BaseException:
             os.close(fd); self.lock=None; raise
 
+    @classmethod
+    def open_if_enabled(cls,resource,root=None,clock=None):
+        if os.name!='posix': return None
+        base=Path(root) if root is not None else Path.home()/'.config/free-device-to-mcp/job-history'
+        folder=base/hashlib.sha256(resource.encode()).hexdigest()
+        try:
+            for path in (base,folder):
+                if not _private(path.lstat(),stat.S_ISDIR): raise ValueError('Archive directory must be owner-only')
+            fd=os.open(folder/'.enabled',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        except FileNotFoundError: return None
+        with os.fdopen(fd,'rb') as marker:
+            if not _private(os.fstat(marker.fileno()),stat.S_ISREG) or marker.read(16)!=b'enabled\n':
+                raise ValueError('Invalid local history preference')
+        return cls(resource,root,clock)
+
+    def enable(self):
+        self._check_open()
+        fd=os.open(self.root/'.enabled',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        with os.fdopen(fd,'wb') as marker:
+            marker.write(b'enabled\n');marker.flush();os.fsync(marker.fileno())
+
+    def disable(self):
+        self._check_open()
+        # Disable retrieval first; deletion errors must be reported locally.
+        (self.root/'.enabled').unlink(missing_ok=True)
+        self.purge()
+
+    def find_request(self,client_id,workspace_id,request_id):
+        owner=_owner(client_id);self.prune()
+        for r in self.records.values():
+            if r['owner']==owner and r['workspace_id']==workspace_id and r['request_id']==request_id:
+                return r['id']
+        return None
+
     def __enter__(self): return self
     def __exit__(self,*_): self.close()
     def close(self):
