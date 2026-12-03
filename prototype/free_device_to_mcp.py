@@ -176,9 +176,12 @@ def queue_command(s,a):
             return {'id':prior,'status':s.jobs[prior]['status'],'deduplicated':True,'message':'Original request retained; use command_status.'}
         if request_id is not None and len(ids)>=MAX_REQUEST_IDS: raise ValueError('Request identity limit reached; not executed')
         prune_jobs(s)
-        if sum(j['status']=='awaiting approval' for j in s.jobs.values())>=MAX_PENDING: raise ValueError('Pending approval limit reached')
         auto=full_access_active(s)
+        if sum(j['status']=='awaiting approval' for j in s.jobs.values())>=MAX_PENDING: raise ValueError('Pending approval limit reached')
         if auto and sum(j['status']=='queued' for j in s.jobs.values())>=MAX_QUEUE: raise ValueError('Command queue full; poll existing jobs')
+        # Reserve review slots for automatic jobs that may lose their grant before launch.
+        if sum(j['status']=='awaiting approval' or (j['status']=='queued' and j.get('approval')=='full_access') for j in s.jobs.values())>=MAX_PENDING:
+            raise ValueError('Pending/re-review capacity reached; poll existing jobs')
         jid=secrets.token_hex(12)
         s.jobs[jid]={'id':jid,'workspace_id':wid,'argv':list(argv),'cwd':cwd,'reason':reason,'timeout_seconds':timeout,'status':'awaiting approval','created':stamp(),'expires':min(s.deadline,time.monotonic()+300)}
         if request_id is not None:
@@ -339,8 +342,9 @@ def share_map(s):
 
 def active_principal(s):
     now=time.monotonic()
-    principals={t.get('client_id') for t in list(s.tokens.values()) if t['exp']>now and t.get('client_id')}
-    return next(iter(principals)) if len(principals)==1 and now<s.deadline else None
+    live=[t for t in list(s.tokens.values()) if t['exp']>now]
+    principals={t.get('client_id') for t in live}
+    return next(iter(principals)) if len(principals)==1 and None not in principals and now<s.deadline else None
 
 
 def share_file(s,a):
@@ -985,6 +989,7 @@ class Dashboard(BaseHTTPRequestHandler):
                     s.grant_epoch=getattr(s,'grant_epoch',0)+1
                 audit(s,kind='security',status='full access' if a['mode']=='full' else 'review',detail='Local owner changed command access mode')
                 self.send_response(204); self.end_headers(); return
+            if not isinstance(a,dict) or set(a)!={'id','decision'} or not isinstance(a['id'],str): raise ValueError()
             jid=a['id']; decision=a['decision']
             if decision not in ('approve','reject'): raise ValueError()
             with s.jobs_lock:
