@@ -226,5 +226,69 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(m.active_principal(self.s),'fixture-client')
 
 
+    @unittest.skipUnless(sys.platform!="win32","POSIX private history")
+    def test_local_history_opt_in_and_recovery_over_http(self):
+        from pathlib import Path
+        from prototype.job_archive import JobArchive
+        root=Path(tempfile.mkdtemp(prefix="archive-test-"))
+        import shutil
+        self.addCleanup(shutil.rmtree,root)
+        ui=HTTPServer(("127.0.0.1",0),m.Dashboard)
+        ui.mcp=self.s;self.s.ui_nonce="local-history-nonce"
+        worker=threading.Thread(target=ui.serve_forever,kwargs={"poll_interval":.05},daemon=True)
+        worker.start()
+        self.addCleanup(ui.server_close)
+        self.addCleanup(worker.join,2)
+        self.addCleanup(ui.shutdown)
+        def close_archive():
+            archive=getattr(self.s,"job_archive",None)
+            if archive: archive.close()
+        self.addCleanup(close_archive)
+        token=m.secret()
+        self.s.tokens[m.digest(token)]={"exp":time.monotonic()+30,"resource":self.s.resource,"scope":m.SCOPE,"client_id":"fixture-client"}
+        hdr={"Authorization":"Bearer "+token}
+        def call(name,args,headers=hdr):
+            return self.rpc("tools/call",{"name":name,"arguments":args},headers)["result"]
+        def local(payload,nonce="local-history-nonce"):
+            conn=http.client.HTTPConnection("127.0.0.1",ui.server_port,timeout=5)
+            try:
+                conn.request("POST","/job-history",json.dumps(payload),{"Content-Type":"application/json","Origin":"http://127.0.0.1:"+str(ui.server_port),"X-Local-Nonce":nonce})
+                r=conn.getresponse();r.read();return r.status
+            finally:conn.close()
+        payload={"action":"enable","confirm":"I understand"}
+        self.assertTrue(call("list_saved_jobs",{})["isError"])
+        self.assertEqual(local(payload,"bad"),403)
+        self.assertEqual(local({"action":"enable","confirm":"no"}),409)
+        with patch.object(m,"JobArchive",side_effect=lambda resource:JobArchive(resource,root)):
+            self.assertEqual(local(payload),204)
+        self.s.full_until=time.monotonic()+20
+        args={"argv":[sys.executable,"-I","-c","print('durable-marker')"],"cwd":tempfile.gettempdir(),"reason":"synthetic archive test","request_id":"durable-key-1"}
+        result=call("request_command",args)
+        self.assertFalse(result["isError"],result)
+        jid=json.loads(result["content"][0]["text"])["id"]
+        end=time.monotonic()+10
+        while time.monotonic()<end:
+            status=json.loads(call("command_status",{"id":jid})["content"][0]["text"])
+            if status["status"] not in m.ACTIVE_STATES:break
+            time.sleep(.05)
+        self.assertEqual(status["status"],"success")
+        with self.s.jobs_lock:
+            self.s.job_archive.close()
+            self.s.job_archive=JobArchive.open_if_enabled(self.s.resource,root)
+            self.s.jobs={};self.s.request_ids={};self.s.archive_owners={};self.s.full_until=0
+        self.assertTrue(call("command_status",{"id":jid})["isError"])
+        saved=call("read_saved_job",{"id":jid})
+        self.assertFalse(saved["isError"],saved)
+        self.assertEqual(json.loads(saved["content"][0]["text"])["stdout"].strip(),"durable-marker")
+        self.assertTrue(call("request_command",args)["isError"])
+        self.assertEqual(self.s.jobs,{})
+        self.s.tokens[m.digest(token)]["client_id"]="other-client"
+        self.assertTrue(call("read_saved_job",{"id":jid})["isError"])
+        self.s.tokens[m.digest(token)]["client_id"]="fixture-client"
+        self.assertEqual(local({"action":"disable","confirm":"I understand"}),204)
+        self.assertTrue(call("read_saved_job",{"id":jid})["isError"])
+        self.assertIsNone(JobArchive.open_if_enabled(self.s.resource,root))
+
+
 if __name__ == "__main__":
     unittest.main()
