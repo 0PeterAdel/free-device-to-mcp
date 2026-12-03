@@ -123,7 +123,15 @@ class JobArchive:
     def _check_open(self):
         if self.lock is None: raise ValueError('Archive is closed')
 
+    def _cleanup_temps(self):
+        # Only our own abandoned atomic-write files, while holding the archive lock.
+        for path in self.root.glob('.job-*'):
+            if not re.fullmatch(r'\.job-[A-Za-z0-9_-]+',path.name) or not _private(path.lstat(),stat.S_ISREG):
+                raise ValueError('Unsafe archive temporary file')
+            path.unlink()
+
     def _load(self):
+        self._cleanup_temps()
         paths=list(self.root.glob('*.json'))
         if len(paths)>MAX_RECORDS: raise ValueError('Archive record limit exceeded')
         for path in paths:
@@ -223,4 +231,5 @@ class JobArchive:
     def purge(self):
         """Local caller only; no MCP endpoint should expose this operation."""
         self._check_open()
+        self._cleanup_temps()
         for jid in list(self.records): self._delete(jid)
