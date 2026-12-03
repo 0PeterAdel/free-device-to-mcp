@@ -23,9 +23,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/dashboard.png" width="620" alt="FreeMCP Glass Dark dashboard showing local command access, device permissions, connected provider and terminal activity">
+  <img src="docs/screenshots/dashboard.png" width="47%" alt="FreeMCP Glass Dark dashboard showing local command access, device permissions, connected provider and terminal activity">
+  <img src="docs/screenshots/settings.png" width="47%" alt="FreeMCP tabbed Settings with configurable file access limits and project folder scope">
 </p>
-<p align="center"><sub>Actual dashboard rendering with synthetic demo data. No private device information.</sub></p>
+<p align="center"><sub>Actual dashboard and Settings rendered from the application code with synthetic demo data. No private device information.</sub></p>
 
 ## Why FreeMCP?
 
