@@ -7,12 +7,14 @@ import selectors
 import subprocess
 import sys
 import time
+import re
 
 HOST='127.0.0.1'
 PORT=8770
 ORIGIN='http://127.0.0.1:8770'
 GRIM='/usr/bin/grim'
-MAX_BYTES=1024*1024
+MAX_BYTES=10*1024*1024
+DEFAULT_BYTES=5*1024*1024
 
 
 def available():
@@ -37,10 +39,12 @@ def local_request(method,path,body=None,nonce=None):
     finally:conn.close()
 
 
-def capture_jpeg(active=lambda:True):
+def capture_jpeg(active=lambda:True,max_bytes=DEFAULT_BYTES,output=None):
     """One fixed compositor capture, bounded in memory and time."""
     if not available() or not active():raise ValueError('Native Wayland capture unavailable')
-    argv=[GRIM,'-t','jpeg','-q','80','-s','0.5','-']
+    if type(max_bytes) is not int or not 1024*1024<=max_bytes<=MAX_BYTES:raise ValueError('Invalid image limit')
+    if output is not None and (not isinstance(output,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}',output)):raise ValueError('Invalid display name')
+    argv=[GRIM,'-t','jpeg','-q','85','-s','1']+(['-o',output] if output is not None else [])+['-']
     data=bytearray()
     with subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as child:
         try:
@@ -51,10 +55,10 @@ def capture_jpeg(active=lambda:True):
                     left=deadline-time.monotonic()
                     if left<=0 or not active():raise ValueError('Capture cancelled or timed out')
                     if not sel.select(min(left,.2)):continue
-                    chunk=os.read(child.stdout.fileno(),min(65536,MAX_BYTES+1-len(data)))
+                    chunk=os.read(child.stdout.fileno(),min(65536,max_bytes+1-len(data)))
                     if not chunk:break
                     data.extend(chunk)
-                    if len(data)>MAX_BYTES:raise ValueError('Screenshot exceeds size limit')
+                    if len(data)>max_bytes:raise ValueError('Screenshot exceeds size limit')
             if child.wait(timeout=max(.01,deadline-time.monotonic()))!=0:
                 raise ValueError('Compositor rejected screenshot')
             if not data.startswith(b'\xff\xd8\xff') or not data.endswith(b'\xff\xd9'):
@@ -74,7 +78,7 @@ def step(active,announce):
     encoded=None
     try:
         if active() and announce() and active():
-            encoded=capture_jpeg(active)
+            encoded=capture_jpeg(active,job.get('max_bytes',DEFAULT_BYTES),job.get('output'))
     except (OSError,ValueError,subprocess.SubprocessError):
         pass
     if active():
