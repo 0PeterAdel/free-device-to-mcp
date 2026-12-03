@@ -146,6 +146,7 @@ class JobArchive:
                 updated=dict(record,status='interrupted',output_incomplete=True)
                 self._write(updated)
                 self.records[record['id']]=updated
+        self.prune()
 
     def _write(self,record):
         self._check_open()
