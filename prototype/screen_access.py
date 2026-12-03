@@ -25,7 +25,7 @@ class ScreenAccess:
 
     def _expire(self):
         now=self.clock()
-        if self.grant and now>=self.grant['expires']:
+        if self.grant and (now>=self.grant['expires'] or now>=self.helper_until):
             self.revoke()
         elif self.job and now>=self.job['expires']:
             self.job=None
