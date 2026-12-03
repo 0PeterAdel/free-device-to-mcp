@@ -1,0 +1,109 @@
+"""On-demand, user-granted single screenshots (no continuous capture).
+
+The bridge only queues requests and returns JPEG content. A running native
+Wayland desktop helper captures a frame under an explicit, volatile grant.
+"""
+import base64
+import json
+import secrets
+import time
+
+MAX_SCREEN_BYTES=1024*1024
+MAX_SCREEN_MINUTES=15
+MAX_CAPTURES=6
+MIN_INTERVAL=10
+HELPER_TTL=8
+REQUEST_TTL=30
+
+
+class ScreenAccess:
+    def __init__(self,clock=None):
+        self.clock=clock or time.monotonic
+        self.grant=None
+        self.job=None
+        self.helper_until=0
+
+    def _expire(self):
+        now=self.clock()
+        if self.grant and (now>=self.grant['expires'] or now>=self.helper_until):
+            self.revoke()
+        elif self.job and now>=self.job['expires']:
+            self.job=None
+
+    def allow(self,principal,workspace,minutes,deadline):
+        if not isinstance(principal,str) or not principal or not isinstance(workspace,str) or not workspace:
+            raise ValueError('Paired client and workspace required')
+        if type(minutes) is not int or not 1<=minutes<=MAX_SCREEN_MINUTES:
+            raise ValueError('Choose 1–15 minutes')
+        self._expire()
+        if self.clock()>=self.helper_until:
+            raise ValueError('Open the supported native Wayland desktop app first')
+        self.grant={'id':secrets.token_hex(12),'principal':principal,'workspace_id':workspace,
+                    'expires':min(deadline,self.clock()+minutes*60),'count':0,'last':None}
+        self.job=None
+
+    def revoke(self):
+        self.grant=None;self.job=None
+
+    def state(self,principal=None,local=False):
+        self._expire()
+        now=self.clock()
+        result={'helper_available':now<self.helper_until,'grant':None,'job':None}
+        g=self.grant
+        if g and (local or principal is not None and principal==g['principal']):
+            result['grant']={'workspace_id':g['workspace_id'],'remaining_seconds':max(0,int(g['expires']-now)),
+                             'remaining_captures':MAX_CAPTURES-g['count']}
+            if self.job:
+                result['job']={k:self.job[k] for k in ('id','status','reason')}
+        return result
+
+    def request(self,principal,workspace,reason):
+        self._expire()
+        now=self.clock();g=self.grant
+        if not g or g['principal']!=principal or g['workspace_id']!=workspace:
+            raise ValueError('No local screen grant for this workspace')
+        if now>=self.helper_until: raise ValueError('Native screen helper is unavailable')
+        if not isinstance(reason,str) or not 1<=len(reason.strip())<=300 or any(ord(c)<32 for c in reason):
+            raise ValueError('Provide a short screenshot reason')
+        if self.job and self.job['status'] in ('queued','capturing'):
+            raise ValueError('A screenshot is already pending; poll its ID')
+        if g['count']>=MAX_CAPTURES: raise ValueError('Screen grant capture limit reached')
+        if g['last'] is not None and now-g['last']<MIN_INTERVAL: raise ValueError('Screen request rate limited')
+        g['count']+=1;g['last']=now
+        self.job={'id':secrets.token_hex(12),'grant_id':g['id'],'reason':reason.strip(),
+                  'status':'queued','expires':min(g['expires'],now+REQUEST_TTL)}
+        return {'id':self.job['id'],'status':'queued','message':'Poll screenshot_status; do not resubmit.'}
+
+    def claim(self,principal):
+        """Local native helper heartbeat and atomic single claim."""
+        self._expire();self.helper_until=self.clock()+HELPER_TTL
+        if not self.grant or self.grant['principal']!=principal:
+            return None
+        if not self.job or self.job['status']!='queued': return None
+        self.job['status']='capturing'
+        return {'id':self.job['id'],'reason':self.job['reason']}
+
+    def complete(self,principal,sid,encoded=None):
+        self._expire()
+        g=self.grant;j=self.job
+        if not g or g['principal']!=principal or not j or j['id']!=sid or j['grant_id']!=g['id'] or j['status']!='capturing':
+            raise ValueError('Screenshot request unavailable or revoked')
+        if encoded is None:
+            j['status']='failed';return
+        if not isinstance(encoded,str) or len(encoded)>4*((MAX_SCREEN_BYTES+2)//3):
+            raise ValueError('Screenshot too large')
+        try: raw=base64.b64decode(encoded,validate=True)
+        except (ValueError,UnicodeError): raise ValueError('Invalid screenshot encoding')
+        if not 4<=len(raw)<=MAX_SCREEN_BYTES or not raw.startswith(b'\xff\xd8\xff') or not raw.endswith(b'\xff\xd9'):
+            raise ValueError('Invalid JPEG screenshot')
+        j.update(status='success',data=encoded,expires=min(g['expires'],self.clock()+120))
+
+    def result(self,principal,workspace,sid):
+        self._expire()
+        g=self.grant;j=self.job
+        if not g or g['principal']!=principal or g['workspace_id']!=workspace or not j or j['id']!=sid or j['grant_id']!=g['id']:
+            raise ValueError('Screenshot unavailable, expired or not authorized')
+        result=[{'type':'text','text':json.dumps({'id':sid,'status':j['status']})}]
+        if j['status']=='success':
+            result.append({'type':'image','mimeType':'image/jpeg','data':j['data']})
+        return result

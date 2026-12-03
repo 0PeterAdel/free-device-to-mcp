@@ -4,6 +4,8 @@ import base64
 import http.client
 import json
 import subprocess
+import threading
+import native_screen
 
 LOCAL="http://127.0.0.1:8770/"
 OFFLINE="about:blank"
@@ -152,12 +154,16 @@ def main():
             self.error=False
             self.poll_id=None
             self.auto_start=None
+            self.screen_stop=threading.Event()
+            self.screen_worker=None
 
         def do_activate(self):
             if self.window is not None:
                 self.window.present()
                 return
             self.ready=None
+            self.screen_stop.set()
+            self.screen_stop=threading.Event()
             self.auto_start=startup_state()
             self.window=Gtk.ApplicationWindow(application=self,title="Free Device to MCP")
             self.window.set_default_size(620,760)
@@ -183,6 +189,7 @@ def main():
             self.poll_id=GLib.timeout_add_seconds(2,self.poll)
 
         def destroyed(self,*_):
+            self.screen_stop.set()
             if self.poll_id:
                 GLib.source_remove(self.poll_id)
                 self.poll_id=None
@@ -247,6 +254,31 @@ def main():
                 self.error=True
             self.sync_controls()
 
+        def poll_screen(self):
+            if self.screen_worker is not None and self.screen_worker.is_alive():return
+            if not native_screen.available():return
+            stop=self.screen_stop
+            def active():return not stop.is_set()
+            def announce():
+                done=threading.Event();shown=[]
+                def notice():
+                    if active() and self.window is not None:
+                        try:
+                            note=Gio.Notification.new("FreeMCP screen capture")
+                            note.set_body("One screenshot requested under your active screen permission.")
+                            self.send_notification("freemcp-screen-capture",note)
+                            shown.append(True)
+                        except Exception:pass
+                    done.set()
+                    return False
+                GLib.idle_add(notice)
+                return done.wait(1) and bool(shown) and active()
+            def worker():
+                try:native_screen.step(active,announce)
+                except (OSError,ValueError,KeyError,http.client.HTTPException):pass
+            self.screen_worker=threading.Thread(target=worker,daemon=True)
+            self.screen_worker.start()
+
         def poll(self,force=False):
             if self.window is None:
                 return False
@@ -268,6 +300,7 @@ def main():
                 conn.close()
             changed=self.ready!=online
             self.ready=online
+            if online:self.poll_screen()
             if changed or force:
                 if online:
                     self.web.load_uri(LOCAL)
