@@ -290,5 +290,75 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertIsNone(JobArchive.open_if_enabled(self.s.resource,root))
 
 
+    def test_device_file_and_screen_local_grants(self):
+        import base64
+        import os
+        from prototype.file_scopes import supported
+        token=m.secret()
+        self.s.tokens[m.digest(token)]={"exp":time.monotonic()+30,"resource":self.s.resource,"scope":m.SCOPE,"client_id":"fixture-client"}
+        hdr={"Authorization":"Bearer "+token}
+        self.s.full_until=time.monotonic()+20
+        ui=HTTPServer(("127.0.0.1",0),m.Dashboard)
+        ui.mcp=self.s;self.s.ui_nonce="device-fixture"
+        worker=threading.Thread(target=ui.serve_forever,kwargs={"poll_interval":.05},daemon=True)
+        worker.start()
+        self.addCleanup(ui.server_close)
+        self.addCleanup(worker.join,2)
+        self.addCleanup(ui.shutdown)
+        def local(path,payload,nonce="device-fixture"):
+            conn=http.client.HTTPConnection("127.0.0.1",ui.server_port,timeout=5)
+            try:
+                conn.request("POST",path,json.dumps(payload),{"Content-Type":"application/json","Origin":"http://127.0.0.1:"+str(ui.server_port),"X-Local-Nonce":nonce})
+                r=conn.getresponse();return r.status,r.read()
+            finally:conn.close()
+        def call(name,args,headers=hdr):
+            return self.rpc("tools/call",{"name":name,"arguments":args},headers)["result"]
+        def result(name,args):
+            r=call(name,args)
+            self.assertFalse(r["isError"],r)
+            return json.loads(r["content"][0]["text"])
+        req={"workspace_id":"default","reason":"Synthetic screenshot request"}
+        self.assertTrue(call("request_screenshot",req)["isError"])
+        self.assertEqual(self.request("POST","/screen-grant",None,hdr)[0],404)
+        self.assertEqual(local("/screen-claim",{})[0],200)
+        permission={"workspace_id":"default","minutes":5,"confirm":"Allow screen capture"}
+        self.assertEqual(local("/screen-grant",permission,"bad-nonce")[0],403)
+        self.assertEqual(local("/screen-grant",{**permission,"confirm":"no"})[0],409)
+        self.assertEqual(local("/screen-grant",permission)[0],204)
+        self.assertEqual(result("get_capabilities",{})["screen_access"]["grant"]["workspace_id"],"default")
+        sid=result("request_screenshot",req)["id"]
+        status,raw=local("/screen-claim",{})
+        self.assertEqual(status,200)
+        self.assertEqual(json.loads(raw)["job"]["id"],sid)
+        image=base64.b64encode(b'\xff\xd8\xffsynthetic-jpeg\xff\xd9').decode()
+        self.assertEqual(local("/screen-result",{"id":sid,"data":image})[0],204)
+        r=call("screenshot_status",{"workspace_id":"default","id":sid})
+        self.assertEqual(r["content"][1],{"type":"image","mimeType":"image/jpeg","data":image})
+        self.assertTrue(call("screenshot_status",{"workspace_id":"other","id":sid})["isError"])
+        self.assertEqual(local("/screen-revoke",{})[0],204)
+        self.assertTrue(call("screenshot_status",{"workspace_id":"default","id":sid})["isError"])
+        self.assertEqual(result("list_file_scopes",{})["scopes"],[])
+        if supported():
+            with tempfile.TemporaryDirectory() as tmp:
+                project=Path(tmp).resolve()/"project";project.mkdir()
+                (project/"fixture.txt").write_text("scope marker")
+                grant={"workspace_id":"default","path":str(project),"minutes":5,"confirm":"Grant read access"}
+                self.assertEqual(local("/grant-file-scope",grant,"bad-nonce")[0],403)
+                self.assertEqual(local("/grant-file-scope",grant)[0],204)
+                scope=result("list_file_scopes",{})["scopes"][0]
+                base={"workspace_id":"default","scope_id":scope["id"]}
+                self.assertEqual(result("list_workspace_files",base)["entries"][0]["name"],"fixture.txt")
+                r=call("read_workspace_file",{**base,"path":"fixture.txt"})
+                self.assertFalse(r["isError"])
+                self.assertEqual(r["content"][1]["resource"]["text"],"scope marker")
+                self.assertTrue(call("read_workspace_file",{**base,"path":"../fixture.txt"})["isError"])
+                self.assertTrue(call("read_workspace_file",{**base,"path":"fixture.txt","workspace_id":"other"})["isError"])
+                self.s.tokens[m.digest(token)]["client_id"]="different-client"
+                self.assertTrue(call("read_workspace_file",{**base,"path":"fixture.txt"})["isError"])
+                self.s.tokens[m.digest(token)]["client_id"]="fixture-client"
+                self.assertEqual(local("/revoke-file-scope",{"id":scope["id"]})[0],204)
+                self.assertTrue(call("read_workspace_file",{**base,"path":"fixture.txt"})["isError"])
+
+
 if __name__ == "__main__":
     unittest.main()
