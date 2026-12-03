@@ -111,9 +111,13 @@ class FileScopes:
             for i,component in enumerate(parts):
                 last=i==len(parts)-1
                 flags=_directory_flags() if directory or not last else os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK
+                before=os.stat(component,dir_fd=fd,follow_symlinks=False)
+                if not (stat.S_ISDIR(before.st_mode) if directory or not last else stat.S_ISREG(before.st_mode) and before.st_nlink==1):
+                    raise ValueError('Unsupported directory or file type')
                 child=os.open(component,flags,dir_fd=fd)
                 os.close(fd);fd=child
                 info=os.fstat(fd)
+                if (info.st_dev,info.st_ino)!=(before.st_dev,before.st_ino): raise ValueError('Entry changed while opening')
                 if info.st_dev!=g['device'] or info.st_uid!=os.getuid():
                     raise ValueError('Cross-device or other-owner entry unavailable')
             return fd
