@@ -34,10 +34,12 @@ if __name__ == '__main__' and not __package__:
     from platform_diagnostics import build_commands
     from client_registry import ClientRegistry
     from job_archive import JobArchive, RETENTION_SECONDS
+    from file_scopes import FileScopes, supported as file_scopes_supported, MAX_FILE_BYTES
 else:
     from prototype.platform_diagnostics import build_commands
     from prototype.client_registry import ClientRegistry
     from prototype.job_archive import JobArchive, RETENTION_SECONDS
+    from prototype.file_scopes import FileScopes, supported as file_scopes_supported, MAX_FILE_BYTES
 
 COMMANDS=build_commands()
 TOOLS.append({'name':'execute_command','description':'Execute a predefined read-only diagnostic available on this device. OAuth required.', 'inputSchema':{'type':'object','properties':{'command':{'type':'string','enum':list(COMMANDS)}},'required':['command'],'additionalProperties':False}})
@@ -61,6 +63,11 @@ TOOLS.extend([
 TOOLS.extend([
  {'name':'list_saved_jobs','description':'List retained job results in the optional local archive for the same paired OAuth client. Call get_capabilities first. No execution or replay.','inputSchema':{'type':'object','properties':{'offset':{'type':'integer','minimum':0,'maximum':128}},'additionalProperties':False}},
  {'name':'read_saved_job','description':'Read a retained job result by exact ID, including interrupted state after restart. Use next offsets for paged output. Does not restart any job.','inputSchema':{'type':'object','properties':{'id':{'type':'string'},'stdout_offset':{'type':'integer','minimum':0},'stderr_offset':{'type':'integer','minimum':0}},'required':['id'],'additionalProperties':False}}
+])
+TOOLS.extend([
+ {'name':'list_file_scopes','description':'Discover locally granted read-only project directory scopes. Use the returned workspace_id and scope ID. No grant can be created remotely.','inputSchema':{'type':'object','properties':{},'additionalProperties':False}},
+ {'name':'list_workspace_files','description':'List one directory in a locally granted project scope; path is relative, or dot for root. No hidden entries, symlinks or writes.','inputSchema':{'type':'object','properties':{'scope_id':{'type':'string'},'workspace_id':{'type':'string'},'path':{'type':'string','default':'.'}},'required':['scope_id','workspace_id'],'additionalProperties':False}},
+ {'name':'read_workspace_file','description':'Read an exact relative file in an approved project scope, up to 1 MiB, as MCP resource or image. No arbitrary paths, hidden entries, symlinks, hardlinks or writes.','inputSchema':{'type':'object','properties':{'scope_id':{'type':'string'},'workspace_id':{'type':'string'},'path':{'type':'string'}},'required':['scope_id','workspace_id','path'],'additionalProperties':False}}
 ])
 for t in TOOLS:
     t.update(annotations={'readOnlyHint':True,'destructiveHint':False,'openWorldHint':False},securitySchemes=[{'type':'oauth2','scopes':[SCOPE]}],_meta={'securitySchemes':[{'type':'oauth2','scopes':[SCOPE]}]})
@@ -86,7 +93,7 @@ WORKFLOW_INSTRUCTIONS=(
     'and workspace_id, then poll command_status by job ID. Queued or awaiting approval is not failure; never blindly retry. '
     'After disconnect, reconnect and use list_commands with workspace_id and offset. '
     'Live jobs and workspaces are bounded and restart clears them. If the owner enables the optional private archive, list_saved_jobs and read_saved_job recover retained results for the same OAuth client after fresh authorization. Interrupted jobs never replay; do not blindly resubmit. '
-    'Local approval and OAuth remain mandatory. Use list_shared_files and read_shared_file only for files the device owner explicitly shares locally. A user-selected screenshot is returned as image content. No remote screenshot capture, arbitrary file browsing, or provider attachment import is available.'
+    'Local approval and OAuth remain mandatory. Use list_file_scopes and list_workspace_files/read_workspace_file for approved project folders. Ask the owner to grant a folder locally if needed; never use terminal commands to bypass a denied file scope or screen consent. Individual local shares remain optional via list_shared_files/read_shared_file. A user-selected screenshot is returned as image content. No automatic screenshot capture or provider attachment import is available.'
 )
 
 
@@ -118,7 +125,7 @@ def capabilities(s):
             'workspace_limit':MAX_WORKSPACES,'queue_limit':MAX_QUEUE,'execution_parallelism':1,
             'default_timeout_seconds':DEFAULT_JOB_TIMEOUT,'max_timeout_seconds':MAX_JOB_TIMEOUT,
             'history_limit':MAX_JOBS,'output_bytes_per_stream':OUTPUT_LIMIT,'output_page_chars':OUTPUT_PAGE,
-            'restart_recovery':getattr(s,'job_archive',None) is not None,'history_supported':os.name=='posix','history_retention_seconds':RETENTION_SECONDS,'history_error':bool(getattr(s,'history_error',False)),'file_exchange':'local explicit sharing only','screenshots':'user-selected PNG/JPEG only','automatic_chat_identity':False,'share_limit_bytes':SHARE_LIMIT,'share_ttl_seconds':SHARE_TTL,'provider_attachment_import':False,
+            'restart_recovery':getattr(s,'job_archive',None) is not None,'history_supported':os.name=='posix','history_retention_seconds':RETENTION_SECONDS,'history_error':bool(getattr(s,'history_error',False)),'file_exchange':'local individual shares and read-only project scopes','scoped_file_access':file_scopes_supported(),'scoped_file_max_bytes':MAX_FILE_BYTES,'screenshots':'user-selected PNG/JPEG only','automatic_chat_identity':False,'share_limit_bytes':SHARE_LIMIT,'share_ttl_seconds':SHARE_TTL,'provider_attachment_import':False,
             'tools':[t['name'] for t in TOOLS]}
 
 
@@ -414,6 +421,25 @@ def active_principal(s):
     return next(iter(principals)) if len(principals)==1 and None not in principals and now<s.deadline else None
 
 
+def file_scopes(s):
+    # Caller holds jobs_lock.
+    if not hasattr(s,'file_scopes'): s.file_scopes=FileScopes()
+    return s.file_scopes
+
+
+def local_file_scope(s,a):
+    if not isinstance(a,dict) or a.get('confirm')!='Grant read access' or set(a)!={'workspace_id','path','minutes','confirm'}:
+        raise ValueError('Explicit local folder grant required')
+    with s.jobs_lock:
+        principal=active_principal(s)
+        wid=a['workspace_id']
+        if principal is None or not isinstance(wid,str) or wid not in workspace_map(s):
+            raise ValueError('Paired client and known workspace required')
+        sid=file_scopes(s).grant(principal,wid,a['path'],a['minutes'],s.deadline)
+    audit(s,kind='security',status='granted',detail='Local owner granted read-only project file scope')
+    return sid
+
+
 def share_file(s,a):
     if not isinstance(a,dict) or set(a)!={'name','mime','data','confirm'} or a['confirm']!='Share this file':
         raise ValueError('Explicit local file approval required')
@@ -491,6 +517,23 @@ def dispatch(m,s,principal=None):
     elif method=='tools/list': result={'tools':TOOLS}
     elif method=='tools/call':
         n=p.get('name'); a=p.get('arguments',{})
+        if n in ('list_file_scopes','list_workspace_files','read_workspace_file'):
+            try:
+                if not isinstance(a,dict) or principal is None or principal!=active_principal(s): raise ValueError('Valid paired OAuth client required')
+                with s.jobs_lock:
+                    if n=='list_file_scopes':
+                        if a: raise ValueError('Invalid arguments')
+                        content=[{'type':'text','text':json.dumps({'scopes':file_scopes(s).list(principal)})}]
+                    elif n=='list_workspace_files':
+                        if not {'scope_id','workspace_id'}<=set(a)<={'scope_id','workspace_id','path'}: raise ValueError('Invalid arguments')
+                        content=[{'type':'text','text':json.dumps(file_scopes(s).entries(principal,a['workspace_id'],a['scope_id'],a.get('path','.')))}]
+                    else:
+                        if set(a)!={'scope_id','workspace_id','path'}: raise ValueError('Invalid arguments')
+                        content=file_scopes(s).read(principal,a['workspace_id'],a['scope_id'],a['path'])
+                if n=='read_workspace_file': audit(s,kind='security',status='disclosed',detail='Paired client read a file in an approved project scope')
+                return {'jsonrpc':'2.0','id':mid,'result':{'content':content,'isError':False}}
+            except (OSError,ValueError) as e:
+                return {'jsonrpc':'2.0','id':mid,'result':{'content':[{'type':'text','text':str(e) if isinstance(e,ValueError) else 'File unavailable within approved scope'}],'isError':True}}
         if n in ('list_saved_jobs','read_saved_job'):
             try:
                 if not isinstance(a,dict) or principal is None or principal!=active_principal(s): raise ValueError('Valid paired OAuth client required')
@@ -824,7 +867,7 @@ class Handler(BaseHTTPRequestHandler):
 
 DASHBOARD_HTML = r'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Free Device to MCP</title><link rel="icon" type="image/png" href="/icon.png"><link rel="stylesheet" href="/style.css"></head><body>
 <header><div class="brand"><img class="logo" src="/icon.png" alt="" width="32" height="32"><div><strong>Free Device to MCP</strong><small>Local device bridge · v0.3.3</small></div></div><div class="header-controls"><button id="session-settings" type="button" aria-expanded="false" aria-haspopup="dialog" aria-controls="session-editor">Settings</button><span id="status" class="pill" role="status">Connecting…</span></div></header>
-<main><section class="panel access-panel" aria-labelledby="access-title"><div class="sectionhead"><h2 id="access-title">Command access</h2><span id="access-status" class="tag" role="status">Need Review</span></div><p class="note">Choose how new commands are authorized. Full Access uses the duration selected in Settings and requires local confirmation. It is not a sandbox: commands have your account's permissions.</p><div class="access-options"><button id="review-mode" aria-pressed="true">Need Review</button><button id="full-mode" aria-pressed="false">Full Access</button></div><p id="access-detail" class="note" role="status">Waiting for local state…</p></section><section class="panel" id="approvals"><div class="sectionhead"><h2>Command approvals</h2><span class="tag">Pending requests</span></div><p id="approval-note">No pending commands.</p><div id="jobs"></div></section><section class="panel"><div class="sectionhead"><h2>Device workspaces</h2><span class="tag">Logical groups</span></div><div id="workspace-list"></div><p class="note">Workspaces organize jobs; they do not isolate filesystem access.</p></section><section class="panel"><div class="sectionhead"><h2>Shared files &amp; screenshots</h2><span class="tag">LOCAL CONSENT</span></div><p class="note">Select an individual file or a screenshot you captured. Only the paired client can retrieve it for up to 10 minutes. Maximum 256 KiB per file. Full Access does not enable this sharing automatically.</p><label for="share-input">Choose local file</label><input id="share-input" type="file"><button id="share-send" type="button">Share selected file</button><p id="share-feedback" role="status" class="note"></p><div id="share-list"></div></section><section class="intro"><div class="eyebrow">DEVICE CONTROL / LOCAL SESSION</div><h1>Your computer, connected.</h1><p>Monitor the authenticated bridge from this device. Diagnostics run automatically. Choose whether new command requests require local review or run automatically during a short Full Access session.</p></section>
+<main><section class="panel access-panel" aria-labelledby="access-title"><div class="sectionhead"><h2 id="access-title">Command access</h2><span id="access-status" class="tag" role="status">Need Review</span></div><p class="note">Choose how new commands are authorized. Full Access uses the duration selected in Settings and requires local confirmation. It is not a sandbox: commands have your account's permissions.</p><div class="access-options"><button id="review-mode" aria-pressed="true">Need Review</button><button id="full-mode" aria-pressed="false">Full Access</button></div><p id="access-detail" class="note" role="status">Waiting for local state…</p></section><section class="panel" id="approvals"><div class="sectionhead"><h2>Command approvals</h2><span class="tag">Pending requests</span></div><p id="approval-note">No pending commands.</p><div id="jobs"></div></section><section class="panel"><div class="sectionhead"><h2>Device workspaces</h2><span class="tag">Logical groups</span></div><div id="workspace-list"></div><p class="note">Workspaces organize jobs; they do not isolate filesystem access.</p></section><section class="panel"><div class="sectionhead"><h2>Device files &amp; screenshots</h2><span class="tag">LOCAL CONSENT</span></div><h3>Project folder access</h3><p class="note">Grant a specific folder once. The paired client can list and read supported files inside it for the chosen duration, without selecting every file. This is not a restriction on separately approved terminal commands.</p><label for="scope-root">Absolute project folder</label><input id="scope-root" type="text" placeholder="/home/user/Projects/example" maxlength="500"><label for="scope-workspace">Workspace ID</label><input id="scope-workspace" type="text" value="default" maxlength="64"><label for="scope-minutes">Duration (1–120 minutes)</label><input id="scope-minutes" type="number" min="1" max="120" value="60"><button id="scope-grant" type="button">Grant read access</button><p id="scope-feedback" role="status" class="note"></p><div id="scope-list"></div><details><summary>Optional individual file or screenshot share</summary><p class="note">Share one locally selected file for up to ten minutes (256 KiB). Screen capture and incoming provider attachments are not yet available.</p><label for="share-input">Choose local file</label><input id="share-input" type="file"><button id="share-send" type="button">Share selected file</button><p id="share-feedback" role="status" class="note"></p><div id="share-list"></div></details></section><section class="intro"><div class="eyebrow">DEVICE CONTROL / LOCAL SESSION</div><h1>Your computer, connected.</h1><p>Monitor the authenticated bridge from this device. Diagnostics run automatically. Choose whether new command requests require local review or run automatically during a short Full Access session.</p></section>
 <div class="stats"><article><small>AUTHORIZATION</small><h2 id="auth">—</h2></article><article><small>SESSION REMAINING</small><h2 id="remaining">—</h2></article><article><small>COMPLETED CALLS</small><h2 id="calls">—</h2></article></div>
 <dialog id="session-editor" class="panel session-editor" aria-labelledby="settings-title"><div class="settings-content"><div class="settings-heading"><div><small class="eyebrow">DEVICE PREFERENCES</small><h2 id="settings-title">Settings</h2></div><button id="cancel-session" type="button" aria-label="Close settings">×</button></div><section class="settings-section"><h3>Appearance</h3><label for="theme">Theme</label><select id="theme"><option value="system">System</option><option value="light">Glass Light</option><option value="dark">Glass Dark</option></select></section><section class="settings-section" id="desktop-startup-section" hidden><h3>Startup</h3><div id="desktop-startup-slot"></div><p class="note">Start the bridge at sign-in. Full Access is never enabled automatically.</p></section><section class="settings-section"><h3>Command access</h3><label for="full-choice">Full Access duration</label><select id="full-choice"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour (default)</option><option value="120">2 hours</option><option value="480">8 hours</option><option value="720">12 hours</option><option value="1440">24 hours</option><option value="never">No expiration (until revoked or stopped)</option><option value="custom">Custom duration</option></select><div id="full-custom" hidden><label for="full-minutes">Minutes (1–1440)</label><input id="full-minutes" type="number" min="1" max="1440" step="1" value="60"></div><button id="save-full" type="button">Save access duration</button><p class="note">Changes to active Full Access require confirmation. No expiration never bypasses OAuth or the bridge deadline. Restart returns to Need Review.</p><p id="full-feedback" class="note" role="status"></p></section><section class="settings-section"><h3>Private job history</h3><p class="note">Optional local results for the same paired client after restart. Up to 128 records, with a 7-day retention policy, including potentially sensitive output. No credentials or command replay. Disabled by default.</p><button id="history-toggle" type="button">Enable private history</button><p id="history-feedback" class="note" role="status"></p></section><section class="settings-section"><h3>Bridge session</h3><label for="session-choice">Bridge session duration</label><select id="session-choice"><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="480">8 hours</option><option value="720">12 hours</option><option value="1440">24 hours</option><option value="never">No expiration (until stopped)</option><option value="custom">Custom duration</option></select><div id="session-custom" hidden><label for="session-minutes">Minutes from now (1–1440)</label><input id="session-minutes" type="number" min="1" max="1440" step="1" value="60"></div><button type="button" id="save-session">Apply bridge duration</button><p class="note">Changing the bridge duration returns access to Need Review. OAuth credentials retain their own expiry.</p><p id="session-feedback" class="note" role="status"></p></section></div></dialog><div class="layout"><section class="panel providers" aria-labelledby="providers-title"><div class="sectionhead"><h2 id="providers-title">Providers</h2><button id="connect-more" aria-expanded="false" aria-controls="connection-setup">+ Connect</button></div>
 <div class="provider-list"><div class="provider"><span class="provider-icon chat-icon" aria-hidden="true">G</span><strong>ChatGPT</strong><span class="provider-status" id="chat-status" data-state="off" role="status"><span class="led"></span><span id="chat-label">Not connected</span></span></div><div class="provider"><span class="provider-icon claude-icon" aria-hidden="true">C</span><strong>Claude</strong><span class="provider-status" data-state="off"><span class="led"></span>Not supported yet</span></div></div>
@@ -1018,7 +1061,7 @@ def open_dashboard(port, app=False):
 class Dashboard(BaseHTTPRequestHandler):
     def do_POST(self):
         host='127.0.0.1:'+str(self.server.server_port); s=self.server.mcp
-        if self.path not in ('/decision','/access-mode','/session-duration','/cancel-command','/share-file','/revoke-share','/job-history') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce):
+        if self.path not in ('/decision','/access-mode','/session-duration','/cancel-command','/share-file','/revoke-share','/job-history','/grant-file-scope','/revoke-file-scope') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce):
             # Drain only a bounded, declared body before rejecting. Closing a
             # socket with unread data can reset the response on Windows.
             self.close_connection=True
@@ -1032,6 +1075,13 @@ class Dashboard(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if self.headers.get('Transfer-Encoding') or self.headers.get_content_type()!='application/json' or not 0<n<=(4*((SHARE_LIMIT+2)//3)+4096 if self.path=='/share-file' else 1024): raise ValueError()
             a=json.loads(self.rfile.read(n))
+            if self.path=='/grant-file-scope':
+                local_file_scope(s,a);self.send_response(204);self.end_headers();return
+            if self.path=='/revoke-file-scope':
+                if not isinstance(a,dict) or set(a)!={'id'}: raise ValueError()
+                with s.jobs_lock: file_scopes(s).revoke(a['id'])
+                audit(s,kind='security',status='revoked',detail='Local owner revoked project file scope')
+                self.send_response(204);self.end_headers();return
             if self.path=='/job-history':
                 if not isinstance(a,dict) or set(a)!={'action','confirm'} or a['action'] not in ('enable','disable') or a['confirm']!='I understand':
                     raise ValueError()
@@ -1111,7 +1161,8 @@ class Dashboard(BaseHTTPRequestHandler):
             active=now<s.deadline and any(t['exp']>now for t in list(s.tokens.values()))
             with s.jobs_lock:
                 jobs=[{k:(v[:2048] if k in ('stdout','stderr') else v) for k,v in j.items() if k!='expires'} for j in s.jobs.values() if j['status'] in ('queued','running','cancelling') or (j['status']=='awaiting approval' and j['expires']>now)]
-            data=json.dumps({'access_mode':'full' if full_access_active(s) else 'review','access_remaining':full_access_remaining(s,now),'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events,'shares':shared_files(s,local=True),'workspaces':list_workspaces(s)['workspaces'],'history_enabled':getattr(s,'job_archive',None) is not None,'history_supported':os.name=='posix','history_error':bool(getattr(s,'history_error',False))}); typ='application/json'
+            with s.jobs_lock: scopes=file_scopes(s).list(local=True)
+            data=json.dumps({'file_scopes':scopes,'file_scopes_supported':file_scopes_supported(),'access_mode':'full' if full_access_active(s) else 'review','access_remaining':full_access_remaining(s,now),'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events,'shares':shared_files(s,local=True),'workspaces':list_workspaces(s)['workspaces'],'history_enabled':getattr(s,'job_archive',None) is not None,'history_supported':os.name=='posix','history_error':bool(getattr(s,'history_error',False))}); typ='application/json'
         else: self.send_error(404); return
         raw=data.encode(); self.send_response(200); self.send_header('Content-Type',typ); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer'); self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"); self.end_headers(); self.wfile.write(raw)
 
@@ -1266,6 +1317,34 @@ DASHBOARD_JS += r"""
    try{const r=await fetch('/job-history',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({action:enable?'enable':'disable',confirm:'I understand'})});if(!r.ok)throw Error();await tick();}catch(_){alert('History preference was not changed. Check local service logs.');}finally{pending=false;if(data)render();}
  };
 })();
+"""
+
+DASHBOARD_JS += r"""
+(()=>{
+ const grant=el('scope-grant');let signature='';
+ const oldRenderScopes=render;
+ render=function(){
+   oldRenderScopes();
+   grant.disabled=!data.file_scopes_supported||!data.connected;
+   const scopes=data.file_scopes||[],sig=JSON.stringify(scopes.map(x=>[x.id,x.root,x.workspace_id]));
+   if(sig===signature)return;signature=sig;const root=el('scope-list');root.replaceChildren();
+   for(const g of scopes){
+     const row=node('article','');row.append(node('strong','',g.root),node('p','note','Workspace: '+g.workspace_id+' · Read only · Scope '+g.id));
+     const b=node('button','','Revoke');b.type='button';b.onclick=async()=>{b.disabled=true;try{const r=await fetch('/revoke-file-scope',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({id:g.id})});if(!r.ok)throw Error();await tick();}catch(_){b.disabled=false;txt('scope-feedback','Revocation failed.');}};row.append(b);root.append(row);
+   }
+ };
+ grant.onclick=async()=>{
+   if(!data||grant.disabled)return;
+   const path=el('scope-root').value.trim(),workspace_id=el('scope-workspace').value.trim(),minutes=Number(el('scope-minutes').value);
+   if(!path||!workspace_id||!Number.isInteger(minutes)||minutes<1||minutes>120){txt('scope-feedback','Choose a project folder, workspace and valid duration.');return;}
+   if(!confirm('Allow the paired AI client to list and read supported files under '+path+' in workspace '+workspace_id+' for '+minutes+' minutes? File contents may be sent to the provider. Revoke anytime. This is separate from terminal access.'))return;
+   grant.disabled=true;
+   try{const r=await fetch('/grant-file-scope',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({path,workspace_id,minutes,confirm:'Grant read access'})});if(!r.ok)throw Error();txt('scope-feedback','Read access granted. Provider can call list_file_scopes.');await tick();}catch(_){txt('scope-feedback','Grant failed. Check path, workspace, paired client and platform.');}finally{if(data)render();}
+ };
+})();
+"""
+DASHBOARD_CSS += r"""
+#scope-list article{padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}#scope-root,#scope-workspace,#scope-minutes{width:100%;margin:4px 0 10px}#scope-grant{margin-bottom:4px}details>summary{cursor:pointer;margin-top:12px;color:var(--ink)}
 """
 
 if __name__=='__main__':
