@@ -34,3 +34,5 @@
 - Device workspace foundation: logical workspaces, bounded serial queue, scoped idempotency, paged history and authenticated capability discovery. Local explicit file/screenshot selection with expiring OAuth-client-bound image/resource output. No durable restart recovery, automatic screenshot capture or provider attachment import yet.
 
 - Optional POSIX private job history: local opt-in/purge, bounded seven-day retention, principal/resource binding, saved result retrieval and interrupted markers without replay. Disabled by default; Windows and actual provider restart validation pending.
+
+- Added temporary local project-folder grants with direct scoped listing and file/image retrieval; added on-demand screen requests and native Wayland JPEG helper under separate, revocable screen consent. Individual local shares remain optional. No provider attachment import or continuous capture.
