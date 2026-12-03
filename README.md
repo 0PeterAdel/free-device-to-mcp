@@ -141,7 +141,7 @@ The local dashboard is not the public MCP endpoint. General terminal execution i
 | --- | --- |
 | Linux (Arch / Omarchy) | Native desktop and setup installed on the maintainer's device; latest UI and device permissions need live validation. |
 | Linux (Debian / Ubuntu) | Setup target; automated runtime tests pass. Real clean-install validation pending. |
-| macOS / Windows | Portable runtime tests in CI; native desktop installers and end-to-end support pending. |
+| Windows, macOS | Portable runtime tests in CI; native desktop installers and end-to-end support pending. |
 | ChatGPT | Custom OAuth connection, diagnostics and asynchronous command workflow verified on maintainer's account. Newer file/image tools require live validation. |
 | Claude / other MCP clients | Not yet supported by the current OAuth callback policy. |
 | Free client tiers | ChatGPT Free and Claude Free are not verified. Eligibility and usage limits vary by provider. |
