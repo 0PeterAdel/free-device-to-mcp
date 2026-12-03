@@ -151,3 +151,18 @@ class ReliableJobs(unittest.TestCase):
         self.assertEqual(len(second['jobs']),3)
         self.assertIsNone(second['next_offset'])
         self.assertFalse({j['id'] for j in first['jobs']}&{j['id'] for j in second['jobs']})
+
+    def test_queue_reserves_review_capacity(self):
+        # Hold an executing slot without a subprocess so every new automatic
+        # request queues; the entire queue may need fresh local review.
+        self.s.jobs['fixture-running']={'id':'fixture-running','status':'running','expires':self.s.deadline}
+        self.addCleanup(lambda:self.s.jobs.pop('fixture-running',None))
+        for i in range(m.MAX_PENDING):
+            self.assertEqual(m.queue_command(self.s,self.args('print(1)'))['status'],'queued')
+        self.s.full_until=0
+        with self.assertRaisesRegex(ValueError,'capacity'):
+            m.queue_command(self.s,self.args('print(2)'))
+        self.s.jobs.pop('fixture-running')
+        m.schedule_next(self.s)
+        self.assertEqual(sum(j['status']=='awaiting approval' for j in self.s.jobs.values()),m.MAX_PENDING)
+
