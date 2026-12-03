@@ -25,9 +25,13 @@ New tools and fields may require client refresh/reconnect. Do not execute the sa
 | Output page | 8,192 characters |
 | Job history | 128 entries, completed entries evicted first |
 | Pending approvals | 32 |
+| Approved queue | 32 |
+| Logical workspaces (including default) | 16 |
 | Keyed request identity limit | 4,096 per bridge process |
 
-The bridge deadline can shorten a job. Only one general command is admitted for execution at a time. Output can be buffered by the subprocess itself. Pass stdout_offset and stderr_offset using their returned next offsets, not byte counts. The local dashboard shows previews rather than the complete retained stream.
+The bridge deadline can shorten a job. Only one general command executes at a time. Additional approved jobs enter a bounded FIFO queue; a queued Full Access request must be reviewed again if its grant changes before execution. Output can be buffered by the subprocess itself. Pass stdout_offset and stderr_offset using their returned next offsets, not byte counts. The local dashboard shows previews rather than the complete retained stream.
+
+Use explicit workspace IDs from `create_workspace`; request IDs are deduplicated within each workspace. `list_commands` accepts a workspace filter and an offset. A workspace is not a security or filesystem boundary.
 
 ## Troubleshooting
 

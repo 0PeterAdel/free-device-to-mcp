@@ -8,13 +8,15 @@ FreeMCP is an experimental local device bridge that connects compatible AI assis
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 [![Status](https://img.shields.io/badge/status-experimental-orange)](ROADMAP.md)
 
-> Private experimental development. No stable release, public marketplace listing, or independent security certification yet.
+> Public experimental development. No stable release, public marketplace listing, or independent security certification yet.
 
 ## What it does
 
 - Authenticated MCP over an assigned, stable ngrok HTTPS hostname.
 - Local command review by default; optional, locally confirmed Full Access with configurable duration.
-- Asynchronous command jobs, live bounded output, cancellation, recent job recovery and optional request deduplication.
+- Asynchronous command jobs, bounded FIFO queue, logical workspaces, live output, cancellation, recent job recovery and optional workspace-scoped request deduplication.
+- Local user-selected file/screenshot sharing with short-lived grants; no automatic screen capture or attachment import yet.
+- Authenticated capability discovery and workflow instructions for MCP clients.
 - Compact Linux desktop window with Glass Light, Glass Dark and System appearance.
 - Interactive Linux setup, systemd user service with optional sign-in startup, app-menu shortcut and CLI.
 - Portable read-only diagnostics on Linux, Windows and macOS.
@@ -31,7 +33,7 @@ freemcp run
 freemcp app
 ```
 
-The repository is private; authorized access is required to clone it. Search **Free Device to MCP** in your application menu after setup.
+Search **Free Device to MCP** in your application menu after setup.
 
 | Command | Purpose |
 | --- | --- |
@@ -65,13 +67,13 @@ The dashboard is loopback-only and must not be tunneled. Full Access is not a sa
 
 | Environment | Status |
 | --- | --- |
-| Omarchy Linux, normal ChatGPT chat | Live OAuth, diagnostics, reviewed commands and 30-second asynchronous execution verified |
+| Omarchy Linux, normal ChatGPT chat | Live OAuth, diagnostics, reviewed commands and 30- and 60-second asynchronous execution verified |
 | Linux desktop setup | Installed on maintainer device; systemd installation defect corrected; latest UI and lifecycle still need full validation |
 | Windows, macOS | Portable runtime/diagnostic tests pass in CI; native installation and end-to-end provider tests pending |
 | Claude and other MCP clients | Not supported by current OAuth callback policy |
 | Free AI client tiers | **ChatGPT Free and Claude Free are not verified** |
 
-The latest runtime regression run passed six CI jobs across Python 3.11/3.13 and three operating systems. Linux ran 53 tests, including an actual command exceeding the old 20-second limit. See [validation evidence](docs/validation.md).
+Previous runtime regression runs passed six CI jobs across Python 3.11/3.13 and three operating systems. New workspace and sharing functionality requires real provider validation. See [validation evidence](docs/validation.md).
 
 The bridge does not require a separate paid model API. ngrok and client plans, eligibility and usage limits remain subject to their providers.
 
@@ -82,6 +84,7 @@ The bridge does not require a separate paid model API. ngrok and client plans, e
 | [Installation](docs/installation.md) | Setup, CLI, updates, settings and reconnect |
 | [Client setup](docs/clients.md) | OAuth and supported providers |
 | [Execution guide](docs/execution.md) | Jobs, timeouts, live output and recovery |
+| [Device workspaces](docs/device-workspaces.md) | Capability discovery, queues, approved sharing and planned durable recovery |
 | [Desktop](docs/desktop-discovery.md) | App discovery and native shell |
 | [Validation](docs/validation.md) | Real-device and CI evidence |
 | [Security](SECURITY.md) | Threat boundaries and release gates |
