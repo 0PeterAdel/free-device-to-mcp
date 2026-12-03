@@ -36,3 +36,5 @@
 - Optional POSIX private job history: local opt-in/purge, bounded seven-day retention, principal/resource binding, saved result retrieval and interrupted markers without replay. Disabled by default; Windows and actual provider restart validation pending.
 
 - Added temporary local project-folder grants with direct scoped listing and file/image retrieval; added on-demand screen requests and native Wayland JPEG helper under separate, revocable screen consent. Individual local shares remain optional. No provider attachment import or continuous capture.
+
+- Device access settings: owner-selected duration (including no separate timer), 100 MiB file ceiling with chunked transfer, 5–10 MiB screenshot ceiling and per-display scope. Existing permissions never silently extend.

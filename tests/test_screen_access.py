@@ -74,7 +74,7 @@ class ScreenTests(unittest.TestCase):
             if path=='/screen-claim':return {'job':{'id':'fixture-id'}}
             self.assertEqual(body,{'id':'fixture-id','data':self.image})
             return {}
-        with patch.object(native_screen,'available',return_value=True),patch.object(native_screen,'local_request',side_effect=request),patch.object(native_screen,'capture_jpeg',side_effect=lambda _:calls.append('capture') or self.image):
+        with patch.object(native_screen,'available',return_value=True),patch.object(native_screen,'local_request',side_effect=request),patch.object(native_screen,'capture_jpeg',side_effect=lambda *_:calls.append('capture') or self.image):
             native_screen.step(lambda:True,lambda:calls.append('notify') or True)
         self.assertEqual(calls,['/screen-helper','/screen-claim','notify','capture','/screen-result'])
 
@@ -83,3 +83,27 @@ class ScreenTests(unittest.TestCase):
             native_screen.step(lambda:True,lambda:False)
             capture.assert_not_called()
             self.assertEqual(request.call_args.args[2],{'id':'fixture-id','data':None})
+
+    def test_configurable_screen_size_duration_and_output(self):
+        self.s.claim(self.client)
+        self.s.allow(self.client,self.workspace,None,float('inf'),MAX_SCREEN_BYTES,'eDP-1')
+        grant=self.s.state(self.client)['grant']
+        self.assertIsNone(grant['remaining_seconds'])
+        self.assertEqual(grant['output'],'eDP-1')
+        self.assertEqual(grant['max_bytes'],MAX_SCREEN_BYTES)
+        sid=self.request()
+        claim=self.s.claim(self.client)
+        self.assertEqual(claim['output'],'eDP-1')
+        self.assertEqual(claim['max_bytes'],MAX_SCREEN_BYTES)
+        raw=b'\xff\xd8\xff'+b'x'*(MAX_SCREEN_BYTES-5)+b'\xff\xd9'
+        encoded=base64.b64encode(raw).decode()
+        self.s.complete(self.client,sid,encoded)
+        self.assertEqual(base64.b64decode(self.s.result(self.client,self.workspace,sid)[1]['data']),raw)
+        for bad in ('--help','../display','bad name'):
+            with self.assertRaises(ValueError):self.s.allow(self.client,self.workspace,10,1000,MAX_SCREEN_BYTES,bad)
+        for size in (True,0,MAX_SCREEN_BYTES+1):
+            with self.assertRaises(ValueError):self.s.allow(self.client,self.workspace,10,1000,size)
+        self.s.allow(self.client,self.workspace,1440,105,5*1024*1024,'DP-1')
+        self.assertEqual(self.s.state(self.client)['grant']['remaining_seconds'],5)
+        self.now=105
+        self.assertIsNone(self.s.state(self.client)['grant'])

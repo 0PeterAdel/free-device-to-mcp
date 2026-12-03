@@ -3,7 +3,9 @@ from pathlib import Path
 import tempfile
 import unittest
 import json
-from prototype.file_scopes import FileScopes, supported, MAX_FILE_BYTES
+import base64
+import hashlib
+from prototype.file_scopes import FileScopes, supported, MAX_FILE_BYTES, CHUNK_BYTES
 
 
 @unittest.skipUnless(supported(),'POSIX descriptor-based file scopes')
@@ -44,7 +46,7 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(self.scopes.list('client-b'),[])
 
     def test_size_expiry_revocation_and_replaced_root(self):
-        (self.root/'big').write_bytes(b'x'*(MAX_FILE_BYTES+1))
+        with (self.root/'big').open('wb') as handle: handle.truncate(MAX_FILE_BYTES+1)
         with self.assertRaises(ValueError):self.scopes.read('client-a','workspace-a',self.sid,'big')
         self.now+=301
         self.assertEqual(self.scopes.list('client-a'),[])
@@ -56,3 +58,42 @@ class ScopeTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.scopes.read('client-a','workspace-a',self.sid,'file.txt')
         self.scopes.revoke(self.sid)
         self.assertEqual(self.scopes.list('client-a'),[])
+
+    def test_large_file_chunks_limits_and_change_detection(self):
+        path=self.root/'large.bin'
+        # A 100 MiB sparse fixture exercises the whole byte transfer, without
+        # keeping an entire file or response in memory.
+        with path.open('wb') as handle:
+            handle.write(b'first-marker')
+            handle.seek(MAX_FILE_BYTES-4)
+            handle.write(b'last')
+        direct=self.scopes.read('client-a','workspace-a',self.sid,'large.bin')
+        self.assertTrue(json.loads(direct[0]['text'])['chunked'])
+        version=None
+        offset=0
+        received=hashlib.sha256()
+        count=0
+        while offset is not None:
+            page=self.scopes.chunk('client-a','workspace-a',self.sid,'large.bin',offset,version)
+            raw=base64.b64decode(page['data'],validate=True)
+            self.assertLessEqual(len(raw),CHUNK_BYTES)
+            self.assertEqual(page['sha256'],hashlib.sha256(raw).hexdigest())
+            received.update(raw);count+=len(raw)
+            version=page['version'];offset=page['next_offset']
+        expected=hashlib.sha256()
+        with path.open('rb') as handle:
+            for chunk in iter(lambda:handle.read(CHUNK_BYTES),b''):expected.update(chunk)
+        self.assertEqual(count,MAX_FILE_BYTES)
+        self.assertEqual(received.hexdigest(),expected.hexdigest())
+        with self.assertRaises(ValueError):self.scopes.chunk('client-a','workspace-a',self.sid,'large.bin',CHUNK_BYTES)
+        with path.open('r+b') as handle:handle.write(b'changed')
+        with self.assertRaises(ValueError):self.scopes.chunk('client-a','workspace-a',self.sid,'large.bin',CHUNK_BYTES,version)
+        limited=self.scopes.grant('client-a','workspace-a',str(self.root),None,float('inf'),1024*1024)
+        self.assertIsNone(next(g for g in self.scopes.list('client-a') if g['id']==limited)['remaining_seconds'])
+        with self.assertRaises(ValueError):self.scopes.chunk('client-a','workspace-a',limited,'large.bin')
+        self.scopes.revoke(limited)
+        with self.assertRaises(ValueError):self.scopes.chunk('client-a','workspace-a',limited,'src/main.py')
+        for bad in (-1,True,MAX_FILE_BYTES+1):
+            with self.assertRaises(ValueError):self.scopes.grant('client-a','workspace-a',str(self.root),60,5000,bad)
+        for minutes in (-1,True,1441):
+            with self.assertRaises(ValueError):self.scopes.grant('client-a','workspace-a',str(self.root),minutes,5000)

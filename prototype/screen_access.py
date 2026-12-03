@@ -7,9 +7,12 @@ import base64
 import json
 import secrets
 import time
+import re
 
-MAX_SCREEN_BYTES=1024*1024
-MAX_SCREEN_MINUTES=15
+MIB=1024*1024
+MAX_SCREEN_BYTES=10*MIB
+DEFAULT_SCREEN_BYTES=5*MIB
+MAX_SCREEN_MINUTES=1440
 MAX_CAPTURES=6
 MIN_INTERVAL=10
 HELPER_TTL=8
@@ -30,16 +33,18 @@ class ScreenAccess:
         elif self.job and now>=self.job['expires']:
             self.job=None
 
-    def allow(self,principal,workspace,minutes,deadline):
+    def allow(self,principal,workspace,minutes,deadline,max_bytes=DEFAULT_SCREEN_BYTES,output=None):
         if not isinstance(principal,str) or not principal or not isinstance(workspace,str) or not workspace:
             raise ValueError('Paired client and workspace required')
-        if type(minutes) is not int or not 1<=minutes<=MAX_SCREEN_MINUTES:
-            raise ValueError('Choose 1–15 minutes')
+        if minutes is not None and (type(minutes) is not int or not 1<=minutes<=MAX_SCREEN_MINUTES):
+            raise ValueError('Choose 1–1440 minutes or no timer')
+        if type(max_bytes) is not int or not MIB<=max_bytes<=MAX_SCREEN_BYTES: raise ValueError('Image limit must be 1–10 MiB')
+        if output is not None and (not isinstance(output,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}',output)): raise ValueError('Invalid display name')
         self._expire()
         if self.clock()>=self.helper_until:
             raise ValueError('Open the supported native Wayland desktop app first')
         self.grant={'id':secrets.token_hex(12),'principal':principal,'workspace_id':workspace,
-                    'expires':min(deadline,self.clock()+minutes*60),'count':0,'last':None}
+                    'expires':min(deadline,float('inf') if minutes is None else self.clock()+minutes*60),'count':0,'last':None,'max_bytes':max_bytes,'output':output}
         self.job=None
 
     def revoke(self):
@@ -51,7 +56,8 @@ class ScreenAccess:
         result={'helper_available':now<self.helper_until,'grant':None,'job':None}
         g=self.grant
         if g and (local or principal is not None and principal==g['principal']):
-            result['grant']={'workspace_id':g['workspace_id'],'remaining_seconds':max(0,int(g['expires']-now)),
+            result['grant']={'workspace_id':g['workspace_id'],'remaining_seconds':None if g['expires']==float('inf') else max(0,int(g['expires']-now)),
+                             'max_bytes':g['max_bytes'],'output':g['output'],
                              'remaining_captures':MAX_CAPTURES-g['count']}
             if self.job:
                 result['job']={k:self.job[k] for k in ('id','status','reason')}
@@ -81,7 +87,7 @@ class ScreenAccess:
             return None
         if not self.job or self.job['status']!='queued': return None
         self.job['status']='capturing'
-        return {'id':self.job['id'],'reason':self.job['reason']}
+        return {'id':self.job['id'],'reason':self.job['reason'],'max_bytes':self.grant['max_bytes'],'output':self.grant['output']}
 
     def complete(self,principal,sid,encoded=None):
         self._expire()
@@ -90,11 +96,11 @@ class ScreenAccess:
             raise ValueError('Screenshot request unavailable or revoked')
         if encoded is None:
             j['status']='failed';return
-        if not isinstance(encoded,str) or len(encoded)>4*((MAX_SCREEN_BYTES+2)//3):
+        if not isinstance(encoded,str) or len(encoded)>4*((g['max_bytes']+2)//3):
             raise ValueError('Screenshot too large')
         try: raw=base64.b64decode(encoded,validate=True)
         except (ValueError,UnicodeError): raise ValueError('Invalid screenshot encoding')
-        if not 4<=len(raw)<=MAX_SCREEN_BYTES or not raw.startswith(b'\xff\xd8\xff') or not raw.endswith(b'\xff\xd9'):
+        if not 4<=len(raw)<=g['max_bytes'] or not raw.startswith(b'\xff\xd8\xff') or not raw.endswith(b'\xff\xd9'):
             raise ValueError('Invalid JPEG screenshot')
         j.update(status='success',data=encoded,expires=min(g['expires'],self.clock()+120))
 

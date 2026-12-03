@@ -321,7 +321,7 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertTrue(call("request_screenshot",req)["isError"])
         self.assertEqual(self.request("POST","/screen-grant",None,hdr)[0],404)
         self.assertEqual(local("/screen-claim",{})[0],200)
-        permission={"workspace_id":"default","minutes":5,"confirm":"Allow screen capture"}
+        permission={"workspace_id":"default","minutes":None,"max_bytes":10*1024*1024,"output":"eDP-1","confirm":"Allow screen capture"}
         self.assertEqual(local("/screen-grant",permission,"bad-nonce")[0],403)
         self.assertEqual(local("/screen-grant",{**permission,"confirm":"no"})[0],409)
         self.assertEqual(local("/screen-grant",permission)[0],204)
@@ -330,6 +330,8 @@ class RuntimeSmokeTests(unittest.TestCase):
         status,raw=local("/screen-claim",{})
         self.assertEqual(status,200)
         self.assertEqual(json.loads(raw)["job"]["id"],sid)
+        self.assertEqual(json.loads(raw)["job"]["output"],"eDP-1")
+        self.assertEqual(json.loads(raw)["job"]["max_bytes"],10*1024*1024)
         image=base64.b64encode(b'\xff\xd8\xffsynthetic-jpeg\xff\xd9').decode()
         self.assertEqual(local("/screen-result",{"id":sid,"data":image})[0],204)
         r=call("screenshot_status",{"workspace_id":"default","id":sid})
@@ -344,13 +346,24 @@ class RuntimeSmokeTests(unittest.TestCase):
                 (project/"fixture.txt").write_text("scope marker")
                 grant={"workspace_id":"default","path":str(project),"minutes":5,"confirm":"Grant read access"}
                 self.assertEqual(local("/grant-file-scope",grant,"bad-nonce")[0],403)
-                self.assertEqual(local("/grant-file-scope",grant)[0],204)
+                self.assertEqual(local("/grant-file-scope",{**grant,"max_bytes":101*1024*1024})[0],409)
+                self.assertEqual(local("/grant-file-scope",{**grant,"minutes":None,"max_bytes":100*1024*1024})[0],204)
                 scope=result("list_file_scopes",{})["scopes"][0]
                 base={"workspace_id":"default","scope_id":scope["id"]}
                 self.assertEqual(result("list_workspace_files",base)["entries"][0]["name"],"fixture.txt")
                 r=call("read_workspace_file",{**base,"path":"fixture.txt"})
                 self.assertFalse(r["isError"])
                 self.assertEqual(r["content"][1]["resource"]["text"],"scope marker")
+                (project/"large.bin").write_bytes(b'x'*(1024*1024+1))
+                meta=result("read_workspace_file",{**base,"path":"large.bin"})
+                self.assertTrue(meta["chunked"])
+                page=result("read_workspace_file_chunk",{**base,"path":"large.bin"})
+                self.assertEqual(base64.b64decode(page["data"]),b'x'*m.CHUNK_BYTES)
+                self.assertEqual(page["next_offset"],m.CHUNK_BYTES)
+                page2=result("read_workspace_file_chunk",{**base,"path":"large.bin","offset":page["next_offset"],"version":page["version"]})
+                self.assertEqual(page2["offset"],m.CHUNK_BYTES)
+                self.assertTrue(call("read_workspace_file_chunk",{**base,"path":"../large.bin"})["isError"])
+                self.assertTrue(call("read_workspace_file_chunk",{**base,"path":"large.bin","offset":1})["isError"])
                 self.assertTrue(call("read_workspace_file",{**base,"path":"../fixture.txt"})["isError"])
                 self.assertTrue(call("read_workspace_file",{**base,"path":"fixture.txt","workspace_id":"other"})["isError"])
                 self.s.tokens[m.digest(token)]["client_id"]="different-client"
