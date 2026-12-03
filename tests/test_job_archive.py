@@ -105,3 +105,17 @@ class ArchiveTests(unittest.TestCase):
             a.disable()
         self.assertIsNone(JobArchive.open_if_enabled(self.resource,self.root))
 
+
+    def test_abandoned_temp_files_are_purged(self):
+        with self.open() as a:
+            orphan=a.root/'.job-fixture'
+            orphan.write_text('partial private output')
+            orphan.chmod(0o600)
+        with self.open() as a:
+            self.assertFalse(orphan.exists())
+            orphan.write_text('another partial output')
+            orphan.chmod(0o600)
+            a.purge()
+            self.assertFalse(orphan.exists())
+            orphan.symlink_to(a.root/'missing')
+            with self.assertRaises(ValueError):a.purge()
