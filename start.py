@@ -19,6 +19,10 @@ DASHBOARD = 8770
 
 
 def ngrok_origin(value):
+    if isinstance(value, str):
+        value = value.strip()
+        if value and '://' not in value:
+            value = 'https://' + value
     origin = public_origin(value, "stable")
     if not origin.endswith((".ngrok-free.dev", ".ngrok-free.app", ".ngrok.app", ".ngrok.dev")):
         raise ValueError("Enter your assigned ngrok HTTPS origin.")

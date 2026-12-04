@@ -15,12 +15,18 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start-linux">Quick start</a> ·
+  <a href="#quick-start--linux">Quick start</a> ·
   <a href="#what-you-can-do">Features</a> ·
   <a href="#try-it-in-chatgpt">Examples</a> ·
   <a href="#compatibility">Compatibility</a> ·
   <a href="https://github.com/0PeterAdel/free-device-to-mcp/issues">Contribute</a>
 </p>
+
+## Connect in minutes
+
+![FreeMCP: animated ChatGPT connection walkthrough](docs/images/chatgpt-setup.gif)
+
+Copy the Server URL from the FreeMCP app, add the custom MCP server in ChatGPT, and complete local OAuth pairing. [Follow the quick start](#quick-start--linux) or [read the connection guide](docs/clients.md).
 
 <p align="center">
   <img src="docs/screenshots/dashboard.png" width="47%" alt="FreeMCP Glass Dark dashboard showing local command access, device permissions, connected provider and terminal activity">
@@ -49,29 +55,42 @@ Use your existing assistant as the reasoning layer and your own computer as the 
 | **Desktop control** | Compact native Linux window, glass themes, tabbed settings, provider status and live activity log. |
 | **Permission settings** | Separate durations, file/screen size ceilings, explicit folder/display scope and revocation. |
 
-## Quick start (Linux)
+## Quick start — Linux
 
-**Requirements:** Python 3.11+, Git, a systemd user session, an ngrok account and a compatible ChatGPT plan with custom MCP connections. Setup checks GTK3/WebKitGTK and ngrok; any package-manager installation requires your approval.
+**Easy to set up. Easy to use.** Install once, open the app, and connect your assistant.
 
-Run as your regular user:
+Requires Python 3.11+, a systemd user session and a free ngrok account. Run as a regular user.
 
-```bash
+### 1. Install
+
+```sh
 git clone https://github.com/0PeterAdel/free-device-to-mcp.git
 cd free-device-to-mcp
 ./setup
+```
+
+Accept the missing dependency prompts. Setup opens the official ngrok pages in your browser:
+
+- **Authtoken:** paste either the token or the entire `ngrok config add-authtoken ...` command.
+- **Domain:** copy your assigned development domain (hostname or HTTPS URL). No need to start an endpoint manually.
+
+Headless? Use the links printed by setup. See [setup help](docs/installation.md).
+
+### 2. Open FreeMCP
+
+Search **Free Device to MCP** in your application menu, then click **Start**. Alternatively:
+
+```sh
 freemcp run
 freemcp app
 ```
 
-Follow the interactive setup for your assigned ngrok hostname and authentication. If the CLI is not on PATH, add your local bin directory as described in the [installation guide](docs/installation.md).
+### 3. Connect to ChatGPT
 
-### Connect your assistant
+Open **Connect** in FreeMCP and copy its **Server URL** (ending in `/mcp`). Open [ChatGPT Plugins](https://chatgpt.com/plugins), select **Add → Add custom MCP server**, paste the URL, select **OAuth or no authentication**, and complete local OAuth pairing. Keep **Need Review** enabled for the first test. The mixed authentication selection does not remove FreeMCP's server-side OAuth requirement for tool execution.
 
-1. Open **Free Device to MCP** from your application menu (or run `freemcp app`).
-2. Select **+ Connect** in Providers. Copy the displayed HTTPS MCP server URL.
-3. Open [ChatGPT Plugins](https://chatgpt.com/plugins), add a custom MCP connection using that URL and OAuth with dynamic client registration where supported.
-4. Verify the authorization origin and enter the one-time pairing code shown in your local dashboard.
-5. Select FreeMCP in a chat. Ask it to check the connection, then try a harmless read-only command.
+[Follow the step-by-step connection guide](docs/clients.md#chatgpt-normal-chat--experimental-verified-flow). Gemini Web is [experimental](docs/clients.md#gemini-web--experimental).
+
 
 Keep the bridge running while you use it. Never publish your pairing code, access tokens or tunnel credentials. Do not expose the loopback-only dashboard (port 8770).
 
@@ -143,6 +162,7 @@ The local dashboard is not the public MCP endpoint. General terminal execution i
 | Linux (Debian / Ubuntu) | Setup target; automated runtime tests pass. Real clean-install validation pending. |
 | Windows, macOS | Portable runtime tests in CI; native desktop installers and end-to-end support pending. |
 | ChatGPT | Custom OAuth connection, diagnostics and asynchronous command workflow verified on maintainer's account. Newer file/image tools require live validation. |
+| Gemini Web | Experimental OAuth callback and UI support; real-provider pairing and execution not verified; eligibility restrictions apply. |
 | Claude / other MCP clients | Not yet supported by the current OAuth callback policy. |
 | Free client tiers | ChatGPT Free and Claude Free are not verified. Eligibility and usage limits vary by provider. |
 

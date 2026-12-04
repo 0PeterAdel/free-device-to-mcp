@@ -111,7 +111,7 @@ CONTROL_SCRIPT=r"""
 def navigation_target(uri):
     if uri==LOCAL:
         return "local"
-    if uri==ALLOWED_EXTERNAL:
+    if uri in (ALLOWED_EXTERNAL,"https://gemini.google.com/devmode"):
         return "external"
     return "block"
 
