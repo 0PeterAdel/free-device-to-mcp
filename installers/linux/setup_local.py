@@ -247,7 +247,8 @@ def main():
         write_managed(UNIT,unit)
         install_launcher.install(data_root(),str(BIN))
         check(["systemctl","--user","daemon-reload"])
-        say("Installed. Run freemcp run / status / stop / app.")
+        say("Setup complete. Open Free Device to MCP from your app menu and click Start.")
+        say("Or run freemcp run, then freemcp app. Open Connect and copy the Server URL.")
         say("Search Free Device to MCP in the application menu. No automatic startup enabled.")
         if str(BIN.parent) not in os.environ.get("PATH","").split(os.pathsep):
             say("Add ~/.local/bin to PATH, or use "+str(BIN))
