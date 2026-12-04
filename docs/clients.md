@@ -1,14 +1,14 @@
 # Connect your AI assistant
 
-Start FreeMCP with `freemcp run`, open the desktop app with `freemcp app`, and expand **Connect**. Copy the server URL ending in `/mcp`. Keep Need Review enabled for your first test. The illustrations below are explanatory mockups, not captured provider screenshots; provider menus may vary.
+Start FreeMCP with `freemcp run`, open the desktop app with `freemcp app`, and expand **Connect**. Copy the server URL ending in `/mcp`. Keep Need Review enabled for your first test. The ChatGPT vector guide is based on maintainer-supplied screenshots; the Gemini guide remains an explanatory mockup. Provider menus may vary.
 
 ## ChatGPT normal chat — experimental verified flow
 
 ![Illustrated ChatGPT connection](images/chatgpt-connect.svg)
 
 1. Select ChatGPT in FreeMCP. Open [ChatGPT Plugins](https://chatgpt.com/plugins).
-2. Create a custom MCP connection (developer mode if required by your account). Paste your FreeMCP server URL, including /mcp.
-3. Choose OAuth with dynamic client registration and scope `probe` where supported.
+2. Click **Add → Add custom MCP server**. Set Name to FreeMCP and Connection to Server URL. Paste your FreeMCP server URL, including /mcp.
+3. Choose **OAuth** (not No authentication or OAuth or no authentication). Use dynamic client registration and scope `probe` in Advanced OAuth settings if required. Review the risk notice, confirm only if you trust the server, and select **Create as a plugin**.
 4. Verify the authorization page origin and enter the one-time code shown locally. Never share it.
 5. Select the connection in chat. Ask for `run_probe`, then verify its marker with `verify_probe`. Compare the result with local activity.
 
