@@ -730,7 +730,7 @@ class Handler(BaseHTTPRequestHandler):
         data=b'' if obj is None else (obj.encode() if page else json.dumps(obj).encode())
         self.send_response(status)
         self.send_header('Cache-Control','no-store'); self.send_header('Referrer-Policy','strict-origin' if page else 'no-referrer'); self.send_header('X-Content-Type-Options','nosniff')
-        policy="default-src 'none'; form-action 'self' https://chatgpt.com; frame-ancestors 'none'; base-uri 'none'"
+        policy="default-src 'none'; form-action 'self' https://chatgpt.com https://oauth-redirect.googleusercontent.com https://oauth-redirect-test.googleusercontent.com https://oauth-redirect-sandbox.googleusercontent.com; frame-ancestors 'none'; base-uri 'none'"
         if page: policy+="; style-src 'self'; img-src 'self'"
         self.send_header('Content-Security-Policy',policy)
         if data: self.send_header('Content-Type','text/html; charset=utf-8' if page else 'application/json')
