@@ -16,8 +16,6 @@ This flow was verified on the maintainer's account. ChatGPT Free is not verified
 
 ## Gemini Web — experimental
 
-![Illustrated Gemini connection](images/gemini-connect.svg)
-
 1. Select Gemini in FreeMCP and copy the same server URL.
 2. In the [Gemini web app](https://gemini.google.com/), open Settings > Connected Apps > Add a custom app. Alternatively, use [Gemini Developer Mode](https://gemini.google.com/devmode) > Create new.
 3. Paste the HTTPS MCP URL, select Next, and review Google's connection consent. Use dynamic registration rather than inventing OAuth credentials.
