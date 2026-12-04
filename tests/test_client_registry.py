@@ -67,7 +67,12 @@ class RegistryTests(unittest.TestCase):
         reg.path.symlink_to(self.root/'missing')
         with self.assertRaises(OSError): ClientRegistry(self.origin,self.root)
 
+    def test_gemini_reconnect_fresh_pair_and_pkce(self):
+        self.record={**self.record,'redirect_uris':['https://oauth-redirect.googleusercontent.com/r/fixture-app']}
+        self.test_reconnect_fresh_pair_and_pkce()
+
     def test_reconnect_fresh_pair_and_pkce(self):
+        redirect=self.record['redirect_uris'][0]
         reg=ClientRegistry(self.origin,self.root)
         reg.remember(self.cid,self.record)
         server=HTTPServer(('127.0.0.1',0),m.Handler)
@@ -89,7 +94,7 @@ class RegistryTests(unittest.TestCase):
                 return r.status,dict(r.getheaders()),r.read().decode()
             finally:conn.close()
         verifier='v'*43
-        query=dict(client_id=self.cid,redirect_uri=m.REDIRECT,response_type='code',
+        query=dict(client_id=self.cid,redirect_uri=redirect,response_type='code',
             resource=server.resource,scope=m.SCOPE,code_challenge_method='S256',
             code_challenge=m.challenge(verifier),state='fixture-state')
         status,_,body=req('GET','/authorize?'+urlencode({**query,'client_id':'unknown'}))
@@ -101,7 +106,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(status,303)
         code=parse_qs(urlsplit(headers['Location']).query)['code'][0]
         token=dict(grant_type='authorization_code',client_id=self.cid,client_secret='fixture-secret',
-            code=code,redirect_uri=m.REDIRECT,resource=server.resource,code_verifier=verifier)
+            code=code,redirect_uri=redirect,resource=server.resource,code_verifier=verifier)
         self.assertEqual(req('POST','/token',urlencode({**token,'code_verifier':'x'*43}))[0],400)
         status,_,body=req('POST','/token',urlencode(token))
         self.assertEqual(status,200)
