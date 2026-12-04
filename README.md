@@ -10,6 +10,12 @@ FreeMCP is an experimental local device bridge that connects compatible AI assis
 
 > Public experimental development. No stable release, public marketplace listing, or independent security certification yet.
 
+## Connect in minutes
+
+![FreeMCP: animated ChatGPT connection walkthrough](docs/images/chatgpt-setup.gif)
+
+Copy the Server URL from the FreeMCP app, add the custom MCP server in ChatGPT, and complete local OAuth pairing. [Follow the quick start](#quick-start--linux) or [read the connection guide](docs/clients.md).
+
 ## What it does
 
 - Authenticated MCP over an assigned, stable ngrok HTTPS hostname.
