@@ -4,6 +4,8 @@ Start FreeMCP with `freemcp run`, open the desktop app with `freemcp app`, and e
 
 ## ChatGPT normal chat — experimental verified flow
 
+![Animated walkthrough: copy the FreeMCP Server URL and connect ChatGPT](images/chatgpt-setup.gif)
+
 1. Open FreeMCP → Connect, select ChatGPT, and click **Copy** beside Server URL. Open [ChatGPT Plugins](https://chatgpt.com/plugins).
 2. Click **Add → Add custom MCP server**. Set Name to FreeMCP and Connection to Server URL. Paste your FreeMCP server URL, including /mcp.
 3. Choose **OAuth or no authentication** (third option, the maintainer's setup). FreeMCP still rejects unauthenticated tool execution. Never choose **No authentication** alone. Use dynamic client registration and scope `probe` in Advanced OAuth settings if required. Review the risk notice, confirm only if you trust the server, and select **Create as a plugin**.
