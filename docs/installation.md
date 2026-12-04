@@ -14,8 +14,6 @@ Setup checks Python 3.11+, systemd user manager, GTK3/WebKitGTK 4.1 bindings, an
 
 **What you need to copy:** just your ngrok Authtoken and assigned development domain. The app provides the complete MCP URL later — do not type it by hand or add an endpoint on ngrok.
 
-![Illustrated setup guide](images/ngrok-setup.svg)
-
 The installer creates a user-local freemcp command, app-menu shortcut/icon, and systemd user unit. It does not start or enable the service automatically. It references the checked-out repository; do not move/delete it. Rerun setup after moving it. Ensure ~/.local/bin is in PATH.
 
 ```sh
