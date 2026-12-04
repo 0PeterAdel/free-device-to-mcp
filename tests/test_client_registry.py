@@ -35,6 +35,27 @@ class RegistryTests(unittest.TestCase):
         self.assertNotIn('fixture-secret',reg.path.read_text())
         self.assertNotIn('refresh_token":',reg.path.read_text())
 
+    def test_gemini_callback_roundtrip_and_rejection(self):
+        reg=ClientRegistry(self.origin,self.root)
+        for host in ("oauth-redirect", "oauth-redirect-test", "oauth-redirect-sandbox"):
+            for path in ("r", "a"):
+                uri=f"https://{host}.googleusercontent.com/{path}/fixture-app"
+                self.assertTrue(m.redirect_ok(uri))
+                self.assertIsNone(m.registration_error({"redirect_uris":[uri]}))
+                record={**self.record,"redirect_uris":[uri]}
+                reg.remember(self.cid,record)
+                self.assertEqual(ClientRegistry(self.origin,self.root).clients[self.cid],record)
+        for uri in ("https://oauth-redirect.googleusercontent.com.evil.invalid/r/app",
+                    "http://oauth-redirect.googleusercontent.com/r/app",
+                    "https://oauth-redirect.googleusercontent.com/r/app?next=evil",
+                    "https://oauth-redirect.googleusercontent.com/r/../app",
+                    "https://oauth-redirect.googleusercontent.com@evil.invalid/r/app",
+                    "https://oauth-redirect.googleusercontent.com/other/app"):
+            self.assertFalse(m.redirect_ok(uri))
+            self.assertEqual(m.registration_error({"redirect_uris":[uri]}),"redirect_uris")
+            with self.assertRaises(ValueError):
+                reg.remember(self.cid,{**self.record,"redirect_uris":[uri]})
+
     def test_invalid_storage_rejected(self):
         reg=ClientRegistry(self.origin,self.root)
         with self.assertRaises(ValueError):
