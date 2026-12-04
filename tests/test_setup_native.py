@@ -15,6 +15,32 @@ from prototype import free_device_to_mcp as runtime
 from desktop_app import navigation_target, allowed_action, offline_html, CONTROL_SCRIPT, service_command, startup_state
 
 class SetupTests(unittest.TestCase):
+    def test_ngrok_token_and_full_command(self):
+        token = "fixture_123-456"
+        for value in (token, "ngrok config add-authtoken " + token,
+                      'ngrok config add-authtoken "' + token + '"'):
+            self.assertEqual(setup_local.extract_authtoken(value), token)
+        for value in ("", "--help", "ngrok config add-authtoken",
+                      "ngrok config add-authtoken fixture; whoami",
+                      "ngrok config add-authtoken fixture --config other"):
+            with self.assertRaises(ValueError):
+                setup_local.extract_authtoken(value)
+
+    def test_bare_ngrok_hostname_normalized(self):
+        self.assertEqual(setup_local.start.ngrok_origin("fixture.ngrok-free.dev"),
+                         "https://fixture.ngrok-free.dev")
+        for value in ("http://fixture.ngrok-free.dev", "evil.invalid", "fixture.ngrok-free.dev/mcp"):
+            with self.assertRaises(ValueError):
+                setup_local.start.ngrok_origin(value)
+
+    def test_setup_opens_fixed_dashboard_urls(self):
+        with patch.dict(os.environ, {"DISPLAY": ":1"}), patch.object(setup_local.webbrowser, "open") as browser:
+            setup_local.open_setup_page(setup_local.TOKEN_PAGE)
+            browser.assert_called_once_with("https://dashboard.ngrok.com/get-started/your-authtoken", new=2)
+        self.assertEqual(navigation_target("https://gemini.google.com/devmode"), "external")
+        self.assertEqual(navigation_target("https://gemini.google.com.evil.invalid/devmode"), "block")
+
+
     def test_pinned_archive_validation(self):
         buf=io.BytesIO()
         with zipfile.ZipFile(buf,"w") as z:

@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
+import webbrowser
 import shlex
 import shutil
 import subprocess
@@ -38,6 +40,38 @@ def say(message):
 
 def ask(question):
     return input(question+" [y/N] ").strip().lower() in ("y","yes")
+
+
+TOKEN_PAGE = "https://dashboard.ngrok.com/get-started/your-authtoken"
+DOMAIN_PAGE = "https://dashboard.ngrok.com/domains"
+
+
+def open_setup_page(url):
+    # Fixed official URLs only. Headless sessions can use the printed link.
+    say("Open: " + url)
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return
+    try:
+        webbrowser.open(url, new=2)
+    except (OSError, webbrowser.Error):
+        pass
+
+
+def extract_authtoken(value):
+    """Accept a raw token or the official ngrok config add-authtoken command."""
+    try:
+        parts = shlex.split(value.strip())
+    except ValueError:
+        raise ValueError("Paste only your ngrok token or its setup command.") from None
+    if len(parts) == 1:
+        token = parts[0]
+    elif len(parts) == 4 and parts[:3] == ["ngrok", "config", "add-authtoken"]:
+        token = parts[3]
+    else:
+        raise ValueError("Paste only your ngrok token or its setup command.")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,512}", token) or token.startswith("-"):
+        raise ValueError("Invalid ngrok authtoken format.")
+    return token
 
 
 def check(argv):
@@ -187,17 +221,19 @@ def main():
             origin=next(iter(existing))
             say("Reusing existing ngrok tunnel: "+origin)
         else:
-            say("An authenticated ngrok account is required. Open https://dashboard.ngrok.com/get-started/your-authtoken locally.")
+            say("An authenticated ngrok account is required. You can paste the token or the complete setup command.")
             if ask("Configure or replace ngrok authtoken?"):
-                token=getpass.getpass("ngrok authtoken (hidden): ").strip()
-                if not token:
-                    raise ValueError("Empty token")
+                open_setup_page(TOKEN_PAGE)
+                token=extract_authtoken(getpass.getpass("ngrok authtoken or setup command (hidden): "))
                 try:
                     result=subprocess.run([str(ngrok),"config","add-authtoken",token],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
                     if result.returncode:
                         raise RuntimeError("ngrok configuration failed; check locally.")
                 finally:
                     del token
+            if not origin:
+                open_setup_page(DOMAIN_PAGE)
+            say("Copy your assigned development domain (hostname or HTTPS URL). Do not start an endpoint manually.")
             origin=input("Assigned HTTPS hostname"+(" ["+origin+"]" if origin else "")+": ").strip() or origin
         origin=start.ngrok_origin(origin)
         minutes=config.get("minutes",60)
@@ -211,7 +247,8 @@ def main():
         write_managed(UNIT,unit)
         install_launcher.install(data_root(),str(BIN))
         check(["systemctl","--user","daemon-reload"])
-        say("Installed. Run freemcp run / status / stop / app.")
+        say("Setup complete. Open Free Device to MCP from your app menu and click Start.")
+        say("Or run freemcp run, then freemcp app. Open Connect and copy the Server URL.")
         say("Search Free Device to MCP in the application menu. No automatic startup enabled.")
         if str(BIN.parent) not in os.environ.get("PATH","").split(os.pathsep):
             say("Add ~/.local/bin to PATH, or use "+str(BIN))

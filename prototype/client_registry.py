@@ -10,6 +10,15 @@ import tempfile
 MAX_BYTES = 65536
 
 
+def allowed_redirect(uri):
+    """Only documented provider callback hosts and bounded exact paths."""
+    return isinstance(uri, str) and (
+        uri == 'https://chatgpt.com/connector_platform_oauth_redirect'
+        or re.fullmatch(r'https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]{1,160}', uri) is not None
+        or re.fullmatch(r'https://oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com/[ra]/[A-Za-z0-9_-]{1,240}', uri) is not None
+    )
+
+
 def _valid_record(cid, record):
     if not isinstance(cid, str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}', cid):
         return False
@@ -24,8 +33,7 @@ def _valid_record(cid, record):
     elif not isinstance(secret,str) or not re.fullmatch(r'[a-f0-9]{64}',secret):
         return False
     if not isinstance(uris,list) or not 1 <= len(uris) <= 4 or not all(
-        isinstance(uri,str) and (uri=='https://chatgpt.com/connector_platform_oauth_redirect' or
-        re.fullmatch(r'https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]{1,160}',uri))
+        allowed_redirect(uri)
         for uri in uris):
         return False
     return (len(set(uris))==len(uris) and isinstance(grants,list) and
