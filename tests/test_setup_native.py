@@ -26,6 +26,13 @@ class SetupTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 setup_local.extract_authtoken(value)
 
+    def test_bare_ngrok_hostname_normalized(self):
+        self.assertEqual(setup_local.start.ngrok_origin("fixture.ngrok-free.dev"),
+                         "https://fixture.ngrok-free.dev")
+        for value in ("http://fixture.ngrok-free.dev", "evil.invalid", "fixture.ngrok-free.dev/mcp"):
+            with self.assertRaises(ValueError):
+                setup_local.start.ngrok_origin(value)
+
     def test_setup_opens_fixed_dashboard_urls(self):
         with patch.dict(os.environ, {"DISPLAY": ":1"}), patch.object(setup_local.webbrowser, "open") as browser:
             setup_local.open_setup_page(setup_local.TOKEN_PAGE)
