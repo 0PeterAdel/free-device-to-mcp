@@ -34,11 +34,97 @@ class SetupTests(unittest.TestCase):
                 setup_local.start.ngrok_origin(value)
 
     def test_setup_opens_fixed_dashboard_urls(self):
-        with patch.dict(os.environ, {"DISPLAY": ":1"}), patch.object(setup_local.webbrowser, "open") as browser:
+        with patch.dict(os.environ, {"DISPLAY": ":1"}), patch.object(setup_local.shutil, "which", return_value=None), patch.object(setup_local.webbrowser, "open") as browser:
             setup_local.open_setup_page(setup_local.TOKEN_PAGE)
             browser.assert_called_once_with("https://dashboard.ngrok.com/get-started/your-authtoken", new=2)
         self.assertEqual(navigation_target("https://gemini.google.com/devmode"), "external")
         self.assertEqual(navigation_target("https://gemini.google.com.evil.invalid/devmode"), "block")
+
+
+
+    def test_share_localhost_domain_input(self):
+        origin = "https://fixture.ngrok-free.dev"
+        self.assertEqual(setup_local.DOMAIN_PAGE, "https://dashboard.ngrok.com/get-started/share-localhost")
+        for value in (origin, "fixture.ngrok-free.dev", "ngrok http --url=" + origin + " 80",
+                      "ngrok http 80 --url " + origin):
+            self.assertEqual(setup_local.extract_domain(value), origin)
+        for value in ("ngrok http 80", "ngrok http --url=" + origin + " 80 --inspect=true",
+                      "ngrok http --url=https://evil.invalid 80",
+                      "ngrok http --url=" + origin + " 80; whoami",
+                      "http://fixture.ngrok-free.dev", "https://fixture.ngrok-free.dev/mcp"):
+            with self.assertRaises(ValueError):
+                setup_local.extract_domain(value)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux terminal")
+    def test_guided_prompt_idle_manual_and_fast_paste(self):
+        import contextlib
+        import select
+        import termios
+        import tty
+        from unittest.mock import MagicMock
+
+        for data, ready, count, hidden, expected in (
+            (b"fixture_token\n", True, 0, True, "fixture_token"),
+            (b"fixture_token\n", False, 1, True, "fixture_token"),
+            (b"o\nfixture_token\n", True, 1, True, "fixture_token"),
+            (b"\nfixture_token\n", True, 1, True, "fixture_token"),
+            (b"\x1b[200~fixture_token\x1b[201~\n", True, 0, True, "fixture_token"),
+            (b"fixtureX\x7f\n", True, 0, False, "fixture"),
+        ):
+            with self.subTest(data=data, ready=ready):
+                stream = MagicMock()
+                stream.fileno.return_value = 42
+                output = io.StringIO()
+                settings = [1, 2, 3]
+                with patch.object(setup_local.sys, "stdin", stream), \
+                     contextlib.redirect_stdout(output), \
+                     patch.object(termios, "tcgetattr", return_value=settings), \
+                     patch.object(termios, "tcsetattr") as restore, \
+                     patch.object(tty, "setcbreak"), \
+                     patch.object(select, "select", return_value=([42] if ready else [], [], [])) as wait, \
+                     patch.object(setup_local.os, "read", side_effect=[bytes([b]) for b in data]), \
+                     patch.object(setup_local, "open_setup_page") as browser:
+                    self.assertEqual(setup_local.guided_input("Paste", setup_local.TOKEN_PAGE, hidden=hidden), expected)
+                    wait.assert_called_once_with([42], [], [], 5.0)
+                    self.assertEqual(browser.call_count, count)
+                    restore.assert_called_once_with(42, termios.TCSADRAIN, settings)
+                    if hidden:
+                        self.assertNotIn(expected, output.getvalue())
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux terminal")
+    def test_guided_prompt_restores_terminal_on_cancel(self):
+        import contextlib
+        import select
+        import termios
+        import tty
+        from unittest.mock import MagicMock
+        stream = MagicMock()
+        stream.fileno.return_value = 42
+        settings = [1, 2, 3]
+        with patch.object(setup_local.sys, "stdin", stream), \
+             contextlib.redirect_stdout(io.StringIO()), \
+             patch.object(termios, "tcgetattr", return_value=settings), \
+             patch.object(termios, "tcsetattr") as restore, \
+             patch.object(tty, "setcbreak"), \
+             patch.object(select, "select", return_value=([42], [], [])), \
+             patch.object(setup_local.os, "read", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                setup_local.guided_input("Paste", setup_local.TOKEN_PAGE, hidden=True)
+            restore.assert_called_once_with(42, termios.TCSADRAIN, settings)
+
+    def test_guided_setup_retries_and_keeps_tokens_private(self):
+        import contextlib
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), \
+             patch.object(setup_local, "guided_input", side_effect=["invalid ; command", "fixture_token", "fixture_token2"]), \
+             patch.object(setup_local.subprocess, "run", side_effect=[
+                 subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0)]) as run:
+            setup_local.configure_ngrok("/fixture/ngrok", fresh=True)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args.args[0], ["/fixture/ngrok", "config", "add-authtoken", "fixture_token2"])
+        self.assertNotIn("fixture_token", output.getvalue())
+        with patch.object(setup_local, "guided_input", side_effect=["not-a-domain", "fixture.ngrok-free.dev"]):
+            self.assertEqual(setup_local.choose_domain(None), "https://fixture.ngrok-free.dev")
 
 
     def test_pinned_archive_validation(self):

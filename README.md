@@ -69,10 +69,12 @@ cd free-device-to-mcp
 ./setup
 ```
 
-Accept the missing dependency prompts. Setup opens the official ngrok pages in your browser:
+Accept the missing dependency prompts. For a new installation, FreeMCP guides you through two steps. If you have not started typing after 5 seconds, the official ngrok page opens automatically. Type `o` and press Enter to open it immediately or reopen it.
 
-- **Authtoken:** paste either the token or the entire `ngrok config add-authtoken ...` command.
-- **Domain:** copy your assigned development domain (hostname or HTTPS URL). No need to start an endpoint manually.
+- **Authtoken:** sign in or create a free ngrok account on the [Authtoken page](https://dashboard.ngrok.com/get-started/your-authtoken). Copy the token or the entire setup command and paste it into the hidden terminal prompt.
+- **Domain:** on [Share Localhost](https://dashboard.ngrok.com/get-started/share-localhost), copy your assigned HTTPS URL (or the complete `ngrok http` command containing `--url`). If needed, find your domain on the [Domains page](https://dashboard.ngrok.com/domains). Do not run the ngrok command or start an endpoint manually.
+
+Invalid input can be retried without restarting setup. Existing saved domains can be reused.
 
 Headless? Use the links printed by setup. See [setup help](docs/installation.md).
 
