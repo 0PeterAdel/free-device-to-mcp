@@ -22,23 +22,44 @@ FreeMCP is an experimental local device bridge that connects compatible AI assis
 - Interactive Linux setup, systemd user service with optional sign-in startup, app-menu shortcut and CLI.
 - Portable read-only diagnostics on Linux, Windows and macOS.
 
-## Get started — Linux
+## Quick start — Linux
 
-Requires Python 3.11+, a systemd user session and an ngrok account. Setup checks native desktop dependencies and can install missing packages with local consent. Run as a regular user, preferably in a dedicated test environment.
+**Easy to set up. Easy to use.** Install once, open the app, and connect your assistant.
+
+Requires Python 3.11+, a systemd user session and a free ngrok account. Run as a regular user.
+
+### 1. Install
 
 ```sh
 git clone https://github.com/0PeterAdel/free-device-to-mcp.git
 cd free-device-to-mcp
 ./setup
+```
+
+Accept the missing dependency prompts. Setup opens the official ngrok pages in your browser:
+
+- **Authtoken:** paste either the token or the entire `ngrok config add-authtoken ...` command.
+- **Domain:** copy your assigned development domain (hostname or HTTPS URL). No need to start an endpoint manually.
+
+Headless? Use the links printed by setup. See [setup help](docs/installation.md).
+
+### 2. Open FreeMCP
+
+Search **Free Device to MCP** in your application menu, then click **Start**. Alternatively:
+
+```sh
 freemcp run
 freemcp app
 ```
 
-**During setup:** accept the missing dependency prompts. Your browser opens the ngrok token page; paste either the raw Authtoken or the entire `ngrok config add-authtoken ...` command. Then copy your assigned free development domain from the Domains page (hostname or HTTPS URL). Do not manually start an ngrok endpoint.
+### 3. Connect to ChatGPT
 
-![Illustrated ngrok setup guide](docs/images/ngrok-setup.svg)
+Open **Connect** in FreeMCP and copy its **Server URL** (ending in `/mcp`). Open [ChatGPT Plugins](https://chatgpt.com/plugins), select **Add → Add custom MCP server**, paste the URL, select **OAuth or no authentication**, and complete local OAuth pairing. Keep **Need Review** enabled for the first test. The mixed authentication selection does not remove FreeMCP's server-side OAuth requirement for tool execution.
 
-Search **Free Device to MCP** in your application menu after setup.
+[Follow the step-by-step connection guide](docs/clients.md#chatgpt-normal-chat--experimental-verified-flow). Gemini Web is [experimental](docs/clients.md#gemini-web--experimental).
+
+<details>
+<summary>Command reference</summary>
 
 | Command | Purpose |
 | --- | --- |
@@ -49,7 +70,7 @@ Search **Free Device to MCP** in your application menu after setup.
 | `freemcp logs` | Read service logs |
 | `freemcp uninstall` | Remove managed installation |
 
-Choose your provider in [the illustrated client guide](docs/clients.md): [ChatGPT](docs/clients.md#chatgpt-normal-chat--experimental-verified-flow) or [Gemini Web (experimental)](docs/clients.md#gemini-web--experimental). Connect your existing assistant to the assigned HTTPS hostname with /mcp appended. Complete OAuth with the one-time code shown locally. Never share that code or your ngrok credentials.
+</details>
 
 For portable development mode and updates, see [installation](docs/installation.md).
 
