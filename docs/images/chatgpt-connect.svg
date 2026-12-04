@@ -26,7 +26,7 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee}.label{font-size:14px;fill
 <text x="263" y="400" font-size="13">Add custom MCP server</text>
 <!-- Left: auth choice -->
 <rect x="28" y="469" width="470" height="217" rx="15" fill="#171717" stroke="#363b38"/>
-<text x="46" y="497" class="step">2  Authentication: select OAuth</text>
+<text x="46" y="497" class="step">3  Authentication: select OAuth</text>
 <rect x="46" y="511" width="434" height="156" rx="10" fill="#202020"/>
 <text x="61" y="533" class="label">Authentication</text>
 <rect x="61" y="543" width="404" height="28" rx="5" class="field"/><text x="74" y="562" class="label">OAuth</text>
@@ -44,7 +44,7 @@ text{font-family:Arial,Helvetica,sans-serif;fill:#eee}.label{font-size:14px;fill
 <text x="46" y="832" class="callout">Keep Need Review enabled for the first test.</text>
 <!-- Right: modal vector recreation -->
 <rect x="518" y="136" width="614" height="713" rx="15" fill="#1e1e1e" stroke="#3a3e3c"/>
-<text x="538" y="166" class="step">3  Fill in the custom MCP server form</text>
+<text x="538" y="166" class="step">2  Fill in the custom MCP server form</text>
 <rect x="536" y="180" width="578" height="650" rx="10" fill="#222" stroke="#404040"/>
 <text x="553" y="211" class="title">Add custom MCP server</text><text x="1090" y="210" class="muted">×</text>
 <rect x="553" y="227" width="36" height="36" rx="8" class="field"/><text x="565" y="251" font-size="20">+</text>
