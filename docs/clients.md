@@ -1,6 +1,6 @@
 # Connect your AI assistant
 
-Start FreeMCP with `freemcp run`, open the desktop app with `freemcp app`, and expand **Connect**. Copy the server URL ending in `/mcp`. Keep Need Review enabled for your first test. The ChatGPT instructions follow maintainer-supplied screenshots. The Gemini guide remains an explanatory mockup. Provider menus may vary.
+Start FreeMCP with `freemcp run`, open the desktop app with `freemcp app`, and expand **Connect**. Copy the server URL ending in `/mcp`. Keep Need Review enabled for your first test. The ChatGPT instructions follow maintainer-supplied screenshots. Provider menus may vary.
 
 ## ChatGPT normal chat — experimental verified flow
 
