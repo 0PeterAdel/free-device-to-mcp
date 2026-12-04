@@ -34,6 +34,10 @@ freemcp run
 freemcp app
 ```
 
+**During setup:** accept the missing dependency prompts. Your browser opens the ngrok token page; paste either the raw Authtoken or the entire `ngrok config add-authtoken ...` command. Then copy your assigned free development domain from the Domains page (hostname or HTTPS URL). Do not manually start an ngrok endpoint.
+
+![Illustrated ngrok setup guide](docs/images/ngrok-setup.svg)
+
 Search **Free Device to MCP** in your application menu after setup.
 
 | Command | Purpose |
@@ -45,7 +49,7 @@ Search **Free Device to MCP** in your application menu after setup.
 | `freemcp logs` | Read service logs |
 | `freemcp uninstall` | Remove managed installation |
 
-Use [the client guide](docs/clients.md) to connect your existing assistant to the assigned HTTPS hostname with /mcp appended. Complete OAuth with the one-time code shown locally. Never share that code or your ngrok credentials.
+Choose your provider in [the illustrated client guide](docs/clients.md): [ChatGPT](docs/clients.md#chatgpt-normal-chat--experimental-verified-flow) or [Gemini Web (experimental)](docs/clients.md#gemini-web--experimental). Connect your existing assistant to the assigned HTTPS hostname with /mcp appended. Complete OAuth with the one-time code shown locally. Never share that code or your ngrok credentials.
 
 For portable development mode and updates, see [installation](docs/installation.md).
 
@@ -71,6 +75,7 @@ The dashboard is loopback-only and must not be tunneled. Full Access is not a sa
 | Omarchy Linux, normal ChatGPT chat | Live OAuth, diagnostics, reviewed commands and 30- and 60-second asynchronous execution verified |
 | Linux desktop setup | Installed on maintainer device; systemd installation defect corrected; latest UI and lifecycle still need full validation |
 | Windows, macOS | Portable runtime/diagnostic tests pass in CI; native installation and end-to-end provider tests pending |
+| Gemini Web | Experimental OAuth callback and UI support; real-provider pairing and execution not verified; eligibility restrictions apply |
 | Claude and other MCP clients | Not supported by current OAuth callback policy |
 | Free AI client tiers | **ChatGPT Free and Claude Free are not verified** |
 
