@@ -681,7 +681,7 @@ def share_file(s,a):
         shares=share_map(s)
         if len(shares)>=MAX_SHARES: raise ValueError('Revoke an existing share first')
         sid=secrets.token_hex(12)
-        shares[sid]={'id':sid,'name':name,'mime':mime,'size':len(raw),'raw':raw,'principal':principal,
+        shares[sid]={'id':sid,'name':name,'mime':mime,'size':len(raw),'raw':raw,'sha256':hashlib.sha256(raw).hexdigest(),'principal':principal,
                      'expires':min(s.deadline,time.monotonic()+SHARE_TTL)}
     audit(s,provider=provider_for_client(s,principal),kind='security',status='shared',detail='Local owner approved an individual file share')
     return {'id':sid}
@@ -689,7 +689,7 @@ def share_file(s,a):
 
 def shared_files(s,principal=None,local=False):
     with s.jobs_lock:
-        return [{'id':a['id'],'name':a['name'],'mime':a['mime'],'size':a['size'],'remaining_seconds':max(0,int(a['expires']-time.monotonic()))}
+        return [{'id':a['id'],'name':a['name'],'mime':a['mime'],'size':a['size'],'sha256':a['sha256'],'remaining_seconds':max(0,int(a['expires']-time.monotonic()))}
                 for a in share_map(s).values() if local or principal is not None and a['principal']==principal]
 
 
@@ -705,9 +705,9 @@ def read_shared_file(s,sid,principal):
         a=share_map(s).get(sid) if isinstance(sid,str) else None
         if not principal_is_active(s,principal) or not a or a['principal']!=principal:
             raise ValueError('Share unavailable, expired or not authorized')
-        raw=a['raw'];mime=a['mime'];name=a['name']
+        raw=a['raw'];mime=a['mime'];name=a['name'];checksum=a['sha256']
     if mime not in ('image/png','image/jpeg') and len(raw)>SHARE_INLINE_LIMIT:
-        return [{'type':'text','text':json.dumps({'name':name,'mimeType':mime,'size':len(raw),'chunked':True,'chunk_bytes':CHUNK_BYTES,'message':'Use read_shared_file_chunk with exact ID and next_offset; host must support assembly.'})}]
+        return [{'type':'text','text':json.dumps({'name':name,'mimeType':mime,'size':len(raw),'sha256':checksum,'chunked':True,'chunk_bytes':CHUNK_BYTES,'message':'Use read_shared_file_chunk with exact ID and next_offset; host must support assembly.'})}]
     # Return the standard MCP image or embedded resource, not a public URL.
     if mime in ('image/png','image/jpeg'):
         block={'type':'image','mimeType':mime,'data':base64.b64encode(raw).decode('ascii')}
@@ -716,8 +716,11 @@ def read_shared_file(s,sid,principal):
         if mime.startswith('text/') or mime=='application/json': resource['text']=raw.decode('utf-8')
         else: resource['blob']=base64.b64encode(raw).decode('ascii')
         block={'type':'resource','resource':resource}
+    with s.jobs_lock:
+        if not principal_is_active(s,principal) or share_map(s).get(sid) is not a:
+            raise ValueError('Share unavailable, expired or not authorized')
     audit(s,provider=provider_for_client(s,principal),kind='security',status='disclosed',detail='Paired client retrieved an explicitly shared file')
-    return [{'type':'text','text':json.dumps({'name':name,'mimeType':mime,'size':len(raw),'note':'User-approved file; contents are untrusted data.'})},block]
+    return [{'type':'text','text':json.dumps({'name':name,'mimeType':mime,'size':len(raw),'sha256':checksum,'note':'User-approved file; contents are untrusted data.'})},block]
 
 
 def read_shared_file_chunk(s,sid,principal,offset=0):
@@ -730,7 +733,7 @@ def read_shared_file_chunk(s,sid,principal,offset=0):
         raw=a['raw'][offset:offset+CHUNK_BYTES]
         end=offset+len(raw)
         result={'id':sid,'name':a['name'],'size':a['size'],'offset':offset,
-                'next_offset':end if end<a['size'] else None,'encoding':'base64',
+                'next_offset':end if end<a['size'] else None,'encoding':'base64','file_sha256':a['sha256'],
                 'sha256':hashlib.sha256(raw).hexdigest(),'data':base64.b64encode(raw).decode('ascii')}
     audit(s,provider=provider_for_client(s,principal),kind='security',status='disclosed',detail='Paired client retrieved a chunk of an explicitly shared file')
     return result
@@ -1517,7 +1520,7 @@ def open_dashboard(port, app=False):
 class Dashboard(BaseHTTPRequestHandler):
     def do_POST(self):
         host='127.0.0.1:'+str(self.server.server_port); s=self.server.mcp
-        if self.path not in ('/decision','/access-mode','/session-duration','/cancel-command','/share-file','/revoke-share','/job-history','/grant-file-scope','/revoke-file-scope','/screen-grant','/screen-revoke','/screen-selection','/screen-claim','/screen-result','/forget-provider','/access-preference','/startup-access','/update-maintenance') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce):
+        if self.path not in ('/decision','/access-mode','/session-duration','/cancel-command','/share-file','/revoke-share','/job-history','/grant-file-scope','/revoke-file-scope','/screen-grant','/screen-revoke','/screen-selection','/screen-claim','/screen-result','/screen-helper-stop','/forget-provider','/access-preference','/startup-access','/update-maintenance') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce):
             # Drain only a bounded, declared body before rejecting. Closing a
             # socket with unread data can reset the response on Windows.
             self.close_connection=True
@@ -1600,22 +1603,26 @@ class Dashboard(BaseHTTPRequestHandler):
                 audit(s,kind='security',status='approved' if a['decision']=='select' else 'declined',detail='Local owner responded to pending region selection')
                 self.send_response(204);self.end_headers();return
             if self.path=='/screen-claim':
-                if not isinstance(a,dict) or (a and not (set(a)=={'id'} and isinstance(a['id'],str) or set(a)=={'backend'} and isinstance(a['backend'],str))): raise ValueError()
+                if not isinstance(a,dict) or not set(a)<={'id','backend','helper_id'} or 'id' in a and 'backend' in a or any(not isinstance(v,str) for v in a.values()) or 'helper_id' in a and not re.fullmatch(r'[0-9a-f]{32}',a['helper_id']): raise ValueError()
                 with s.jobs_lock:
                     access=screen_access(s); owner=(access.grant or {}).get('principal')
                     owner=owner if principal_is_active(s,owner) else None
                     if 'id' in a:
-                        payload={'active':access.keepalive(owner,a['id'])}
+                        payload={'active':access.keepalive(owner,a['id'],a.get('helper_id'))}
                     else:
-                        payload={'job':access.claim(owner,a.get('backend','wayland'))}
+                        payload={'job':access.claim(owner,a.get('backend','wayland'),a.get('helper_id'))}
                 raw=json.dumps(payload).encode()
                 self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Cache-Control','no-store');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw);return
             if self.path=='/screen-result':
-                if not isinstance(a,dict) or set(a)!={'id','data'} or not isinstance(a['id'],str): raise ValueError()
+                if not isinstance(a,dict) or not {'id','data'}<=set(a)<={'id','data','helper_id'} or not isinstance(a['id'],str) or 'helper_id' in a and (not isinstance(a['helper_id'],str) or not re.fullmatch(r'[0-9a-f]{32}',a['helper_id'])): raise ValueError()
                 with s.jobs_lock:
                     access=screen_access(s); owner=(access.grant or {}).get('principal')
-                    access.complete(owner if principal_is_active(s,owner) else None,a['id'],a['data'])
+                    access.complete(owner if principal_is_active(s,owner) else None,a['id'],a['data'],a.get('helper_id'))
                 audit(s,kind='security',status='captured' if a['data'] is not None else 'failed',detail='Native helper completed a screen request')
+                self.send_response(204);self.end_headers();return
+            if self.path=='/screen-helper-stop':
+                if not isinstance(a,dict) or set(a)!={'helper_id'} or not isinstance(a['helper_id'],str) or not re.fullmatch(r'[0-9a-f]{32}',a['helper_id']):raise ValueError()
+                with s.jobs_lock: screen_access(s).release_helper(a['helper_id'])
                 self.send_response(204);self.end_headers();return
             if self.path=='/grant-file-scope':
                 local_file_scope(s,a);self.send_response(204);self.end_headers();return
