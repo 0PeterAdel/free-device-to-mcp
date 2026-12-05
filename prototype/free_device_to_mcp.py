@@ -180,7 +180,7 @@ def job_is_live(s,j):
     return time.monotonic()<s.deadline and any(t['exp']>time.monotonic() for t in list(s.tokens.values()))
 
 
-def ensure_provider_workspace(s,cid):
+def provider_workspace_preflight(s,cid):
     provider=provider_for_client(s,cid)
     if provider is None or s.paired_providers.get(provider,cid)!=cid:
         raise ValueError('Provider already assigned')
@@ -188,6 +188,13 @@ def ensure_provider_workspace(s,cid):
         wid=default_workspace(s,cid)
         if wid in workspace_map(s) or len(workspace_map(s))>=MAX_WORKSPACES:
             raise ValueError('Workspace limit reached')
+    return provider
+
+
+def ensure_provider_workspace(s,cid):
+    provider=provider_workspace_preflight(s,cid)
+    if provider not in s.paired_providers:
+        wid=default_workspace(s,cid)
         s.paired_providers[provider]=cid
         s.workspace_owners[wid]=cid
         workspace_map(s)[wid]={'id':wid,'name':{'chatgpt':'ChatGPT','claude':'Claude','gemini':'Gemini'}[provider],'provider':provider,'created':stamp()}
@@ -201,7 +208,8 @@ def restore_oauth_sessions(s):
     for cid,r in store.records.items():
         if r['expires']<=wall or provider_for_client(s,cid)!=r['provider']:continue
         ensure_provider_workspace(s,cid)
-        s.tokens[r['access']]={'exp':now+r['access_exp']-wall,'resource':s.resource,'scope':SCOPE,'client_id':cid}
+        if r['access_exp']>wall:
+            s.tokens[r['access']]={'exp':now+r['access_exp']-wall,'resource':s.resource,'scope':SCOPE,'client_id':cid}
         if r['refresh'] and 'refresh_token' in s.clients[cid]['grants']:
             s.refresh[r['refresh']]={'exp':now+r['expires']-wall,'client_id':cid,'access_key':r['access']}
     s.full_until=0
@@ -246,6 +254,20 @@ def forget_provider(s,provider):
                     s.workspace_owners.pop(wid,None);workspace_map(s).pop(wid,None)
             s.full_until=0;s.grant_epoch=getattr(s,'grant_epoch',0)+1
         audit(s,provider=provider,kind='auth',status='disconnected',detail='Local owner revoked remembered authorization')
+
+
+def prune_unapproved_registrations(s):
+    # Never expire approved identities or active authorization exchanges.
+    now=time.monotonic()
+    ages=getattr(s,'unapproved_clients',{})
+    registry=getattr(s,'client_registry',None)
+    approved=set(getattr(registry,'clients',{})) | set(getattr(s,'paired_providers',{}).values())
+    protected=approved | {rec.get('client_id') for rec in list(getattr(s,'tokens',{}).values())+list(getattr(s,'refresh',{}).values())}
+    protected.update(req.get('client_id') for mapping in (getattr(s,'pending',{}),getattr(s,'codes',{})) for req,exp in list(mapping.values()) if exp>now)
+    for cid,expiry in list(ages.items()):
+        if cid in approved:ages.pop(cid,None)
+        elif cid not in protected and expiry<=now:
+            s.clients.pop(cid,None);ages.pop(cid,None)
 
 
 def pairing_available(s,provider,cid):
@@ -1007,6 +1029,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path!='/authorize': self.send(404); return
         try: p=form(u.query)
         except ValueError: self.error(); return
+        prune_unapproved_registrations(s)
         client=s.clients.get(p.get('client_id','')); redirect=p.get('redirect_uri','')
         if not client:
             print('[AUTH] Authorization rejected: unknown client registration',flush=True); self.send(400,reconnect_page(),page=True); return
@@ -1067,6 +1090,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(p,dict): raise ValueError()
                 uris=p.get('redirect_uris'); method=p.get('token_endpoint_auth_method','client_secret_basic')
                 reason=registration_error(p)
+                prune_unapproved_registrations(s)
                 if reason or len(s.clients)>=16:
                     reason=reason or 'client_limit'
                     print(f'[AUTH] DCR rejected: field={reason}',flush=True)
@@ -1075,7 +1099,10 @@ class Handler(BaseHTTPRequestHandler):
                 cid=secret(); cs=secret() if method!='none' else None
                 result={'client_id':cid,'redirect_uris':uris,'token_endpoint_auth_method':method,'grant_types':grants,'response_types':['code']}
                 if cs: result.update(client_secret=cs,client_secret_expires_at=0)
-                s.clients[cid]={'redirect_uris':uris,'method':method,'secret':digest(cs) if cs else None,'grants':grants}; print('[AUTH] OAuth client registered',flush=True); audit(s,provider=redirect_provider(uris[0]),kind='auth',status='registered',detail='OAuth client registered'); self.send(201,result); return
+                s.clients[cid]={'redirect_uris':uris,'method':method,'secret':digest(cs) if cs else None,'grants':grants};
+                if not hasattr(s,'unapproved_clients'):s.unapproved_clients={}
+                s.unapproved_clients[cid]=time.monotonic()+600
+                print('[AUTH] OAuth client registered',flush=True); audit(s,provider=redirect_provider(uris[0]),kind='auth',status='registered',detail='OAuth client registered'); self.send(201,result); return
             if path not in ('/approve','/token'): self.send(404); return
             p=self.read('application/x-www-form-urlencoded')
         except (ValueError,UnicodeError): self.error(); return
@@ -1157,7 +1184,7 @@ class Handler(BaseHTTPRequestHandler):
         refresh_key=digest(refresh) if refresh else None
         with s.jobs_lock:
             if hasattr(s,'paired_providers'):
-                try:ensure_provider_workspace(s,cid)
+                try:provider_workspace_preflight(s,cid)
                 except ValueError:self.error('server_error',500);return
             # Persist only digests and absolute expiry before returning a token.
             if store is not None:
@@ -1168,6 +1195,8 @@ class Handler(BaseHTTPRequestHandler):
                         store.replace(cid)
                 except (OSError,ValueError):
                     print('[AUTH] Could not persist OAuth authorization',flush=True);self.error('server_error',500);return
+            if hasattr(s,'paired_providers'):ensure_provider_workspace(s,cid)
+            getattr(s,'unapproved_clients',{}).pop(cid,None)
             if old_refresh is not None:
                 s.refresh.pop(old_refresh,None);s.tokens.pop(old_access,None)
             elif hasattr(s,'paired_providers'):
