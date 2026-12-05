@@ -89,7 +89,7 @@ freemcp app
 
 Open **Connect** in FreeMCP and copy its **Server URL** (ending in `/mcp`). Open [ChatGPT Plugins](https://chatgpt.com/plugins), select **Add → Add custom MCP server**, paste the URL, select **OAuth or no authentication**, and complete local OAuth pairing. Keep **Need Review** enabled for the first test. The mixed authentication selection does not remove FreeMCP's server-side OAuth requirement for tool execution.
 
-[Follow the step-by-step connection guide](docs/clients.md#chatgpt-normal-chat--experimental-verified-flow). [Claude Web](docs/clients.md#claude-web--experimental) and [Gemini Web](docs/clients.md#gemini-web--experimental) are experimental. All use the same hostname, /mcp path and port; switch with Stop → Start and a fresh local pairing code.
+[Follow the step-by-step connection guide](docs/clients.md#chatgpt-normal-chat--experimental-verified-flow). [Claude Web](docs/clients.md#claude-web--experimental) and [Gemini Web](docs/clients.md#gemini-web--experimental) are experimental. All use the same hostname, /mcp path, port and local pairing code. Connect multiple providers in one session with automatic separate workspaces and Activity Log tabs.
 
 
 Keep the bridge running while you use it. Never publish your pairing code, access tokens or tunnel credentials. Do not expose the loopback-only dashboard (port 8770).

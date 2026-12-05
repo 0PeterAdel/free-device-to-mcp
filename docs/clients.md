@@ -4,7 +4,7 @@ Start FreeMCP with `freemcp run`, open the desktop app with `freemcp app`, and e
 
 ## One URL, three providers
 
-All supported connection flows use the same ngrok HTTPS origin, `/mcp` path, and local port 8769. No extra ngrok endpoint or API key is needed. The dashboard stays private on port 8770. Choose the provider in Connect to see its setup link. One provider is paired per running bridge session. To switch, use Stop and Start in FreeMCP, then authorize with the fresh local code. Do not reuse the old code or assume permissions transfer.
+All supported connection flows use the same ngrok HTTPS origin, `/mcp` path, and local port 8769. No extra ngrok endpoint or API key is needed. The dashboard stays private on port 8770. Choose the provider in Connect to see its setup link. Use the same locally displayed pairing code for each provider during the running bridge session. Each provider authenticates separately and receives its own automatic workspace. Connect all three without restarting. Stop revokes all sessions. A provider's registration remains assigned to that provider until the bridge restarts; the same registration can reauthorize. Activity Log tabs filter by connected provider. File grants and shares explicitly target a connected provider workspace; screen capture has one locally selected grant at a time. Full Access applies to all currently connected providers and resets to Need Review when another provider pairs.
 
 ## ChatGPT normal chat — experimental verified flow
 
@@ -42,7 +42,7 @@ Official references: [Gemini custom apps](https://support.google.com/gemini/answ
 
 ## Reconnect
 
-The assigned ngrok hostname remains the same when the agent restarts with the same account configuration. Linux/macOS retain successfully paired client registrations for that exact origin. Access and refresh tokens are not retained across bridge restart. Use fresh local pairing when required; old pre-persistence registrations may need to be created again once. Only one pairing code can be consumed in a bridge session: stop and start FreeMCP before switching providers, which revokes the previous session. End-to-end reboot recovery remains unverified.
+The assigned ngrok hostname remains the same when the agent restarts with the same account configuration. Linux/macOS retain successfully paired client registrations for that exact origin. Access and refresh tokens are not retained across bridge restart. Use fresh local pairing when required; old pre-persistence registrations may need to be created again once. The same local code can authorize each provider separately during a bridge session. Other provider connections remain active. Restart revokes all access and issues a fresh shared code. End-to-end reboot recovery remains unverified.
 
 ## Command results
 
