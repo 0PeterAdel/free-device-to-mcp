@@ -91,7 +91,7 @@ freemcp app
 
 Open **Connect** in FreeMCP and copy its **Server URL** (ending in `/mcp`). Open [ChatGPT Plugins](https://chatgpt.com/plugins), select **Add → Add custom MCP server**, paste the URL, select **OAuth or no authentication**, and complete local OAuth pairing. Keep **Need Review** enabled for the first test. The mixed authentication selection does not remove FreeMCP's server-side OAuth requirement for tool execution.
 
-[Follow the step-by-step connection guide](docs/clients.md#chatgpt-normal-chat--experimental-verified-flow). [Claude Web](docs/clients.md#claude-web--experimental) and [Gemini Web](docs/clients.md#gemini-web--experimental) are experimental. All use the same hostname, /mcp path, port and local pairing code. Connect multiple providers in one session with automatic separate workspaces and Activity Log tabs.
+[Follow the step-by-step connection guide](docs/clients.md#chatgpt-normal-chat--experimental-verified-flow). [Claude Web](docs/clients.md#claude-web--experimental) and [Gemini Web](docs/clients.md#gemini-web--experimental) are experimental. All use the same hostname, /mcp path, port and local pairing code. On Linux/macOS, optional remembered OAuth authorization survives bridge restart; execution grants do not. Connect multiple providers in one session with automatic separate workspaces and Activity Log tabs.
 
 
 Keep the bridge running while you use it. Never publish your pairing code, access tokens or tunnel credentials. Do not expose the loopback-only dashboard (port 8770).
@@ -195,4 +195,4 @@ Licensed under [Apache-2.0](LICENSE).
 
 ### Software updates (Linux desktop)
 
-On a clean official `main` checkout, FreeMCP checks for updates on startup. Use **Settings → Software updates → Check for Updates**, then **Update & Restart** to install a confirmed update. Development branches and unsaved local changes are protected. Provider sessions need fresh authorization after restart.
+On a clean official `main` checkout, FreeMCP checks for updates on startup. Use **Settings → Software updates → Check for Updates**, then **Update & Restart** to install a confirmed update. Development branches and unsaved local changes are protected. Remembered provider connections can resume while credentials remain valid; automatic execution grants reset.

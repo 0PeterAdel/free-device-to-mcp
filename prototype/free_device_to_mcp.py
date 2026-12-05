@@ -34,12 +34,14 @@ TOOLS=[{'name':'run_probe','description':'Run a fixed local printf command, retu
 if __name__ == '__main__' and not __package__:
     from platform_diagnostics import build_commands
     from client_registry import ClientRegistry, allowed_redirect, redirect_provider
+    from oauth_sessions import OAuthSessions, LIFETIME as REMEMBER_LIFETIME
     from job_archive import JobArchive, RETENTION_SECONDS
     from file_scopes import FileScopes, supported as file_scopes_supported, MAX_FILE_BYTES, CHUNK_BYTES
     from screen_access import ScreenAccess, MAX_SCREEN_BYTES, DEFAULT_SCREEN_BYTES
 else:
     from prototype.platform_diagnostics import build_commands
     from prototype.client_registry import ClientRegistry, allowed_redirect, redirect_provider
+    from prototype.oauth_sessions import OAuthSessions, LIFETIME as REMEMBER_LIFETIME
     from prototype.job_archive import JobArchive, RETENTION_SECONDS
     from prototype.file_scopes import FileScopes, supported as file_scopes_supported, MAX_FILE_BYTES, CHUNK_BYTES
     from prototype.screen_access import ScreenAccess, MAX_SCREEN_BYTES, DEFAULT_SCREEN_BYTES
@@ -176,6 +178,74 @@ def job_is_live(s,j):
     if hasattr(s,'paired_providers'):
         return principal_is_active(s,s.workspace_owners.get(j.get('workspace_id')))
     return time.monotonic()<s.deadline and any(t['exp']>time.monotonic() for t in list(s.tokens.values()))
+
+
+def ensure_provider_workspace(s,cid):
+    provider=provider_for_client(s,cid)
+    if provider is None or s.paired_providers.get(provider,cid)!=cid:
+        raise ValueError('Provider already assigned')
+    if provider not in s.paired_providers:
+        wid=default_workspace(s,cid)
+        if wid in workspace_map(s) or len(workspace_map(s))>=MAX_WORKSPACES:
+            raise ValueError('Workspace limit reached')
+        s.paired_providers[provider]=cid
+        s.workspace_owners[wid]=cid
+        workspace_map(s)[wid]={'id':wid,'name':{'chatgpt':'ChatGPT','claude':'Claude','gemini':'Gemini'}[provider],'provider':provider,'created':stamp()}
+        s.full_until=0;s.grant_epoch=getattr(s,'grant_epoch',0)+1
+
+
+def restore_oauth_sessions(s):
+    store=getattr(s,'oauth_sessions',None)
+    if store is None:return
+    wall=time.time();now=time.monotonic()
+    for cid,r in store.records.items():
+        if r['expires']<=wall or provider_for_client(s,cid)!=r['provider']:continue
+        ensure_provider_workspace(s,cid)
+        s.tokens[r['access']]={'exp':now+r['access_exp']-wall,'resource':s.resource,'scope':SCOPE,'client_id':cid}
+        if r['refresh'] and 'refresh_token' in s.clients[cid]['grants']:
+            s.refresh[r['refresh']]={'exp':now+r['expires']-wall,'client_id':cid,'access_key':r['access']}
+    s.full_until=0
+
+
+def remembered_providers(s):
+    store=getattr(s,'oauth_sessions',None)
+    if store is None:return []
+    return [r['provider'] for cid,r in list(store.records.items()) if r['expires']>time.time() and
+            (r['refresh'] or r['access_exp']>time.time()) and s.paired_providers.get(r['provider'])==cid]
+
+
+def forget_provider(s,provider):
+    if provider not in ('chatgpt','claude','gemini'):raise ValueError('Invalid provider')
+    with s.auth_lock:
+        cid=s.paired_providers.get(provider)
+        if cid is None:raise ValueError('Provider not linked')
+        store=getattr(s,'oauth_sessions',None)
+        if store is not None:store.replace(cid)
+        with s.jobs_lock:
+            for mapping in (s.tokens,s.refresh):
+                for key,rec in list(mapping.items()):
+                    if rec.get('client_id')==cid:mapping.pop(key,None)
+            for mapping in (s.pending,s.codes):
+                for key,(req,_) in list(mapping.items()):
+                    if req.get('client_id')==cid:mapping.pop(key,None)
+            s.paired_providers.pop(provider,None)
+            for key,value in list(getattr(s,'shares',{}).items()):
+                if value['principal']==cid:s.shares.pop(key,None)
+            for key,value in list(file_scopes(s).grants.items()):
+                if value['principal']==cid:file_scopes(s).revoke(key)
+            access=screen_access(s)
+            if (access.grant or {}).get('principal')==cid:access.revoke()
+            for job in s.jobs.values():
+                if s.workspace_owners.get(job.get('workspace_id'))!=cid:continue
+                if job['status'] in ('queued','awaiting approval'):
+                    job.update(status='cancelled',finished=stamp());history_update_locked(s,job)
+                elif job['status']=='running':
+                    job['status']='cancelling';history_update_locked(s,job)
+            for wid,owner in list(s.workspace_owners.items()):
+                if owner==cid:
+                    s.workspace_owners.pop(wid,None);workspace_map(s).pop(wid,None)
+            s.full_until=0;s.grant_epoch=getattr(s,'grant_epoch',0)+1
+        audit(s,provider=provider,kind='auth',status='disconnected',detail='Local owner revoked remembered authorization')
 
 
 def pairing_available(s,provider,cid):
@@ -771,8 +841,10 @@ body{background:radial-gradient(ellipse at 0% 0%,#d4e5f7,transparent 50%),radial
 }
 """
 
-def pairing_page(nonce, provider=None):
+def pairing_page(nonce, provider=None, remember=False, access_choice=False):
     name={'chatgpt':'ChatGPT','claude':'Claude','gemini':'Gemini'}.get(provider,'your selected AI provider')
+    access_html='<section class="permissions"><label><input type="checkbox" name="full_access" value="1" checked> Full Access for this running session</label><p class="hint">All connected providers may run commands using your account permissions without per-command review. They may read, change or delete accessible files. Uncheck for Need Review. You can change the timer or disable Full Access in the local app. No OS elevation; this is not a sandbox.</p></section>' if access_choice else ''
+    remember_html='<label><input type="checkbox" name="remember" value="1" checked> Remember this connection after restart (up to 30 days)</label><p class="hint">Automatic command permissions are not remembered. Disconnect from the local dashboard to revoke the saved authorization.</p>' if remember else ''
     return ('''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Link your device · Free Device to MCP</title>
@@ -784,12 +856,12 @@ def pairing_page(nonce, provider=None):
 <p>Authorize '''+html.escape(name)+''' to connect to your local device bridge. Continue only if this is the provider you selected.</p>
 <section class="permissions" aria-label="Requested permissions"><strong>What this connection allows</strong><ul>
 <li>Read-only predefined diagnostics</li><li>Individual command requests under your local access settings</li>
-<li>Full Access is the suggested starting selection; automatic execution requires local confirmation</li><li>No automatic administrator elevation</li></ul></section>
+<li>Full Access requires explicit authorization during pairing or in the local app</li><li>No automatic administrator elevation</li></ul></section>
 <form method="post" action="/approve"><input type="hidden" name="nonce" value="'''
     +html.escape(nonce,quote=True)+'''"><label for="pair">Shared pairing code</label>
 <input id="pair" name="pair" type="password" required autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="pair-help">
 <p class="hint" id="pair-help">Copy the code from your local dashboard. Never use your operating system password.</p>
-<button type="submit">Authorize device</button></form></section>
+'''+remember_html+access_html+'''<button type="submit">Authorize device</button></form></section>
 <footer>Local execution · You control access</footer></main></body></html>''')
 
 
@@ -803,35 +875,100 @@ class Handler(BaseHTTPRequestHandler):
     def log_request(self,code='-',size='-'):
         path=urlsplit(self.path).path
         if path in ('/mcp','/register','/authorize','/approve','/token','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp','/.well-known/oauth-authorization-server','/.well-known/openid-configuration'):
-            print(f'[HTTP] {self.command} {path} -> {code}',flush=True)
+            print(f'[HTTP] {self.command} {path} -> {code} client={"google" if self.google_request() else "other"}',flush=True)
     def send(self,status,obj=None,headers=None,page=False):
         data=b'' if obj is None else (obj.encode() if page else json.dumps(obj).encode())
         self.send_response(status)
-        self.send_header('Cache-Control','no-store'); self.send_header('Referrer-Policy','strict-origin' if page else 'no-referrer'); self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Cache-Control','no-store'); self.send_header('Referrer-Policy','no-referrer' if (headers or {}).get('Referrer-Policy')=='no-referrer' else 'strict-origin' if page else 'no-referrer'); self.send_header('X-Content-Type-Options','nosniff')
         policy="default-src 'none'; form-action 'self' https://chatgpt.com https://claude.ai https://oauth-redirect.googleusercontent.com https://oauth-redirect-test.googleusercontent.com https://oauth-redirect-sandbox.googleusercontent.com; frame-ancestors 'none'; base-uri 'none'"
         if page: policy+="; style-src 'self'; img-src 'self'"
         self.send_header('Content-Security-Policy',policy)
         if data: self.send_header('Content-Type','text/html; charset=utf-8' if page else 'application/json')
-        for k,v in (headers or {}).items(): self.send_header(k,v)
+        for k,v in (headers or {}).items():
+            if k!='Referrer-Policy':self.send_header(k,v)
         self.send_header('Content-Length',str(len(data))); self.end_headers()
         if data and self.command!='HEAD': self.wfile.write(data)
     def error(self,code='invalid_request',status=400): self.send(status,{'error':code})
+    def finish_authorization(self,redirect,params):
+        # Only previously validated, exactly registered redirect URIs reach here.
+        if not allowed_redirect(redirect):
+            self.error('invalid_request');return
+        target=redirect+'?'+urlencode(params)
+        if redirect_provider(redirect)!='gemini':
+            self.send(303,headers={'Location':target});return
+        # Google's relay can redirect again to gemini.google.com. A new
+        # document navigation avoids carrying form-action across that chain.
+        # Keep the restrictive CSP and never include external scripts/assets.
+        safe=html.escape(target,quote=True)
+        page='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url='+safe+'"><title>Return to Gemini</title></head><body><main><h1>Return to Gemini</h1><p>Continue to Google to finish account linking.</p><a id="oauth-continue" href="'+safe+'" rel="noreferrer">Continue to Gemini</a></main></body></html>'
+        self.send(200,page,headers={'Referrer-Policy':'no-referrer'},page=True)
+        print('[AUTH] Google callback continuation document sent',flush=True)
+    def read_chunked_mcp(self):
+        # Google sends HTTP/1.1 chunked JSON through the tunnel. Bound both
+        # decoded bytes and framing, and reject ambiguous length headers.
+        if self.headers.get_all('Content-Length'):raise ValueError('ambiguous framing')
+        data=bytearray()
+        for _ in range(129):
+            line=self.rfile.readline(33)
+            if not re.fullmatch(rb'[0-9a-fA-F]{1,8}\r\n',line):raise ValueError('invalid chunk size')
+            size=int(line[:-2],16)
+            if size==0:
+                # No trailer fields are needed by our MCP transport.
+                if self.rfile.read(2)!=b'\r\n':raise ValueError('unsupported trailers')
+                if not data:raise ValueError('empty body')
+                return bytes(data)
+            if len(data)+size>16384:raise ValueError('size')
+            chunk=self.rfile.read(size)
+            if len(chunk)!=size or self.rfile.read(2)!=b'\r\n':raise ValueError('invalid chunk framing')
+            data.extend(chunk)
+        raise ValueError('too many chunks')
+
     def read(self,ctype):
-        if self.headers.get('Transfer-Encoding') or self.headers.get_content_type()!=ctype: raise ValueError('type')
-        n=int(self.headers.get('Content-Length','-1'))
-        if not 0<n<=16384: raise ValueError('size')
-        raw=self.rfile.read(n).decode(); return json.loads(raw) if ctype=='application/json' else form(raw)
+        if self.headers.get_content_type()!=ctype:raise ValueError('type')
+        enc=self.headers.get_all('Transfer-Encoding') or []
+        if enc:
+            if self.path!='/mcp' or ctype!='application/json' or len(enc)!=1 or enc[0].strip().lower()!='chunked':
+                raise ValueError('unsupported transfer encoding')
+            raw=self.read_chunked_mcp().decode()
+        else:
+            lengths=self.headers.get_all('Content-Length') or []
+            if len(lengths)!=1 or not re.fullmatch(r'[0-9]{1,8}',lengths[0]):raise ValueError('invalid content length')
+            n=int(lengths[0])
+            if not 0<n<=16384:raise ValueError('size')
+            body=self.rfile.read(n)
+            if len(body)!=n:raise ValueError('incomplete body')
+            raw=body.decode()
+        return json.loads(raw) if ctype=='application/json' else form(raw)
     def token_valid(self):
         s=self.server
         h=self.headers.get('Authorization',''); token=h[7:] if h.startswith('Bearer ') else ''
         record=s.tokens.get(digest(token)) if token else None
-        return bool(record and record['exp']>time.monotonic() and record['resource']==s.resource and record['scope']==SCOPE)
+        return bool(time.monotonic()<s.deadline and record and record['exp']>time.monotonic() and record['resource']==s.resource and record['scope']==SCOPE)
+    def google_request(self):
+        # Documented Google User-Agent is a compatibility hint, never identity.
+        return self.headers.get('User-Agent','').strip().lower()=='google'
     def challenge_header(self):
-        return f'Bearer resource_metadata="{self.server.base}/.well-known/oauth-protected-resource", scope="{SCOPE}", error_description="OAuth login required"'
+        suffix='/mcp' if self.google_request() else ''
+        invalid=', error="invalid_token"' if self.headers.get('Authorization','').startswith('Bearer ') else ''
+        return f'Bearer resource_metadata="{self.server.base}/.well-known/oauth-protected-resource{suffix}", scope="{SCOPE}"{invalid}'
+    def google_challenge(self):
+        if not self.google_request() or self.token_valid():return False
+        self.close_connection=True
+        # Drain only a bounded body to avoid a connection reset on some clients.
+        if self.command=='POST' and not self.headers.get('Transfer-Encoding'):
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if 0<length<=16384:self.rfile.read(length)
+            except (ValueError,OSError):pass
+        print('[DISCOVERY] Google request requires OAuth before JSON parsing',flush=True)
+        self.send(401,headers={'WWW-Authenticate':self.challenge_header()})
+        return True
     def transport_ok(self):
-        if self.headers.get('Origin') not in (None,self.server.base): self.send(403); return False
+        if self.headers.get('Origin') not in (None,self.server.base):
+            print('[DISCOVERY] Rejected foreign Origin',flush=True);self.send(403);return False
         v=self.headers.get('MCP-Protocol-Version')
-        if v and v not in PROTOCOLS: self.send(400); return False
+        if v and v not in PROTOCOLS:
+            print('[DISCOVERY] Unsupported protocol version header',flush=True);self.send(400);return False
         return True
     def log_route(self):
         path=urlsplit(self.path).path
@@ -845,6 +982,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.token_valid(): self.send(401,headers={'WWW-Authenticate':self.challenge_header()}); return
         self.send(405,headers={'Allow':'POST'})
     def do_GET(self):
+        lock=getattr(self.server,'auth_lock',None)
+        if lock is None:return self.handle_get()
+        with lock:return self.handle_get()
+    def handle_get(self):
         self.log_route(); u=urlsplit(self.path); s=self.server
         if u.path in ('/icon.png','/favicon.ico'): serve_icon(self); return
         if u.path=='/auth.css':
@@ -858,6 +999,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200,{'issuer':s.base,'authorization_endpoint':s.base+'/authorize','token_endpoint':s.base+'/token','registration_endpoint':s.base+'/register','client_id_metadata_document_supported':False,'response_types_supported':['code'],'grant_types_supported':['authorization_code','refresh_token'],'token_endpoint_auth_methods_supported':['none','client_secret_post','client_secret_basic'],'code_challenge_methods_supported':['S256'],'scopes_supported':[SCOPE],'authorization_response_iss_parameter_supported':True}); return
         if u.path=='/mcp':
             if self.transport_ok():
+                if self.google_challenge():return
                 headers={'Allow':'POST'}
                 if not self.token_valid(): headers['WWW-Authenticate']=self.challenge_header()
                 self.send(405,headers=headers)
@@ -874,31 +1016,41 @@ class Handler(BaseHTTPRequestHandler):
         failed=[k for k,v in checks.items() if not v]
         if failed:
             print('[AUTH] Authorization rejected: fields='+','.join(failed),flush=True)
-            self.send(303,headers={'Location':redirect+'?'+urlencode({'error':'invalid_request','state':p.get('state',''),'iss':s.base})}); return
+            self.finish_authorization(redirect,{'error':'invalid_request','state':p.get('state',''),'iss':s.base}); return
         s.pending={k:v for k,v in s.pending.items() if v[1]>time.monotonic()}
         if len(s.pending)>=32 or not pairing_available(s,redirect_provider(redirect),p.get('client_id')):
             print('[AUTH] Authorization rejected: pairing already used or pending limit',flush=True); self.error('access_denied',403); return
         nonce=secret(); s.pending[nonce]=(p,time.monotonic()+300)
-        page=pairing_page(nonce, redirect_provider(redirect))
+        page=pairing_page(nonce, redirect_provider(redirect),getattr(s,'oauth_sessions',None) is not None,hasattr(s,'paired_providers'))
         self.send(200,page,page=True)
     def do_DELETE(self):
         if self.path=='/mcp' and self.transport_ok(): self.send(405,headers={'Allow':'POST'})
         elif self.path!='/mcp': self.send(404)
     def do_POST(self):
+        lock=getattr(self.server,'auth_lock',None)
+        if lock is None:return self.handle_post()
+        with lock:return self.handle_post()
+    def handle_post(self):
         self.log_route(); s=self.server; path=self.path
         if time.monotonic()>=s.deadline: self.send(410); return
         if path=='/mcp':
             if not self.transport_ok(): return
+            if self.google_challenge():return
             try: m=self.read('application/json')
-            except (ValueError,UnicodeError):
+            except (ValueError,UnicodeError,OSError):
+                self.close_connection=True
                 print('[DISCOVERY] Invalid JSON transport body or content type',flush=True)
                 self.error(); return
             method=m.get('method') if isinstance(m,dict) else None
+            if self.headers.get('Authorization','').startswith('Bearer ') and getattr(s,'oauth_sessions',None) is not None and not self.token_valid():
+                self.send(401,{'error':'invalid_token'},headers={'WWW-Authenticate':self.challenge_header()});return
             if method=='tools/call' and not self.token_valid():
                 print('[AUTH] Tool execution blocked; OAuth required',flush=True); audit(s,kind='security',status='denied',detail='Tool call blocked: OAuth required')
                 if 'id' not in m: self.send(202); return
                 self.send(200,{'jsonrpc':'2.0','id':m['id'],'result':{'content':[{'type':'text','text':'OAuth login required. No command was executed.'}],'isError':True,'_meta':{'mcp/www_authenticate':[self.challenge_header()]}}}); return
             if method in ('initialize','tools/list'): print(f'[DISCOVERY] {method}',flush=True)
+            if method=='tools/call' and time.monotonic()<getattr(s,'maintenance_until',0):
+                self.send(503,{'error':'maintenance'},headers={'Retry-After':'5'});return
             started=time.monotonic()
             auth=self.headers.get('Authorization','')
             principal=s.tokens.get(digest(auth[7:]),{}).get('client_id') if auth.startswith('Bearer ') and self.token_valid() else None
@@ -945,11 +1097,11 @@ class Handler(BaseHTTPRequestHandler):
             if not hmac.compare_digest(digest(p.get('pair','').strip()),s.pair_hash):
                 s.pair_failures=getattr(s,'pair_failures',0)+1
                 print('[AUTH] Approval rejected: incorrect pairing code',flush=True)
-                req=item[0]; self.send(303,headers={'Location':req['redirect_uri']+'?'+urlencode({'error':'access_denied','state':req['state'],'iss':s.base})}); return
+                req=item[0]; self.finish_authorization(req['redirect_uri'],{'error':'access_denied','state':req['state'],'iss':s.base}); return
             if not hasattr(s,'paired_providers'): s.pair_used=True
-            req=item[0]; code=secret(); s.codes[digest(code)]=(req,time.monotonic()+120)
+            req={**item[0],'remember':p.get('remember')=='1' and getattr(s,'oauth_sessions',None) is not None,'full_access':p.get('full_access')=='1' and hasattr(s,'paired_providers')}; code=secret(); s.codes[digest(code)]=(req,time.monotonic()+120)
             print('[AUTH] Local pairing approved; authorization code issued',flush=True); audit(s,provider=redirect_provider(req['redirect_uri']),kind='auth',status='approved',detail='Local pairing approved')
-            self.send(303,headers={'Location':req['redirect_uri']+'?'+urlencode({'code':code,'state':req['state'],'iss':s.base})}); return
+            self.finish_authorization(req['redirect_uri'],{'code':code,'state':req['state'],'iss':s.base}); return
         grant=p.get('grant_type')
         if grant not in ('authorization_code','refresh_token'): self.error('unsupported_grant_type'); return
         cid=p.get('client_id',''); cs=p.get('client_secret',''); basic=self.headers.get('Authorization','')
@@ -968,9 +1120,11 @@ class Handler(BaseHTTPRequestHandler):
             key=digest(p.get('refresh_token','')); rec=s.refresh.get(key)
             if not rec or rec['exp']<=time.monotonic() or rec['client_id']!=cid or p.get('resource',s.resource)!=s.resource or p.get('scope',SCOPE)!=SCOPE:
                 self.error('invalid_grant'); return
-            del s.refresh[key]
-            s.tokens.pop(rec['access_key'],None)
-            self.issue_token(cid,True,rec['exp']); return
+            store=getattr(s,'oauth_sessions',None)
+            saved=store.records.get(cid) if store is not None else None
+            remembered=bool(saved and saved['refresh']==key)
+            if remembered and saved['expires']<=time.time():self.error('invalid_grant');return
+            self.issue_token(cid,True,rec['exp'],remember=remembered,old_refresh=key,old_access=rec['access_key'],absolute_exp=saved['expires'] if remembered else None); return
         key=digest(p.get('code','')); rec=s.codes.get(key); verifier=p.get('code_verifier','')
         if not rec or rec[1]<=time.monotonic() or not re.fullmatch(r'[A-Za-z0-9._~-]{43,128}',verifier): self.error('invalid_grant'); return
         req=rec[0]
@@ -984,39 +1138,54 @@ class Handler(BaseHTTPRequestHandler):
             provider=redirect_provider(req['redirect_uri'])
             if provider is None or provider_for_client(s,cid)!=provider or s.paired_providers.get(provider,cid)!=cid: self.error('invalid_grant'); return
         del s.codes[key]
-        if hasattr(s,'paired_providers'):
-            # A fresh authorization supersedes only this client's old credentials.
-            with s.jobs_lock:
-                for k,v in list(s.tokens.items()):
-                    if v.get('client_id')==cid: s.tokens.pop(k,None)
-                for k,v in list(s.refresh.items()):
-                    if v.get('client_id')==cid: s.refresh.pop(k,None)
-        print('[AUTH] PKCE verified',flush=True); self.issue_token(cid,'refresh_token' in c['grants'])
-    def issue_token(self,cid,with_refresh,refresh_deadline=None):
-        s=self.server; now=time.monotonic(); token=secret(); key=digest(token)
-        grant_deadline=min(s.deadline,now+86400,refresh_deadline if refresh_deadline is not None else float('inf'))
-        ttl=max(1,int(min(1800,grant_deadline-now)))
-        if hasattr(s,'paired_providers'):
-            provider=provider_for_client(s,cid)
-            if provider is None or s.paired_providers.get(provider,cid)!=cid:
-                self.error('invalid_grant'); return
-            with s.jobs_lock:
-                if provider not in s.paired_providers:
-                    wid=default_workspace(s,cid)
-                    if wid in workspace_map(s) or len(workspace_map(s))>=MAX_WORKSPACES:
-                        self.error('server_error',500); return
-                    s.paired_providers[provider]=cid
-                    s.workspace_owners[wid]=cid
-                    workspace_map(s)[wid]={'id':wid,'name':{'chatgpt':'ChatGPT','claude':'Claude','gemini':'Gemini'}[provider],'provider':provider,'created':stamp()}
-                    # Never inherit a previous Full Access grant on new pairing.
-                    s.full_until=0;s.grant_epoch=getattr(s,'grant_epoch',0)+1
-                s.tokens[key]={'exp':now+ttl,'resource':s.resource,'scope':SCOPE,'client_id':cid}
+        print('[AUTH] PKCE verified',flush=True); self.issue_token(cid,'refresh_token' in c['grants'],remember=req.get('remember',False),pairing_full_access=req.get('full_access',False))
+    def issue_token(self,cid,with_refresh,refresh_deadline=None,remember=False,old_refresh=None,old_access=None,absolute_exp=None,pairing_full_access=False):
+        s=self.server; now=time.monotonic(); wall=int(time.time()); token=secret(); key=digest(token)
+        store=getattr(s,'oauth_sessions',None)
+        provider=provider_for_client(s,cid)
+        if hasattr(s,'paired_providers') and (provider is None or s.paired_providers.get(provider,cid)!=cid):
+            self.error('invalid_grant');return
+        remember=bool(remember and store is not None)
+        if remember:
+            absolute_exp=min(wall+REMEMBER_LIFETIME,absolute_exp if absolute_exp is not None else wall+REMEMBER_LIFETIME)
+            grant_deadline=now+absolute_exp-wall
         else:
+            grant_deadline=min(s.deadline,now+86400,refresh_deadline if refresh_deadline is not None else float('inf'))
+        if grant_deadline<=now:self.error('invalid_grant');return
+        ttl=max(1,int(min(1800,grant_deadline-now)))
+        refresh=secret() if with_refresh else None
+        refresh_key=digest(refresh) if refresh else None
+        with s.jobs_lock:
+            if hasattr(s,'paired_providers'):
+                try:ensure_provider_workspace(s,cid)
+                except ValueError:self.error('server_error',500);return
+            # Persist only digests and absolute expiry before returning a token.
+            if store is not None:
+                try:
+                    if remember:
+                        store.replace(cid,{'provider':provider,'access':key,'access_exp':wall+ttl,'refresh':refresh_key,'expires':absolute_exp if refresh else wall+ttl})
+                    elif cid in store.records:
+                        store.replace(cid)
+                except (OSError,ValueError):
+                    print('[AUTH] Could not persist OAuth authorization',flush=True);self.error('server_error',500);return
+            if old_refresh is not None:
+                s.refresh.pop(old_refresh,None);s.tokens.pop(old_access,None)
+            elif hasattr(s,'paired_providers'):
+                for mapping in (s.tokens,s.refresh):
+                    for k,v in list(mapping.items()):
+                        if v.get('client_id')==cid:mapping.pop(k,None)
             s.tokens[key]={'exp':now+ttl,'resource':s.resource,'scope':SCOPE,'client_id':cid}
+            if refresh_key:s.refresh[refresh_key]={'exp':grant_deadline,'client_id':cid,'access_key':key}
+            # Only a successfully exchanged, locally approved pairing code can activate this option.
+            # Never infer it from a refresh, restored token, or user-agent.
+            if pairing_full_access and old_refresh is None and hasattr(s,'paired_providers'):
+                s.access_duration=getattr(s,'access_duration',None)
+                s.full_until=min(s.deadline,float('inf') if s.access_duration is None else now+s.access_duration*60)
+                s.grant_epoch=getattr(s,'grant_epoch',0)+1
+        if pairing_full_access:audit(s,provider=provider,kind='security',status='full access',detail='Owner selected automatic command access at OAuth pairing')
         result={'access_token':token,'token_type':'Bearer','expires_in':ttl,'scope':SCOPE}
-        if with_refresh:
-            refresh=secret(); s.refresh[digest(refresh)]={'exp':grant_deadline,'client_id':cid,'access_key':key}; result['refresh_token']=refresh
-        print('[AUTH] Access token issued',flush=True); audit(s,provider=provider_for_client(s,cid),kind='auth',status='connected',detail='OAuth token issued'); self.send(200,result)
+        if refresh:result['refresh_token']=refresh
+        print('[AUTH] Access token issued',flush=True); audit(s,provider=provider,kind='auth',status='connected',detail='OAuth token issued'); self.send(200,result)
 
 DASHBOARD_HTML = r'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Free Device to MCP</title><link rel="icon" type="image/png" href="/icon.png"><link rel="stylesheet" href="/style.css"></head><body>
 <header><div class="brand"><img class="logo" src="/icon.png" alt="" width="32" height="32"><div><strong>Free Device to MCP</strong><small>Local device bridge · v0.3.3</small></div></div><div class="header-controls"><button id="session-settings" type="button" aria-expanded="false" aria-haspopup="dialog" aria-controls="session-editor">Settings</button><span id="status" class="pill" role="status">Connecting…</span></div></header>
@@ -1024,7 +1193,7 @@ DASHBOARD_HTML = r'''<!doctype html><html lang="en"><head><meta charset="utf-8">
 
 <dialog id="session-editor" class="panel session-editor tabbed-settings" aria-labelledby="settings-title"><div class="settings-content"><div class="settings-heading"><div><small class="eyebrow">DEVICE PREFERENCES</small><h2 id="settings-title">Settings</h2></div><button id="cancel-session" type="button" aria-label="Close settings">×</button></div><div class="settings-tabs" role="tablist" aria-label="Settings categories"><button type="button" role="tab" id="tab-general" aria-controls="settings-general" aria-selected="true" tabindex="0">General</button><button type="button" role="tab" id="tab-access" aria-controls="settings-access" aria-selected="false" tabindex="-1">Access</button><button type="button" role="tab" id="tab-files" aria-controls="settings-files" aria-selected="false" tabindex="-1">Files</button><button type="button" role="tab" id="tab-screen" aria-controls="settings-screen" aria-selected="false" tabindex="-1">Screen</button><button type="button" role="tab" id="tab-workspaces" aria-controls="settings-workspaces" aria-selected="false" tabindex="-1">Workspaces</button></div><div class="settings-tab-body"><div class="settings-tab-panel" id="settings-general" role="tabpanel" aria-labelledby="tab-general"><section class="settings-section"><h3>Appearance</h3><label for="theme">Theme</label><select id="theme"><option value="system">System</option><option value="light">Glass Light</option><option value="dark">Glass Dark</option></select></section><section class="settings-section" id="desktop-startup-section" hidden><h3>Startup</h3><div id="desktop-startup-slot"></div><p class="note">Start the bridge at sign-in. Full Access is never enabled automatically.</p></section><section class="settings-section"><h3>Private job history</h3><p class="note">Optional local results for the same paired client after restart. Up to 128 records, with a 7-day retention policy, including potentially sensitive output. No credentials or command replay. Disabled by default.</p><button id="history-toggle" type="button">Enable private history</button><p id="history-feedback" class="note" role="status"></p></section></div><div class="settings-tab-panel" id="settings-access" role="tabpanel" aria-labelledby="tab-access" hidden><section class="settings-section"><h3>Command access</h3><label for="full-choice">Full Access duration</label><select id="full-choice"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour (default)</option><option value="120">2 hours</option><option value="480">8 hours</option><option value="720">12 hours</option><option value="1440">24 hours</option><option value="never">No expiration (until revoked or stopped)</option><option value="custom">Custom duration</option></select><div id="full-custom" hidden><label for="full-minutes">Minutes (1–1440)</label><input id="full-minutes" type="number" min="1" max="1440" step="1" value="60"></div><button id="save-full" type="button">Save access duration</button><p class="note">Changes to active Full Access require confirmation. No expiration never bypasses OAuth or the bridge deadline. Restart returns to Need Review.</p><p id="full-feedback" class="note" role="status"></p></section><section class="settings-section"><h3>Bridge session</h3><label for="session-choice">Bridge session duration</label><select id="session-choice"><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="480">8 hours</option><option value="720">12 hours</option><option value="1440">24 hours</option><option value="never">No expiration (until stopped)</option><option value="custom">Custom duration</option></select><div id="session-custom" hidden><label for="session-minutes">Minutes from now (1–1440)</label><input id="session-minutes" type="number" min="1" max="1440" step="1" value="60"></div><button type="button" id="save-session">Apply bridge duration</button><p class="note">Changing the bridge duration returns access to Need Review. OAuth credentials retain their own expiry.</p><p id="session-feedback" class="note" role="status"></p></section></div><div class="settings-tab-panel" id="settings-files" role="tabpanel" aria-labelledby="tab-files" hidden><section class="settings-section"><h3>File preferences</h3><p class="note">New grants only. Set 0 minutes for no separate timer. Existing grants are unchanged.</p><label for="file-duration-pref">File permission minutes (0–1440)</label><input id="file-duration-pref" type="number" min="0" max="1440" step="1" value="60"><label for="file-size-pref">Maximum file size (1–100 MiB)</label><input id="file-size-pref" type="number" min="1" max="100" step="1" value="100"><button id="save-device-limits" type="button">Save file preferences</button><p id="device-limits-feedback" class="note" role="status"></p></section><section class="settings-section"><h3>Project folder access</h3><p class="note">Grant a specific folder once. The paired client can list and read supported files inside it for the chosen duration, without selecting every file. This is not a restriction on separately approved terminal commands.</p><label for="scope-root">Absolute project folder</label><input id="scope-root" type="text" placeholder="/home/user/Projects/example" maxlength="500"><label for="scope-workspace">Provider workspace</label><select id="scope-workspace"><option value="">Choose provider</option></select><p id="scope-limit-summary" class="note"></p><button id="scope-grant" type="button">Grant read access</button><p id="scope-feedback" role="status" class="note"></p><div id="scope-list"></div></section><section class="settings-section"><details><summary>Optional individual file or screenshot share</summary><p class="note">Share one locally selected file for up to ten minutes (256 KiB). Incoming provider attachments are not yet available.</p><label for="share-workspace">Share with</label><select id="share-workspace"><option value="">Choose provider</option></select><label for="share-input">Choose local file</label><input id="share-input" type="file"><button id="share-send" type="button">Share selected file</button><p id="share-feedback" role="status" class="note"></p><div id="share-list"></div></details></section></div><div class="settings-tab-panel" id="settings-screen" role="tabpanel" aria-labelledby="tab-screen" hidden><section class="settings-section"><h3>Screen preferences</h3><p class="note">New grants only. Set 0 minutes for no separate timer. Existing grants are unchanged.</p><label for="screen-duration-pref">Screen permission minutes (0–1440)</label><input id="screen-duration-pref" type="number" min="0" max="1440" step="1" value="10"><label for="screen-size-pref">Maximum screenshot size (1–10 MiB)</label><input id="screen-size-pref" type="number" min="1" max="10" step="1" value="5"><button id="save-screen-limits" type="button">Save screen preferences</button><p id="screen-limits-feedback" class="note" role="status"></p></section><section class="settings-section"><h3>Screen access</h3><p class="note">Allow the paired AI client to request actual screenshots of a selected display or all visible displays. Native Wayland app must stay open. Off by default; no periodic capture. Screen contents may include private data.</p><label for="screen-workspace">Provider workspace</label><select id="screen-workspace"><option value="">Choose provider</option></select><label for="screen-output">Display scope (blank = all displays)</label><input id="screen-output" type="text" placeholder="e.g. eDP-1" maxlength="64"><p id="screen-limit-summary" class="note"></p><button id="screen-grant" type="button">Allow screen access</button><button id="screen-revoke" type="button">Revoke screen access</button><p id="screen-feedback" role="status" class="note"></p></section></div><div class="settings-tab-panel" id="settings-workspaces" role="tabpanel" aria-labelledby="tab-workspaces" hidden><section class="settings-section"><h3>Device workspaces</h3><div id="workspace-list"></div><p class="note">Workspaces organize jobs; they do not isolate filesystem access.</p></section></div></div></div></dialog><div class="layout"><section class="panel permission-overview" aria-label="Device permissions"><div class="sectionhead"><h2>Device permissions</h2><button type="button" class="inline-settings" data-settings-tab="files">Manage</button></div><div class="permission-row"><span>File access</span><span id="home-file-status" class="tag">Off</span><button type="button" data-settings-tab="files">Files</button></div><div class="permission-row"><span>Screen access</span><span id="home-screen-status" class="tag">Off</span><button type="button" id="home-screen-revoke" hidden>Revoke</button><button type="button" data-settings-tab="screen">Screen</button></div></section><section class="panel providers" aria-labelledby="providers-title"><div class="sectionhead"><h2 id="providers-title">Providers</h2><button id="connect-more" aria-expanded="false" aria-controls="connection-setup">+ Connect</button></div>
 <div class="provider-list"><div class="provider"><span class="provider-icon chat-icon" aria-hidden="true">G</span><strong>ChatGPT</strong><span class="provider-status" id="chat-status" data-state="off" role="status"><span class="led"></span><span id="chat-label">Not connected</span></span></div><div class="provider"><span class="provider-icon claude-icon" aria-hidden="true">C</span><strong>Claude</strong><span class="provider-status" id="claude-status" data-state="off" role="status"><span class="led"></span><span id="claude-label">Not connected</span></span></div><div class="provider"><span class="provider-icon chat-icon" aria-hidden="true">✦</span><strong>Gemini</strong><span class="provider-status" id="gemini-status" data-state="off" role="status"><span class="led"></span><span id="gemini-label">Not connected</span></span></div></div>
-<div id="connection-setup" hidden><label for="client">Provider</label><select id="client"><option value="chatgpt">ChatGPT</option><option value="gemini">Gemini — experimental</option><option value="claude">Claude — experimental</option><option value="other">Other MCP client — coming later</option></select><p id="provider-unavailable" class="note" hidden>Provider compatibility has not been verified. No connection will be attempted.</p><div id="chat-setup"><label>Server URL</label><div class="field copy"><code id="url">—</code><button id="copyurl">Copy</button></div><label>Authentication</label><div class="field">OAuth · DCR · scope: probe</div><label>Shared pairing code</label><div class="field copy"><code id="pair">Hidden</code><button id="showpair">Show</button><button id="copypair">Copy</button></div><p class="note">Never share the pairing code. Enter it only on the matching HTTPS authorization page.</p><p class="note">All three providers use the same Server URL and port. Open <a id="provider-link" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">ChatGPT Plugins</a>, add a custom MCP server and complete OAuth pairing. Use the same local code for ChatGPT, Claude and Gemini. Each provider gets its own OAuth session and automatic workspace. Connect them without restarting. Stop revokes all sessions.</p></div><p class="notice">Never tunnel the dashboard port 8770. Use Stop in the desktop app to revoke the session.</p></div></section>
+<div id="remembered-connections"><p id="remember-info" class="note"></p><div id="forget-controls"></div></div><div id="connection-setup" hidden><label for="client">Provider</label><select id="client"><option value="chatgpt">ChatGPT</option><option value="gemini">Gemini — experimental</option><option value="claude">Claude — experimental</option><option value="other">Other MCP client — coming later</option></select><p id="provider-unavailable" class="note" hidden>Provider compatibility has not been verified. No connection will be attempted.</p><div id="chat-setup"><label>Server URL</label><div class="field copy"><code id="url">—</code><button id="copyurl">Copy</button></div><label>Authentication</label><div class="field">OAuth · DCR · scope: probe</div><label>Shared pairing code</label><div class="field copy"><code id="pair">Hidden</code><button id="showpair">Show</button><button id="copypair">Copy</button></div><p class="note">Never share the pairing code. Enter it only on the matching HTTPS authorization page.</p><p class="note">All three providers use the same Server URL and port. Open <a id="provider-link" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">ChatGPT Plugins</a>, add a custom MCP server and complete OAuth pairing. Use the same local code for ChatGPT, Claude and Gemini. Each provider gets its own OAuth session and automatic workspace. Connect them without restarting. Stop pauses access. Remembered OAuth connections resume on Start; use Disconnect to revoke a provider.</p></div><p class="notice">Never tunnel the dashboard port 8770. Use Stop in the desktop app to revoke the session.</p></div></section>
 <section class="panel activity-panel"><div class="sectionhead"><h2>Activity log</h2><span class="tag" id="live">LOCAL / LIVE</span></div><div id="provider-tabs" class="provider-tabs" role="group" aria-label="Filter activity by provider"><button type="button" data-provider="all" aria-pressed="true">All</button><button type="button" data-provider="chatgpt" aria-pressed="false" hidden>ChatGPT</button><button type="button" data-provider="claude" aria-pressed="false" hidden>Claude</button><button type="button" data-provider="gemini" aria-pressed="false" hidden>Gemini</button></div><div class="filters"><label for="filter">Show</label><select id="filter"><option value="all">All events</option><option value="execution">Commands</option><option value="auth">Authentication</option><option value="security">Denied requests</option></select><button id="export">Export JSON</button></div><div class="terminal"><div class="terminal-bar"><span class="terminal-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Local terminal</span><span class="terminal-meta">READ ONLY</span></div><div id="events" role="log" aria-live="polite" aria-label="Command activity" tabindex="0"><p class="note">Waiting for activity…</p></div></div><p class="note">Times use your browser's local timezone. Logs are held in memory; the last 200 events are available.</p></section></div><footer>LOCAL ONLY · NO ROOT · NO AI API · EXPERIMENTAL BUILD</footer></main><script src="/app.js" defer></script></body></html>'''
 DASHBOARD_CSS = r'''*{box-sizing:border-box}body{margin:0;background:#0c1118;color:#edf3f9;font:15px system-ui,sans-serif}header{display:flex;align-items:center;justify-content:space-between;padding:20px max(22px,calc((100vw - 1200px)/2));border-bottom:1px solid #26313e;background:#111923}.brand{display:flex;gap:12px;align-items:center}.logo{border:1px solid #40566a;border-radius:12px;width:46px;height:46px;display:grid;place-content:center;font:bold 28px monospace;color:#a6e4ff}.logo span{color:#5bddb0;position:absolute;transform:translate(23px,-4px)}.brand strong{font-size:20px;letter-spacing:2px}.brand small{display:block;color:#9bafc2;font-size:10px;letter-spacing:1.5px}.pill,.tag{border:1px solid #334759;border-radius:6px;padding:6px 10px;color:#b3c7da;font-size:12px}.pill.ok{color:#6ee7b7;border-color:#285c4d}main{max-width:1240px;margin:auto;padding:30px 22px}.eyebrow,footer{font:11px monospace;letter-spacing:1.4px;color:#93a8ba}h1{font-size:clamp(26px,4vw,40px);letter-spacing:-1.5px;margin:8px 0}p{color:#a7bacb;line-height:1.6;margin:8px 0 20px}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:25px 0}.stats article,.panel{border:1px solid #293747;background:#131d28;border-radius:12px;padding:20px;min-width:0}.stats small{font-size:11px;letter-spacing:1px;color:#a9bdcf}.stats h2{margin:7px 0 0;font-size:25px}.layout{display:grid;grid-template-columns:minmax(0,0.9fr) minmax(0,1.3fr);gap:14px}.sectionhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:20px}.sectionhead h2{font-size:18px;margin:0}label{display:block;color:#a9bdcf;font-size:12px;margin:12px 0 7px}.field,select{background:#0e1721;color:#e2edf5;border:1px solid #314455;border-radius:7px;padding:10px;width:100%;min-width:0}.copy{display:flex;gap:8px;align-items:center}.copy code{overflow-wrap:anywhere;flex:1;min-width:0}button{border:1px solid #3a5366;border-radius:6px;background:#1c3040;color:#e0f3ff;padding:7px 10px;cursor:pointer;font:inherit;font-size:12px}button:hover{background:#29475c}button:disabled{opacity:.4;cursor:default}.note{font-size:12px;color:#a3b7c8;margin:10px 0}.notice{border:1px solid #3d5264;background:#142433;border-radius:7px;padding:12px;font-size:12px;color:#c4d5e2;line-height:1.6}a{color:#9bd8ff}ol{padding-left:20px;color:#c6d4e0;font-size:13px;line-height:1.7}.filters{display:flex;align-items:center;gap:8px;margin-bottom:14px}.filters label{margin:0}.filters select{width:auto;flex:1}.event{border-top:1px solid #293747;padding:14px 0}.eventhead{display:flex;justify-content:space-between;gap:8px;align-items:center}.eventhead strong{font-size:14px}.time{color:#9eb0c1;font:11px monospace}.event .state{font:11px monospace;text-transform:uppercase;color:#b7cbda}.event .state.success,.event .state.connected{color:#6ee7b7}.event .state.failed,.event .state.denied{color:#fda4af}.event pre{background:#0b131c;border:1px solid #263645;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;font:12px/1.5 monospace;max-height:220px;overflow:auto;margin:8px 0}.details{font-size:12px;color:#a8bed1;margin-top:6px}footer{margin-top:25px}#events{max-height:690px;overflow:auto;padding-right:4px}@media(max-width:800px){.layout{grid-template-columns:1fr}.stats{grid-template-columns:1fr}.stats article{padding:14px}.sectionhead{flex-wrap:wrap}}'''
 DASHBOARD_JS = r'''const el=id=>document.getElementById(id);let data=null,visible=false;const txt=(id,v)=>el(id).textContent=v;
@@ -1083,8 +1252,8 @@ DASHBOARD_CSS += r"""
 """
 DASHBOARD_JS += r"""
 const previousRender=render;render=function(){previousRender();const full=data.access_mode==='full';txt('access-status',full?'Full Access':'Need Review');el('review-mode').setAttribute('aria-pressed',String(!full));el('full-mode').setAttribute('aria-pressed',String(full));el('full-mode').disabled=!data.connected||full;el('review-mode').disabled=!full;txt('access-detail',full?'Automatic execution enabled for new commands · '+(data.access_remaining===null?'No expiration.':Math.floor(data.access_remaining/60)+'m '+data.access_remaining%60+'s left.')+' Returning to review does not stop a command already running.':'New commands require local approval. Existing pending requests remain pending.');};
-let fullPreference=60,choiceKey='',choiceDone='',choiceBusy=false;
-try{const saved=JSON.parse(localStorage.getItem('fdmcp-full-duration')||'60');if(saved===null||Number.isInteger(saved)&&saved>=1&&saved<=1440)fullPreference=saved;}catch(_){}
+let fullPreference=null,choiceKey='',choiceDone='',choiceBusy=false;
+try{const saved=JSON.parse(localStorage.getItem('fdmcp-full-duration')||'null');if(saved===null||Number.isInteger(saved)&&saved>=1&&saved<=1440)fullPreference=saved;}catch(_){}
 const durationLabel=n=>n===null?'No expiration':n+' minutes';
 function validFullPreference(n){return n===null||Number.isInteger(n)&&n>=1&&n<=1440;}
 function syncAccessPreference(){txt('first-full-label','Full Access · '+durationLabel(fullPreference));txt('full-mode','Full Access · '+durationLabel(fullPreference));}
@@ -1135,8 +1304,22 @@ DASHBOARD_JS += r"""
 const connectButton=el('connect-more'), setupPanel=el('connection-setup'), providerPicker=el('client');
 connectButton.addEventListener('click',()=>{const opening=setupPanel.hidden;setupPanel.hidden=!opening;connectButton.setAttribute('aria-expanded',String(opening));connectButton.textContent=opening?'Close':'+ Connect';if(opening)providerPicker.focus();else{visible=false;if(data)render();}});
 providerPicker.addEventListener('change',()=>{const links={chatgpt:['https://chatgpt.com/plugins','ChatGPT Plugins'],claude:['https://claude.ai/','Claude — Customize → Connectors'],gemini:['https://gemini.google.com/devmode','Gemini Developer Mode (experimental)']};const selected=links[providerPicker.value];el('chat-setup').hidden=!selected;el('provider-unavailable').hidden=Boolean(selected);if(selected){const link=el('provider-link');link.href=selected[0];link.textContent=selected[1];}});
-function providerState(state){const connected=Boolean(state&&state.connected&&(state.remaining===null||state.remaining>0));for(const [provider,id] of [['chatgpt','chat'],['claude','claude'],['gemini','gemini']]){const on=connected&&(state.connected_providers||[state.connected_provider]).includes(provider);el(id+'-status').dataset.state=on?'on':'off';txt(id+'-label',on?'Connected':'Not connected');}el('auth').dataset.state=connected?'on':'off';const providers=state?.connected_providers||[];if(activityProvider!=='all'&&!providers.includes(activityProvider)){activityProvider='all';renderEvents();}for(const tab of el('provider-tabs').querySelectorAll('button')){tab.hidden=tab.dataset.provider!=='all'&&!providers.includes(tab.dataset.provider);tab.setAttribute('aria-pressed',String(tab.dataset.provider===activityProvider));}if(!state){txt('auth','Offline');el('full-mode').disabled=true;el('review-mode').disabled=true;}}
-const renderWithAccess=render;render=function(){renderWithAccess();providerState(data);};
+function providerState(state){const connected=Boolean(state&&state.connected&&(state.remaining===null||state.remaining>0));for(const [provider,id] of [['chatgpt','chat'],['claude','claude'],['gemini','gemini']]){const on=connected&&(state.connected_providers||[state.connected_provider]).includes(provider);el(id+'-status').dataset.state=on?'on':'off';txt(id+'-label',on?'Connected':(state?.remembered_providers||[]).includes(provider)?'Remembered · awaiting refresh':'Not connected');}el('auth').dataset.state=connected?'on':'off';const providers=state?.connected_providers||[];if(activityProvider!=='all'&&!providers.includes(activityProvider)){activityProvider='all';renderEvents();}for(const tab of el('provider-tabs').querySelectorAll('button')){tab.hidden=tab.dataset.provider!=='all'&&!providers.includes(tab.dataset.provider);tab.setAttribute('aria-pressed',String(tab.dataset.provider===activityProvider));}if(!state){txt('auth','Offline');el('full-mode').disabled=true;el('review-mode').disabled=true;}}
+const renderWithAccess=render;let forgetSig='';
+render=function(){renderWithAccess();providerState(data);
+ const providers=data.paired_providers||[];
+ txt('remember-info',data.remember_supported?'Remembered connections survive restart. Command permissions do not.':'Connections are temporary on this platform.');
+ const sig=JSON.stringify(providers);
+ if(sig!==forgetSig){forgetSig=sig;const root=el('forget-controls');root.replaceChildren();
+ for(const provider of providers){
+ const name={chatgpt:'ChatGPT',claude:'Claude',gemini:'Gemini'}[provider];if(!name)continue;
+ const b=node('button','','Disconnect '+name);b.type='button';
+ b.onclick=async()=>{if(!data||!confirm('Disconnect '+name+' and revoke its saved authorization?'))return;b.disabled=true;
+ try{const r=await fetch('/forget-provider',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({provider,confirm:'Disconnect provider'})});if(!r.ok)throw Error();await tick();}
+ catch(_){alert('Disconnect failed.');}finally{b.disabled=false;}};
+ root.append(b);
+ }}
+};
 const pollState=tick;tick=async function(){await pollState();providerState(data);};
 """
 
@@ -1162,7 +1345,7 @@ el('cancel-session').onclick=closeSessionEditor;
 saveFull.onclick=async()=>{const never=fullChoice.value==='never',custom=fullChoice.value==='custom',minutes=never?null:Number(custom?fullMinutes.value:fullChoice.value);
  if(!never&&((custom&&!fullMinutes.checkValidity())||!Number.isInteger(minutes)||minutes<1||minutes>1440)){txt('full-feedback','Choose a valid duration.');return;}
  saveFull.disabled=true;
- try{if(data&&data.access_mode==='full'&&!await changeAccess('full',minutes)){txt('full-feedback','Active access was not changed.');return;}storeFullPreference(minutes);loadFullChoice();if(data)render();txt('full-feedback',data&&data.access_mode==='full'?'Saved and active.':'Saved. Full Access still requires local confirmation.');}finally{saveFull.disabled=false;}
+ try{if(data&&data.access_mode==='full'){if(!await changeAccess('full',minutes)){txt('full-feedback','Active access was not changed.');return;}}else if(data){const r=await fetch('/access-preference',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({minutes})});if(!r.ok){txt('full-feedback','Preference was not changed.');return;}}storeFullPreference(minutes);loadFullChoice();if(data)render();txt('full-feedback',data&&data.access_mode==='full'?'Saved and active.':'Saved. Full Access still requires local confirmation.');}finally{saveFull.disabled=false;}
 };
 saveSession.onclick=async()=>{const never=sessionChoice.value==='never',custom=sessionChoice.value==='custom',minutes=Number(custom?sessionMinutes.value:sessionChoice.value);
  if(!data||(!never&&((custom&&!sessionMinutes.checkValidity())||!Number.isInteger(minutes)||minutes<1||minutes>1440))){txt('session-feedback','Choose a valid duration while the bridge is online.');return;}
@@ -1239,7 +1422,7 @@ def open_dashboard(port, app=False):
 class Dashboard(BaseHTTPRequestHandler):
     def do_POST(self):
         host='127.0.0.1:'+str(self.server.server_port); s=self.server.mcp
-        if self.path not in ('/decision','/access-mode','/session-duration','/cancel-command','/share-file','/revoke-share','/job-history','/grant-file-scope','/revoke-file-scope','/screen-grant','/screen-revoke','/screen-claim','/screen-result') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce):
+        if self.path not in ('/decision','/access-mode','/session-duration','/cancel-command','/share-file','/revoke-share','/job-history','/grant-file-scope','/revoke-file-scope','/screen-grant','/screen-revoke','/screen-claim','/screen-result','/forget-provider','/access-preference','/update-maintenance') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce):
             # Drain only a bounded, declared body before rejecting. Closing a
             # socket with unread data can reset the response on Windows.
             self.close_connection=True
@@ -1253,6 +1436,33 @@ class Dashboard(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if self.headers.get('Transfer-Encoding') or self.headers.get_content_type()!='application/json' or not 0<n<=(4*((SHARE_LIMIT+2)//3)+4096 if self.path=='/share-file' else 4*((MAX_SCREEN_BYTES+2)//3)+4096 if self.path=='/screen-result' else 4096): raise ValueError()
             a=json.loads(self.rfile.read(n))
+            if self.path=='/update-maintenance':
+                if not isinstance(a,dict) or set(a)!={'owner','enable'} or not isinstance(a['owner'],str) or not re.fullmatch(r'[0-9a-f]{32}',a['owner']) or type(a['enable']) is not bool:raise ValueError()
+                lock=getattr(s,'auth_lock',None)
+                if lock is None or not lock.acquire(timeout=1):raise ValueError()
+                try:
+                    now=time.monotonic()
+                    active=now<getattr(s,'maintenance_until',0)
+                    if active and getattr(s,'maintenance_owner',None)!=a['owner']:raise ValueError()
+                    if a['enable']:
+                        with s.jobs_lock:
+                            if any(j['status'] in ('queued','running','cancelling') or (j['status']=='awaiting approval' and j['expires']>now) for j in s.jobs.values()):raise ValueError()
+                            screen=screen_access(s).state(local=True)['job']
+                            if screen and screen['status'] in ('queued','capturing'):raise ValueError()
+                            s.maintenance_owner=a['owner'];s.maintenance_until=now+60
+                    else:
+                        s.maintenance_owner=None;s.maintenance_until=0
+                finally:lock.release()
+                self.send_response(204);self.end_headers();return
+            if self.path=='/access-preference':
+                if not isinstance(a,dict) or set(a)!={'minutes'} or (a['minutes'] is not None and (type(a['minutes']) is not int or not 1<=a['minutes']<=1440)):raise ValueError()
+                with s.jobs_lock:
+                    if full_access_active(s):raise ValueError('Change active access through the confirmation control')
+                    s.access_duration=a['minutes']
+                self.send_response(204);self.end_headers();return
+            if self.path=='/forget-provider':
+                if not isinstance(a,dict) or set(a)!={'provider','confirm'} or a['confirm']!='Disconnect provider':raise ValueError()
+                forget_provider(s,a['provider']);self.send_response(204);self.end_headers();return
             if self.path=='/screen-grant':
                 if not isinstance(a,dict) or not {'workspace_id','minutes','confirm'}<=set(a)<={'workspace_id','minutes','confirm','max_bytes','output'} or a['confirm']!='Allow screen capture': raise ValueError()
                 with s.jobs_lock:
@@ -1372,7 +1582,7 @@ class Dashboard(BaseHTTPRequestHandler):
             with s.jobs_lock:
                 jobs=[{k:(v[:2048] if k in ('stdout','stderr') else v) for k,v in j.items() if k!='expires'} for j in s.jobs.values() if j['status'] in ('queued','running','cancelling') or (j['status']=='awaiting approval' and j['expires']>now)]
             with s.jobs_lock: scopes=file_scopes(s).list(local=True)
-            data=json.dumps({'screen_access':screen_state(s,local=True),'file_scopes':scopes,'file_scopes_supported':file_scopes_supported(),'access_mode':'full' if full_access_active(s) else 'review','access_remaining':full_access_remaining(s,now),'access_duration':getattr(s,'access_duration',60),'session_duration':getattr(s,'session_duration',None if s.deadline==float('inf') else max(1,int((s.deadline-now+59)//60))),'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'connected_provider':active_provider(s),'connected_providers':connected_providers(s),'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events,'shares':shared_files(s,local=True),'workspaces':list_workspaces(s)['workspaces'],'history_enabled':getattr(s,'job_archive',None) is not None,'history_supported':os.name=='posix','history_error':bool(getattr(s,'history_error',False))}); typ='application/json'
+            data=json.dumps({'screen_access':screen_state(s,local=True),'file_scopes':scopes,'file_scopes_supported':file_scopes_supported(),'access_mode':'full' if full_access_active(s) else 'review','access_remaining':full_access_remaining(s,now),'access_duration':getattr(s,'access_duration',None),'session_duration':getattr(s,'session_duration',None if s.deadline==float('inf') else max(1,int((s.deadline-now+59)//60))),'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'connected_provider':active_provider(s),'connected_providers':connected_providers(s),'remembered_providers':remembered_providers(s),'paired_providers':list(getattr(s,'paired_providers',{})),'remember_supported':getattr(s,'oauth_sessions',None) is not None,'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events,'shares':shared_files(s,local=True),'workspaces':list_workspaces(s)['workspaces'],'history_enabled':getattr(s,'job_archive',None) is not None,'history_supported':os.name=='posix','history_error':bool(getattr(s,'history_error',False))}); typ='application/json'
         else: self.send_error(404); return
         raw=data.encode(); self.send_response(200); self.send_header('Content-Type',typ); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer'); self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"); self.end_headers(); self.wfile.write(raw)
 
@@ -1688,7 +1898,11 @@ if __name__=='__main__':
         except (OSError,ValueError) as e: raise SystemExit('Cannot load private OAuth registration store: '+str(e))
     pair=secrets.token_hex(16)
     with HTTPServer(('127.0.0.1',a.port),Handler) as s, HTTPServer(('127.0.0.1',a.dashboard_port),Dashboard) as ui:
-        s.base=base; s.resource=base+'/mcp'; s.pair_hash=digest(pair); s.local_pair=pair; s.pair_used=False; s.paired_providers={}; s.workspace_owners={}; s.clients=registry.clients.copy() if registry is not None else {}; s.client_registry=registry; s.pending={}; s.codes={}; s.tokens={}; s.refresh={}; s.timeout=.5; s.deadline=float('inf') if a.no_expiration else time.monotonic()+a.minutes*60; s.audit=deque(maxlen=200); s.audit_lock=threading.Lock(); s.audit_seq=0; s.completed=0; ui.mcp=s; s.jobs={}; s.jobs_lock=threading.Lock(); s.ui_nonce=secret(); s.full_until=0; s.access_duration=60; s.session_duration=None if a.no_expiration else a.minutes
+        s.base=base; s.resource=base+'/mcp'; s.pair_hash=digest(pair); s.local_pair=pair; s.pair_used=False; s.paired_providers={}; s.workspace_owners={}; s.clients=registry.clients.copy() if registry is not None else {}; s.client_registry=registry; s.pending={}; s.codes={}; s.tokens={}; s.refresh={}; s.timeout=.5; s.deadline=float('inf') if a.no_expiration else time.monotonic()+a.minutes*60; s.audit=deque(maxlen=200); s.audit_lock=threading.Lock(); s.audit_seq=0; s.completed=0; ui.mcp=s; s.jobs={}; s.jobs_lock=threading.Lock(); s.ui_nonce=secret(); s.full_until=0; s.access_duration=None; s.session_duration=None if a.no_expiration else a.minutes
+        s.auth_lock=threading.RLock();s.oauth_sessions=None
+        if registry is not None:
+            try:s.oauth_sessions=OAuthSessions(base);restore_oauth_sessions(s)
+            except (OSError,ValueError):raise SystemExit('Cannot load private OAuth session store; resolve local storage error before starting.')
         s.job_archive=None;s.archive_owners={};s.history_error=False
         try: s.job_archive=JobArchive.open_if_enabled(s.resource)
         except (OSError,ValueError):
@@ -1696,7 +1910,7 @@ if __name__=='__main__':
         audit(s,kind='auth',status='ready',detail='Local session started; waiting for pairing')
         worker=threading.Thread(target=ui.serve_forever,kwargs={'poll_interval':.2},daemon=True); worker.start()
         session_label='No expiration (stop manually)' if a.no_expiration else f'Expires in {a.minutes} minutes'
-        print(f'Free Device to MCP M03.3: {s.resource}\nLOCAL DASHBOARD: http://127.0.0.1:{a.dashboard_port}/\nPairing code available ONLY on the local dashboard.\n{session_label}. Ctrl+C revokes all tokens.',flush=True)
+        print(f'Free Device to MCP M03.3: {s.resource}\nLOCAL DASHBOARD: http://127.0.0.1:{a.dashboard_port}/\nPairing code available ONLY on the local dashboard.\n{session_label}. Ctrl+C pauses access; remembered OAuth sessions resume after restart.',flush=True)
         if a.app:
             print(open_dashboard(a.dashboard_port,app=True),flush=True)
         try:

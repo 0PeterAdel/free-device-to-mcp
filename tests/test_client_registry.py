@@ -115,6 +115,7 @@ class RegistryTests(unittest.TestCase):
         server.pair_used=False;server.pair_hash=m.digest('fixture-pair')
         server.deadline=time.monotonic()+60;server.audit_lock=threading.Lock()
         server.audit=deque();server.audit_seq=0;server.completed=0
+        server.jobs_lock=threading.Lock()
         thread=threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.05},daemon=True)
         thread.start();self.addCleanup(thread.join,2);self.addCleanup(server.shutdown)
         def req(method,path,body=None):
@@ -136,9 +137,24 @@ class RegistryTests(unittest.TestCase):
         from prototype.client_registry import redirect_provider
         self.assertIn({'chatgpt':'ChatGPT','claude':'Claude','gemini':'Gemini'}[redirect_provider(redirect)],page)
         nonce=next(iter(server.pending))
-        status,headers,_=req('POST','/approve',urlencode(dict(nonce=nonce,pair='fixture-pair')))
-        self.assertEqual(status,303)
-        code=parse_qs(urlsplit(headers['Location']).query)['code'][0]
+        status,headers,body=req('POST','/approve',urlencode(dict(nonce=nonce,pair='fixture-pair')))
+        if redirect_provider(redirect)=='gemini':
+            import html,re
+            self.assertEqual(status,200)
+            self.assertEqual(headers['Referrer-Policy'],'no-referrer')
+            self.assertEqual(headers['Cache-Control'],'no-store')
+            self.assertIn("form-action 'self'",headers['Content-Security-Policy'])
+            self.assertIn('http-equiv="refresh"',body)
+            target=html.unescape(re.search(r'id="oauth-continue" href="([^"]+)"',body).group(1))
+            self.assertNotIn('Location',headers)
+        else:
+            self.assertEqual(status,303)
+            target=headers['Location']
+        query=parse_qs(urlsplit(target).query)
+        self.assertEqual(query['state'],['fixture-state'])
+        self.assertEqual(query['iss'],[server.base])
+        self.assertEqual(target.split('?')[0],redirect)
+        code=query['code'][0]
         token=dict(grant_type='authorization_code',client_id=self.cid,client_secret='fixture-secret',
             code=code,redirect_uri=redirect,resource=server.resource,code_verifier=verifier)
         self.assertEqual(req('POST','/token',urlencode({**token,'code_verifier':'x'*43}))[0],400)

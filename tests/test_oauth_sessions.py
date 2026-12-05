@@ -1,0 +1,139 @@
+"""Remembered OAuth session lifecycle, synthetic credentials only."""
+import os
+import time
+import threading
+import unittest
+from collections import deque
+from tempfile import TemporaryDirectory
+from pathlib import Path
+from types import SimpleNamespace
+from prototype import free_device_to_mcp as m
+from prototype.oauth_sessions import OAuthSessions
+
+@unittest.skipUnless(os.name=='posix','owner-only POSIX store')
+class OAuthSessionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        self.origin='https://fixture.invalid'
+        self.cid='a'*43
+        self.other='b'*43
+
+    def state(self):
+        s=SimpleNamespace(base=self.origin,resource=self.origin+'/mcp',deadline=time.monotonic()+120,
+            clients={self.cid:{'redirect_uris':[m.REDIRECT],'grants':['authorization_code','refresh_token']},
+                     self.other:{'redirect_uris':['https://claude.ai/api/mcp/auth_callback'],'grants':['authorization_code','refresh_token']}},
+            tokens={},refresh={},pending={},codes={},paired_providers={},workspace_owners={},jobs={},
+            jobs_lock=threading.Lock(),auth_lock=threading.RLock(),audit_lock=threading.Lock(),audit=deque(),audit_seq=0,completed=0,full_until=0,
+            oauth_sessions=OAuthSessions(self.origin,self.root))
+        m.restore_oauth_sessions(s)
+        return s
+
+    def issue(self,s,cid,**kwargs):
+        response=[]
+        h=SimpleNamespace(server=s,send=lambda status,body:response.append((status,body)),error=lambda *args:self.fail(str(args)))
+        m.Handler.issue_token(h,cid,True,**kwargs)
+        self.assertEqual(response[0][0],200)
+        return response[0][1]
+
+    def test_restore_two_providers_without_full_access(self):
+        s=self.state()
+        first=self.issue(s,self.cid,remember=True)
+        second=self.issue(s,self.other,remember=True)
+        s.full_until=time.monotonic()+100
+        stored=s.oauth_sessions.path.read_text()
+        for token in (first['access_token'],first['refresh_token'],second['access_token'],second['refresh_token']):
+            self.assertNotIn(token,stored)
+        self.assertEqual(s.oauth_sessions.path.stat().st_mode&0o777,0o600)
+        fresh=self.state()
+        self.assertEqual(m.connected_providers(fresh),['chatgpt','claude'])
+        self.assertEqual(m.remembered_providers(fresh),['chatgpt','claude'])
+        self.assertTrue(m.principal_is_active(fresh,self.cid))
+        self.assertEqual(len(m.list_workspaces(fresh,self.cid)['workspaces']),1)
+        self.assertFalse(m.full_access_active(fresh))
+
+    def test_rotation_and_disconnect_survive_restart(self):
+        s=self.state()
+        old=self.issue(s,self.cid,remember=True)
+        old_key=m.digest(old['refresh_token']);old_access=m.digest(old['access_token'])
+        r=s.oauth_sessions.records[self.cid]
+        fresh=self.state()
+        new=self.issue(fresh,self.cid,remember=True,old_refresh=old_key,old_access=old_access,absolute_exp=r['expires'])
+        again=self.state()
+        self.assertNotIn(old_key,again.refresh)
+        self.assertNotIn(old_access,again.tokens)
+        self.assertIn(m.digest(new['refresh_token']),again.refresh)
+        self.assertEqual(again.oauth_sessions.records[self.cid]['expires'],r['expires'])
+        m.forget_provider(again,'chatgpt')
+        self.assertFalse(m.principal_is_active(again,self.cid))
+        self.assertEqual(self.state().tokens,{})
+        self.assertEqual(self.state().refresh,{})
+
+    def test_temporary_connection_not_restored(self):
+        s=self.state()
+        self.issue(s,self.cid,remember=False)
+        self.assertEqual(self.state().tokens,{})
+
+    def test_origin_and_permissions(self):
+        s=self.state();self.issue(s,self.cid,remember=True)
+        self.assertEqual(OAuthSessions('https://other.invalid',self.root).records,{})
+        s.oauth_sessions.path.chmod(0o644)
+        with self.assertRaises(ValueError):self.state()
+
+    def test_remember_checkbox_is_explicit(self):
+        self.assertIn('name="remember"',m.pairing_page('fixture','chatgpt',True))
+        self.assertNotIn('name="remember"',m.pairing_page('fixture','chatgpt',False))
+
+
+    def test_real_http_refresh_after_restart_and_revoke(self):
+        import http.client
+        import json
+        from http.server import HTTPServer
+        from urllib.parse import urlencode
+        s=self.state()
+        old=self.issue(s,self.cid,remember=True)
+        def open_server():
+            state=self.state()
+            server=HTTPServer(('127.0.0.1',0),m.Handler)
+            server.__dict__.update(state.__dict__)
+            thread=threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.01},daemon=True)
+            thread.start()
+            return server,thread
+        def request(server,path,data,token=None,form=False):
+            conn=http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=5)
+            headers={'Content-Type':'application/x-www-form-urlencoded' if form else 'application/json'}
+            if token:headers['Authorization']='Bearer '+token
+            try:
+                conn.request('POST',path,urlencode(data) if form else json.dumps(data),headers)
+                res=conn.getresponse();return res.status,json.loads(res.read())
+            finally:conn.close()
+        def call(server,token):
+            return request(server,'/mcp',{'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'list_workspaces','arguments':{}}},token)
+        server,thread=open_server()
+        try:
+            server.clients[self.cid].update(method='none',secret=None)
+            self.assertEqual(call(server,old['access_token'])[0],200)
+            payload={'grant_type':'refresh_token','client_id':self.cid,'refresh_token':old['refresh_token']}
+            status,new=request(server,'/token',payload,form=True)
+            self.assertEqual(status,200,new)
+            self.assertEqual(request(server,'/token',payload,form=True)[0],400)
+            self.assertEqual(call(server,old['access_token'])[0],401)
+        finally:server.shutdown();thread.join(2);server.server_close()
+        server,thread=open_server()
+        try:
+            self.assertEqual(call(server,new['access_token'])[0],200)
+            m.forget_provider(server,'chatgpt')
+            self.assertEqual(call(server,new['access_token'])[0],401)
+        finally:server.shutdown();thread.join(2);server.server_close()
+        self.assertFalse(self.state().tokens)
+
+    def test_pairing_consent_grants_access_without_extra_dialog(self):
+        s=self.state()
+        self.assertFalse(m.full_access_active(s))
+        self.issue(s,self.cid,remember=True,pairing_full_access=True)
+        self.assertTrue(m.full_access_active(s))
+        self.assertIsNone(s.access_duration)
+        self.assertFalse(m.full_access_active(self.state()))
+        page=m.pairing_page('fixture','chatgpt',True,True)
+        self.assertIn('name="full_access" value="1" checked',page)
+        self.assertIn('without per-command review',page)

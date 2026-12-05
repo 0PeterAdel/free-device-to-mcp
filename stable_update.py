@@ -7,6 +7,7 @@ import http.client
 import json
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import time
 
@@ -97,6 +98,22 @@ def dashboard_state():
         conn.close()
 
 
+def maintenance(owner,enable):
+    """Reserve an idle bridge before stopping it; never send the nonce remotely."""
+    state=dashboard_state()
+    nonce=state.get("nonce")
+    if not isinstance(nonce,str) or not nonce:raise UpdateError("Local maintenance authorization unavailable.")
+    conn=http.client.HTTPConnection("127.0.0.1",8770,timeout=3)
+    try:
+        conn.request("POST","/update-maintenance",json.dumps({"owner":owner,"enable":enable}),
+                     {"Content-Type":"application/json","Origin":"http://127.0.0.1:8770","X-Local-Nonce":nonce})
+        res=conn.getresponse();res.read(4096)
+        if res.status!=204:raise UpdateError("Bridge is busy or does not support safe updates. Finish outstanding work and retry.")
+    except (OSError,http.client.HTTPException) as exc:
+        raise UpdateError("Could not reserve the bridge for update.") from exc
+    finally:conn.close()
+
+
 def wait_healthy(seconds=25):
     until=time.monotonic()+seconds
     while time.monotonic()<until:
@@ -133,10 +150,14 @@ def apply(root,current,target):
         raise UpdateError("Finish or cancel pending and running commands before updating.")
     stopped=False
     moved=False
+    owner=secrets.token_hex(16)
+    reserved=False
     try:
         if online:
-            stopped=True
+            maintenance(owner,True)
+            reserved=True
             service(root,"stop")
+            stopped=True
         if checkout(root)!=current: raise UpdateError("Checkout changed before update.")
         git(root,"merge","--ff-only","--no-edit",target)
         moved=True
@@ -154,9 +175,12 @@ def apply(root,current,target):
                 if online: service(root,"stop")
                 git(root,"reset","--keep",current)
                 if checkout(root)!=current: raise UpdateError("Previous revision could not be restored.")
-            if online and stopped:
-                service(root,"start")
-                wait_healthy()
+            if online and reserved:
+                if stopped or not service_state(root):
+                    service(root,"start")
+                    wait_healthy()
+                else:
+                    maintenance(owner,False)
         except UpdateError as restore:
             raise UpdateError("Update failed and recovery requires manual attention: "+str(restore)) from exc
         raise UpdateError(str(exc)+" Previous revision retained or restored.") from exc

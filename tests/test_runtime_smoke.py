@@ -58,6 +58,32 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(raw)
 
+    def test_local_maintenance_blocks_new_calls_and_releases(self):
+        s=self.s;s.auth_lock=threading.RLock();s.ui_nonce="fixture"
+        ui=HTTPServer(("127.0.0.1",0),m.Dashboard);ui.mcp=s
+        worker=threading.Thread(target=ui.serve_forever,kwargs={"poll_interval":.05},daemon=True);worker.start()
+        self.addCleanup(ui.server_close);self.addCleanup(worker.join,2);self.addCleanup(ui.shutdown)
+        owner="a"*32
+        def reserve(enable,nonce="fixture",identity=owner):
+            conn=http.client.HTTPConnection("127.0.0.1",ui.server_port,timeout=5)
+            try:
+                conn.request("POST","/update-maintenance",json.dumps({"owner":identity,"enable":enable}),{"Content-Type":"application/json","Origin":"http://127.0.0.1:"+str(ui.server_port),"X-Local-Nonce":nonce})
+                res=conn.getresponse();res.read();return res.status
+            finally:conn.close()
+        self.assertEqual(reserve(True,nonce="wrong"),403)
+        s.jobs["busy"]={"status":"running"}
+        self.assertEqual(reserve(True),409)
+        s.jobs.clear()
+        self.assertEqual(reserve(True),204)
+        self.assertEqual(reserve(False,identity="b"*32),409)
+        token=m.secret();s.tokens[m.digest(token)]={"exp":time.monotonic()+30,"resource":s.resource,"scope":m.SCOPE}
+        body={"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run_probe","arguments":{}}}
+        headers={"Authorization":"Bearer "+token}
+        self.assertEqual(self.request("POST","/mcp",body,headers)[0],503)
+        self.assertEqual(s.completed,0)
+        self.assertEqual(reserve(False),204)
+        self.assertEqual(self.request("POST","/mcp",body,headers)[0],200)
+
     def test_initialize_icon_version(self):
         new = self.rpc("initialize", {"protocolVersion":"2025-11-25"})["result"]
         self.assertEqual(new["serverInfo"]["version"], "0.3.3")
@@ -76,6 +102,61 @@ class RuntimeSmokeTests(unittest.TestCase):
         finally:conn.close()
         status,_=self.request('HEAD','/mcp',headers={'Origin':'https://foreign.invalid'})
         self.assertEqual(status,403)
+
+    def test_google_discovery_requires_auth_before_body_parsing(self):
+        conn=http.client.HTTPConnection('127.0.0.1',self.s.server_port,timeout=5)
+        try:
+            conn.request('POST','/mcp',b'',{'User-Agent':'Google'})
+            r=conn.getresponse()
+            self.assertEqual(r.status,401)
+            self.assertIn('/.well-known/oauth-protected-resource/mcp',r.getheader('WWW-Authenticate'))
+            self.assertEqual(r.read(),b'')
+        finally:conn.close()
+        for method in ('GET','HEAD'):
+            self.assertEqual(self.request(method,'/mcp',headers={'User-Agent':'Google'})[0],401)
+        status,_=self.request('POST','/mcp',{'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'run_probe','arguments':{}}},{'User-Agent':'Google'})
+        self.assertEqual(status,401)
+        self.assertEqual(self.s.completed,0)
+        token=m.secret()
+        self.s.tokens[m.digest(token)]={'exp':time.monotonic()+30,'resource':self.s.resource,'scope':m.SCOPE}
+        self.assertIn('result',self.rpc('initialize',{'protocolVersion':'2025-11-25'},{'User-Agent':'Google','Authorization':'Bearer '+token}))
+        self.assertEqual(self.request('POST','/mcp',{'jsonrpc':'2.0','id':1,'method':'initialize'},{'User-Agent':'Google','Origin':'https://foreign.invalid'})[0],403)
+
+    def test_authenticated_google_chunked_initialize_and_discovery(self):
+        token=m.secret()
+        self.s.tokens[m.digest(token)]={'exp':time.monotonic()+30,'resource':self.s.resource,'scope':m.SCOPE}
+        headers={'User-Agent':'Google','Authorization':'Bearer '+token,'Content-Type':'application/json; charset=utf-8'}
+        for method,params,expected in [('initialize',{'protocolVersion':'2025-11-25'},200),('notifications/initialized',{},202),('tools/list',{},200)]:
+            msg={'jsonrpc':'2.0','method':method,'params':params}
+            if not method.startswith('notifications/'):msg['id']=1
+            raw=json.dumps(msg).encode()
+            conn=http.client.HTTPConnection('127.0.0.1',self.s.server_port,timeout=5)
+            try:
+                conn.request('POST','/mcp',[raw[:7],raw[7:]],headers,encode_chunked=True)
+                res=conn.getresponse();body=res.read()
+                self.assertEqual(res.status,expected)
+                if expected==200:self.assertIn('result',json.loads(body))
+            finally:conn.close()
+
+    def test_chunked_transport_rejects_ambiguous_and_malformed_framing(self):
+        token=m.secret()
+        self.s.tokens[m.digest(token)]={'exp':time.monotonic()+30,'resource':self.s.resource,'scope':m.SCOPE}
+        base={'Authorization':'Bearer '+token,'Content-Type':'application/json','Transfer-Encoding':'chunked'}
+        cases=[('/mcp',b'0\r\n\r\n',{}),('/mcp',b'4001\r\n',{}),
+               ('/mcp',b'1\r\nx!!0\r\n\r\n',{}),
+               ('/mcp',b'1\r\nx\r\n0\r\n\r\n',{'Content-Length':'11'}),
+               ('/mcp',b'1\r\nx\r\n0\r\n\r\n',{'Transfer-Encoding':'gzip, chunked'}),
+               ('/register',b'2\r\n{}\r\n0\r\n\r\n',{}),
+               ('/mcp',b'1\r\nx\r\n'*129+b'0\r\n\r\n',{})]
+        for path,body,extra in cases:
+            with self.subTest(path=path,extra=extra):
+                conn=http.client.HTTPConnection('127.0.0.1',self.s.server_port,timeout=5)
+                try:
+                    conn.request('POST',path,body,{**base,**extra})
+                    res=conn.getresponse();res.read()
+                    self.assertEqual(res.status,400)
+                finally:conn.close()
+        self.assertEqual(self.s.completed,0)
 
     def test_public_icon(self):
         status, data = self.request("GET", "/icon.png")

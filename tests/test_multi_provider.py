@@ -111,9 +111,17 @@ class MultiProviderHTTPTests(unittest.TestCase):
             query={'client_id':cid,'redirect_uri':redirect,'response_type':'code','resource':server.resource,'scope':m.SCOPE,'code_challenge_method':'S256','code_challenge':m.challenge(verifier),'state':'fixture'}
             self.assertEqual(req('GET','/authorize?'+urlencode(query))[0],200)
             nonce=next(reversed(server.pending))
-            status,headers,_=req('POST','/approve',{'nonce':nonce,'pair':'shared-fixture-code'},form=True)
-            self.assertEqual(status,303)
-            code=parse_qs(urlsplit(headers['Location']).query)['code'][0]
+            status,headers,body=req('POST','/approve',{'nonce':nonce,'pair':'shared-fixture-code'},form=True)
+            if m.redirect_provider(redirect)=='gemini':
+                import html,re
+                self.assertEqual(status,200)
+                self.assertEqual(headers['Referrer-Policy'],'no-referrer')
+                target=html.unescape(re.search(r'id="oauth-continue" href="([^"]+)"',body).group(1))
+            else:
+                self.assertEqual(status,303)
+                target=headers['Location']
+            self.assertEqual(target.split('?')[0],redirect)
+            code=parse_qs(urlsplit(target).query)['code'][0]
             self.assertEqual(req('POST','/approve',{'nonce':nonce,'pair':'shared-fixture-code'},form=True)[0],403)
             token_payload={'grant_type':'authorization_code','client_id':cid,'redirect_uri':redirect,'resource':server.resource,'code':code,'code_verifier':verifier}
             status,_,body=req('POST','/token',token_payload,form=True)
