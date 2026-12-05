@@ -174,3 +174,10 @@ class SessionTests(unittest.TestCase):
         self.state.full_until=float('inf')
         self.assertGreater(m.full_access_remaining(self.state),25)
         self.assertLessEqual(m.full_access_remaining(self.state),30)
+
+
+class OptionalScreenLauncherTests(unittest.TestCase):
+    def test_helper_is_explicit_and_fixed(self):
+        import sys
+        self.assertIsNone(start.screen_helper_arguments(False))
+        self.assertEqual(start.screen_helper_arguments(True),[sys.executable,str(start.ROOT/'portable_screen.py')])
