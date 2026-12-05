@@ -2,6 +2,10 @@
 
 Start FreeMCP with `freemcp run`, open the desktop app with `freemcp app`, and expand **Connect**. Copy the server URL ending in `/mcp`. Keep Need Review enabled for your first test. The ChatGPT instructions follow maintainer-supplied screenshots. Provider menus may vary.
 
+## One URL, three providers
+
+All supported connection flows use the same ngrok HTTPS origin, `/mcp` path, and local port 8769. No extra ngrok endpoint or API key is needed. The dashboard stays private on port 8770. Choose the provider in Connect to see its setup link. One provider is paired per running bridge session. To switch, use Stop and Start in FreeMCP, then authorize with the fresh local code. Do not reuse the old code or assume permissions transfer.
+
 ## ChatGPT normal chat — experimental verified flow
 
 ![Animated walkthrough: copy the FreeMCP Server URL and connect ChatGPT](images/chatgpt-setup.gif)
@@ -13,6 +17,16 @@ Start FreeMCP with `freemcp run`, open the desktop app with `freemcp app`, and e
 5. Select the connection in chat. Ask for `run_probe`, then verify its marker with `verify_probe`. Compare the result with local activity.
 
 This flow was verified on the maintainer's account. ChatGPT Free is not verified. Plan and plugin availability vary.
+
+## Claude Web — experimental
+
+1. Open FreeMCP → Connect, choose Claude and copy the same Server URL.
+2. In [Claude](https://claude.ai/), open Customize → Connectors → Add → Custom → Web (menu names may vary).
+3. Name it FreeMCP and paste the complete HTTPS MCP URL. Choose OAuth and **Register automatically (DCR)**, not No sign-in or the published-identity option (CIMD is not supported by this bridge).
+4. Open the authorization page, verify the origin and that it identifies Claude, then enter your fresh local pairing code.
+5. Enable the connector in a chat and test a read-only diagnostic first. Keep Need Review enabled.
+
+The exact documented callback `https://claude.ai/api/mcp/auth_callback` is accepted. OAuth registration, PKCE, exact redirect matching, resource binding and local approval remain mandatory. Real Claude Web authorization and tool execution are not yet validated. Free-tier custom connectors are subject to Claude's eligibility and limits. [Official connector guide](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 
 ## Gemini Web — experimental
 
@@ -36,4 +50,4 @@ General commands return a job ID immediately. Poll status rather than repeating 
 
 ## Other clients
 
-Claude and other MCP clients are not currently supported by the callback allowlist. Do not bypass authentication to obtain compatibility. Provider icon metadata is advertised but actual rendering is not verified. Public plugin directory publication is not implemented.
+Other MCP clients are not currently supported by the callback allowlist. Do not bypass authentication to obtain compatibility. Provider icon metadata is advertised but actual rendering is not verified. Public plugin directory publication is not implemented.

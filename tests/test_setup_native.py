@@ -38,6 +38,8 @@ class SetupTests(unittest.TestCase):
             setup_local.open_setup_page(setup_local.TOKEN_PAGE)
             browser.assert_called_once_with("https://dashboard.ngrok.com/get-started/your-authtoken", new=2)
         self.assertEqual(navigation_target("https://gemini.google.com/devmode"), "external")
+        self.assertEqual(navigation_target("https://claude.ai/"), "external")
+        self.assertEqual(navigation_target("https://claude.ai.evil.invalid/"), "block")
         self.assertEqual(navigation_target("https://gemini.google.com.evil.invalid/devmode"), "block")
 
 

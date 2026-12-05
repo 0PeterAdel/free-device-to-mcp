@@ -10,13 +10,21 @@ import tempfile
 MAX_BYTES = 65536
 
 
+def redirect_provider(uri):
+    """Identify the provider only from a documented, exact OAuth callback."""
+    if not isinstance(uri, str):
+        return None
+    if uri == 'https://chatgpt.com/connector_platform_oauth_redirect' or re.fullmatch(r'https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]{1,160}', uri):
+        return 'chatgpt'
+    if uri == 'https://claude.ai/api/mcp/auth_callback':
+        return 'claude'
+    if re.fullmatch(r'https://oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com/[ra]/[A-Za-z0-9_-]{1,240}', uri):
+        return 'gemini'
+    return None
+
+
 def allowed_redirect(uri):
-    """Only documented provider callback hosts and bounded exact paths."""
-    return isinstance(uri, str) and (
-        uri == 'https://chatgpt.com/connector_platform_oauth_redirect'
-        or re.fullmatch(r'https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]{1,160}', uri) is not None
-        or re.fullmatch(r'https://oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com/[ra]/[A-Za-z0-9_-]{1,240}', uri) is not None
-    )
+    return redirect_provider(uri) is not None
 
 
 def _valid_record(cid, record):
