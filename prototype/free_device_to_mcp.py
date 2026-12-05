@@ -879,15 +879,30 @@ class Handler(BaseHTTPRequestHandler):
     def send(self,status,obj=None,headers=None,page=False):
         data=b'' if obj is None else (obj.encode() if page else json.dumps(obj).encode())
         self.send_response(status)
-        self.send_header('Cache-Control','no-store'); self.send_header('Referrer-Policy','strict-origin' if page else 'no-referrer'); self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Cache-Control','no-store'); self.send_header('Referrer-Policy','no-referrer' if (headers or {}).get('Referrer-Policy')=='no-referrer' else 'strict-origin' if page else 'no-referrer'); self.send_header('X-Content-Type-Options','nosniff')
         policy="default-src 'none'; form-action 'self' https://chatgpt.com https://claude.ai https://oauth-redirect.googleusercontent.com https://oauth-redirect-test.googleusercontent.com https://oauth-redirect-sandbox.googleusercontent.com; frame-ancestors 'none'; base-uri 'none'"
         if page: policy+="; style-src 'self'; img-src 'self'"
         self.send_header('Content-Security-Policy',policy)
         if data: self.send_header('Content-Type','text/html; charset=utf-8' if page else 'application/json')
-        for k,v in (headers or {}).items(): self.send_header(k,v)
+        for k,v in (headers or {}).items():
+            if k!='Referrer-Policy':self.send_header(k,v)
         self.send_header('Content-Length',str(len(data))); self.end_headers()
         if data and self.command!='HEAD': self.wfile.write(data)
     def error(self,code='invalid_request',status=400): self.send(status,{'error':code})
+    def finish_authorization(self,redirect,params):
+        # Only previously validated, exactly registered redirect URIs reach here.
+        if not allowed_redirect(redirect):
+            self.error('invalid_request');return
+        target=redirect+'?'+urlencode(params)
+        if redirect_provider(redirect)!='gemini':
+            self.send(303,headers={'Location':target});return
+        # Google's relay can redirect again to gemini.google.com. A new
+        # document navigation avoids carrying form-action across that chain.
+        # Keep the restrictive CSP and never include external scripts/assets.
+        safe=html.escape(target,quote=True)
+        page='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url='+safe+'"><title>Return to Gemini</title></head><body><main><h1>Return to Gemini</h1><p>Continue to Google to finish account linking.</p><a id="oauth-continue" href="'+safe+'" rel="noreferrer">Continue to Gemini</a></main></body></html>'
+        self.send(200,page,headers={'Referrer-Policy':'no-referrer'},page=True)
+        print('[AUTH] Google callback continuation document sent',flush=True)
     def read_chunked_mcp(self):
         # Google sends HTTP/1.1 chunked JSON through the tunnel. Bound both
         # decoded bytes and framing, and reject ambiguous length headers.
@@ -1001,7 +1016,7 @@ class Handler(BaseHTTPRequestHandler):
         failed=[k for k,v in checks.items() if not v]
         if failed:
             print('[AUTH] Authorization rejected: fields='+','.join(failed),flush=True)
-            self.send(303,headers={'Location':redirect+'?'+urlencode({'error':'invalid_request','state':p.get('state',''),'iss':s.base})}); return
+            self.finish_authorization(redirect,{'error':'invalid_request','state':p.get('state',''),'iss':s.base}); return
         s.pending={k:v for k,v in s.pending.items() if v[1]>time.monotonic()}
         if len(s.pending)>=32 or not pairing_available(s,redirect_provider(redirect),p.get('client_id')):
             print('[AUTH] Authorization rejected: pairing already used or pending limit',flush=True); self.error('access_denied',403); return
@@ -1080,11 +1095,11 @@ class Handler(BaseHTTPRequestHandler):
             if not hmac.compare_digest(digest(p.get('pair','').strip()),s.pair_hash):
                 s.pair_failures=getattr(s,'pair_failures',0)+1
                 print('[AUTH] Approval rejected: incorrect pairing code',flush=True)
-                req=item[0]; self.send(303,headers={'Location':req['redirect_uri']+'?'+urlencode({'error':'access_denied','state':req['state'],'iss':s.base})}); return
+                req=item[0]; self.finish_authorization(req['redirect_uri'],{'error':'access_denied','state':req['state'],'iss':s.base}); return
             if not hasattr(s,'paired_providers'): s.pair_used=True
             req={**item[0],'remember':p.get('remember')=='1' and getattr(s,'oauth_sessions',None) is not None,'full_access':p.get('full_access')=='1' and hasattr(s,'paired_providers')}; code=secret(); s.codes[digest(code)]=(req,time.monotonic()+120)
             print('[AUTH] Local pairing approved; authorization code issued',flush=True); audit(s,provider=redirect_provider(req['redirect_uri']),kind='auth',status='approved',detail='Local pairing approved')
-            self.send(303,headers={'Location':req['redirect_uri']+'?'+urlencode({'code':code,'state':req['state'],'iss':s.base})}); return
+            self.finish_authorization(req['redirect_uri'],{'code':code,'state':req['state'],'iss':s.base}); return
         grant=p.get('grant_type')
         if grant not in ('authorization_code','refresh_token'): self.error('unsupported_grant_type'); return
         cid=p.get('client_id',''); cs=p.get('client_secret',''); basic=self.headers.get('Authorization','')
