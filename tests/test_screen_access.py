@@ -107,3 +107,77 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(self.s.state(self.client)['grant']['remaining_seconds'],5)
         self.now=105
         self.assertIsNone(self.s.state(self.client)['grant'])
+
+    def test_region_grant_and_heartbeat_are_exact_and_bounded(self):
+        self.s.claim(self.client)
+        for bad in (1,'true',None):
+            with self.assertRaises(ValueError):
+                self.s.allow(self.client,self.workspace,10,1000,region=bad)
+        with self.assertRaises(ValueError):
+            self.s.allow(self.client,self.workspace,10,1000,output='eDP-1',region=True)
+        self.s.allow(self.client,self.workspace,10,1000,region=True)
+        sid=self.request()
+        self.assertFalse(self.s.keepalive(self.client,sid))
+        claim=self.s.claim(self.client)
+        self.assertTrue(claim['region'])
+        for _ in range(4):
+            self.now+=6
+            self.assertFalse(self.s.keepalive('other',sid))
+            self.assertFalse(self.s.keepalive(self.client,'other-id'))
+            self.assertTrue(self.s.keepalive(self.client,sid))
+        self.assertTrue(self.s.state(self.client)['grant']['region'])
+        self.now+=6
+        self.assertFalse(self.s.keepalive(self.client,sid))
+        with self.assertRaises(ValueError):self.s.complete(self.client,sid,self.image)
+
+    def test_region_revoke_during_picker(self):
+        self.s.claim(self.client)
+        self.s.allow(self.client,self.workspace,10,1000,region=True)
+        sid=self.request();self.s.claim(self.client)
+        self.assertTrue(self.s.keepalive(self.client,sid))
+        self.s.revoke()
+        self.assertFalse(self.s.keepalive(self.client,sid))
+        with self.assertRaises(ValueError):self.s.complete(self.client,sid,self.image)
+
+    def test_native_region_uses_local_geometry_and_exact_heartbeat(self):
+        calls=[]
+        def request(method,path,body=None,nonce=None):
+            calls.append((path,body))
+            if path=='/screen-helper':return {'nonce':'fixture'}
+            if path=='/screen-claim':
+                if body=={}:return {'job':{'id':'fixture-id','region':True,'max_bytes':5*1024*1024}}
+                self.assertEqual(body,{'id':'fixture-id'})
+                return {'active':True}
+            self.assertEqual(body,{'id':'fixture-id','data':self.image})
+            return {}
+        def pick(active):
+            self.assertTrue(active())
+            return '-300,20 640x480'
+        with patch.object(native_screen,'available',return_value=True),patch.object(native_screen,'local_request',side_effect=request),patch.object(native_screen,'pick_region',side_effect=pick),patch.object(native_screen,'capture_jpeg',return_value=self.image) as capture:
+            native_screen.step(lambda:True,lambda:True)
+            self.assertEqual(capture.call_args.kwargs['geometry'],'-300,20 640x480')
+            self.assertNotIn('output',capture.call_args.kwargs)
+        self.assertIn(('/screen-claim',{'id':'fixture-id'}),calls)
+
+    def test_native_region_cancel_or_revoked_never_captures_full_display(self):
+        for revoked in (False,True):
+            with self.subTest(revoked=revoked):
+                def request(method,path,body=None,nonce=None):
+                    if path=='/screen-helper':return {'nonce':'fixture'}
+                    if path=='/screen-claim':
+                        if body=={}:return {'job':{'id':'fixture-id','region':True}}
+                        return {'active':not revoked}
+                    self.assertEqual(body,{'id':'fixture-id','data':None})
+                    return {}
+                def pick(active):
+                    if revoked:self.assertFalse(active())
+                    else:self.assertTrue(active())
+                    raise ValueError('Selection cancelled')
+                with patch.object(native_screen,'available',return_value=True),patch.object(native_screen,'local_request',side_effect=request),patch.object(native_screen,'pick_region',side_effect=pick),patch.object(native_screen,'capture_jpeg') as capture:
+                    native_screen.step(lambda:True,lambda:True)
+                    capture.assert_not_called()
+
+    def test_region_geometry_rejects_options_and_invalid_dimensions(self):
+        self.assertTrue(native_screen.valid_geometry('-1920,0 1920x1080'))
+        for bad in (None,'--help','0,0 0x1','0,0 1x99999','1,2 3x4\n','1,2 3x4;foo','1,2 3x4 extra'):
+            self.assertFalse(native_screen.valid_geometry(bad))
