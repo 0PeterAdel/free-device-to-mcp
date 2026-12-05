@@ -314,13 +314,16 @@ class RuntimeSmokeTests(unittest.TestCase):
         raw=b"portable-file"*100000
         payload={"name":"fixture.bin","mime":"application/octet-stream","data":base64.b64encode(raw).decode("ascii"),"confirm":"Share this file"}
         sid=m.share_file(self.s,payload)["id"]
-        self.assertTrue(json.loads(m.read_shared_file(self.s,sid,"fixture-client")[0]["text"])["chunked"])
+        metadata=json.loads(m.read_shared_file(self.s,sid,"fixture-client")[0]["text"])
+        self.assertTrue(metadata["chunked"])
+        self.assertEqual(metadata["sha256"],hashlib.sha256(raw).hexdigest())
         offset=0;received=bytearray()
         while offset is not None:
             page=m.read_shared_file_chunk(self.s,sid,"fixture-client",offset)
             chunk=base64.b64decode(page["data"],validate=True)
             self.assertLessEqual(len(chunk),m.CHUNK_BYTES)
             self.assertEqual(hashlib.sha256(chunk).hexdigest(),page["sha256"])
+            self.assertEqual(page["file_sha256"],metadata["sha256"])
             received.extend(chunk);offset=page["next_offset"]
         self.assertEqual(received,raw)
         for bad in (-1,True,len(raw)):
