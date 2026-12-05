@@ -158,7 +158,7 @@ class JobArchive:
 
     def _write(self,record):
         self._check_open()
-        raw=json.dumps({'resource':self.resource,'record':record},ensure_ascii=True,separators=(',',':')).encode()
+        raw=json.dumps({'resource':self.resource,'record':record},ensure_ascii=False,separators=(',',':')).encode('utf-8')
         if len(raw)>MAX_RECORD_BYTES: raise ValueError('Archive record too large')
         fd,tmp=tempfile.mkstemp(prefix='.job-',dir=self.root)
         try:
@@ -210,10 +210,12 @@ class JobArchive:
         self._write(rec)
         self.records[jid]=rec
 
-    def list(self,client_id,offset=0):
+    def list(self,client_id,offset=0,request_id=None,workspace_id=None):
         owner=_owner(client_id);self.prune()
+        if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{8,64}',request_id)):raise ValueError('Invalid request_id')
+        if workspace_id is not None and not (workspace_id=='default' or _id(workspace_id)):raise ValueError('Invalid history workspace ID')
         if type(offset) is not int or not 0<=offset<=MAX_RECORDS: raise ValueError('Invalid history offset')
-        rows=sorted((r for r in self.records.values() if r['owner']==owner),key=lambda r:(r['updated'],r['id']),reverse=True)
+        rows=sorted((r for r in self.records.values() if r['owner']==owner and (request_id is None or r['request_id']==request_id) and (workspace_id is None or r['workspace_id']==workspace_id)),key=lambda r:(r['updated'],r['id']),reverse=True)
         page=[{k:r[k] for k in ('id','workspace_id','request_id','status','created','updated','exit_code','duration_ms')} for r in rows[offset:offset+32]]
         return {'jobs':page,'next_offset':offset+len(page) if offset+len(page)<len(rows) else None,'retained':len(rows)}
 
@@ -225,7 +227,7 @@ class JobArchive:
         result={k:v for k,v in r.items() if k!='owner'}
         for field,offset in (('stdout',stdout_offset),('stderr',stderr_offset)):
             page=r[field][offset:offset+8192]
-            result[field]=page;result[field+'_next_offset']=offset+len(page);result[field+'_has_more']=offset+len(page)<len(r[field])
+            result[field]=page;result[field+'_next_offset']=offset+len(page);result[field+'_has_more']=offset+len(page)<len(r[field]);result[field+'_available_chars']=len(r[field])
         return result
 
     def purge(self):
