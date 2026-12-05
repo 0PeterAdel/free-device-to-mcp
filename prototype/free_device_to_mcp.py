@@ -46,7 +46,7 @@ else:
 COMMANDS=build_commands()
 TOOLS.append({'name':'execute_command','description':'Execute a predefined read-only diagnostic available on this device. OAuth required.', 'inputSchema':{'type':'object','properties':{'command':{'type':'string','enum':list(COMMANDS)}},'required':['command'],'additionalProperties':False}})
 TOOLS.extend([
- {'name':'request_command','description':'Request a command on the local computer. Returns an ID. The device owner chooses Review or time-limited Full Access locally. Review requires approval; Full Access automatically runs new requests as the server user. This is not a sandbox. Use absolute executable path. Never request secrets, destructive commands, or privilege escalation.','inputSchema':{'type':'object','properties':{'argv':{'type':'array','items':{'type':'string'},'minItems':1,'maxItems':32},'cwd':{'type':'string'},'reason':{'type':'string'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':900,'default':120},'request_id':{'type':'string','pattern':'^[A-Za-z0-9_-]{8,64}$'},'workspace_id':{'type':'string','description':'Explicit workspace ID from create_workspace; omit for legacy default workspace'}},'required':['argv','reason'],'additionalProperties':False}},
+ {'name':'request_command','description':'Request a command on the local computer. Returns an ID. The device owner chooses Review or time-limited Full Access locally. Review requires approval; Full Access automatically runs new requests as the server user. This is not a sandbox. Use absolute executable path. Never request secrets, destructive commands, or privilege escalation.','inputSchema':{'type':'object','properties':{'argv':{'type':'array','items':{'type':'string'},'minItems':1,'maxItems':32},'cwd':{'type':'string'},'reason':{'type':'string'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':900,'default':120},'request_id':{'type':'string','pattern':'^[A-Za-z0-9_-]{8,64}$'},'workspace_id':{'type':'string','description':'Optional owned workspace ID; omit for your automatic provider workspace'}},'required':['argv','reason'],'additionalProperties':False}},
  {'name':'command_status','description':'Poll a job without waiting. Use stdout_offset and stderr_offset for subsequent output pages; offsets are character counts. Running jobs return live output.','inputSchema':{'type':'object','properties':{'id':{'type':'string'},'stdout_offset':{'type':'integer','minimum':0},'stderr_offset':{'type':'integer','minimum':0}},'required':['id'],'additionalProperties':False}}
 ])
 TOOLS.extend([
@@ -95,8 +95,8 @@ MAX_WORKSPACES=16
 MAX_QUEUE=32
 WORKFLOW_INSTRUCTIONS=(
     'FreeMCP controls a locally authorized computer; it is not a sandbox. '
-    'Call get_capabilities to discover current limits. For a new project or chat create_workspace and retain its ID. '
-    'Workspaces are logical labels, not OS or privacy isolation. Submit request_command once with a unique request_id '
+    'Call get_capabilities to discover current limits. Your provider gets its own workspace automatically; use it by default. '
+    'Workspaces isolate bridge job records by OAuth client, not OS filesystem or process permissions. Submit request_command once with a unique request_id '
     'and workspace_id, then poll command_status by job ID. Queued or awaiting approval is not failure; never blindly retry. '
     'After disconnect, reconnect and use list_commands with workspace_id and offset. '
     'Live jobs and workspaces are bounded and restart clears them. If the owner enables the optional private archive, list_saved_jobs and read_saved_job recover retained results for the same OAuth client after fresh authorization. Interrupted jobs never replay; do not blindly resubmit. '
@@ -179,7 +179,7 @@ def job_is_live(s,j):
 
 def pairing_available(s,provider,cid):
     if not hasattr(s,'paired_providers'): return not s.pair_used
-    if provider is None or s.paired_providers.get(provider,cid)!=cid: return False
+    if provider is None or provider_for_client(s,cid)!=provider or s.paired_providers.get(provider,cid)!=cid: return False
     # Reserve a provider while a valid authorization code awaits exchange.
     return not any(exp>time.monotonic() and redirect_provider(req.get('redirect_uri'))==provider
                    for req,exp in list(s.codes.values()))
@@ -522,7 +522,7 @@ def local_file_scope(s,a):
         if principal is None or not isinstance(wid,str) or wid not in workspace_map(s):
             raise ValueError('Paired client and known workspace required')
         sid=file_scopes(s).grant(principal,wid,a['path'],a['minutes'],s.deadline,a.get('max_bytes',MAX_FILE_BYTES))
-    audit(s,kind='security',status='granted',detail='Local owner granted read-only project file scope')
+    audit(s,provider=provider_for_client(s,principal),kind='security',status='granted',detail='Local owner granted read-only project file scope')
     return sid
 
 
@@ -553,7 +553,7 @@ def share_file(s,a):
         sid=secrets.token_hex(12)
         shares[sid]={'id':sid,'name':name,'mime':mime,'size':len(raw),'raw':raw,'principal':principal,
                      'expires':min(s.deadline,time.monotonic()+SHARE_TTL)}
-    audit(s,kind='security',status='shared',detail='Local owner approved an individual file share')
+    audit(s,provider=provider_for_client(s,principal),kind='security',status='shared',detail='Local owner approved an individual file share')
     return {'id':sid}
 
 
@@ -965,8 +965,15 @@ class Handler(BaseHTTPRequestHandler):
                 print('[AUTH] Could not persist approved client registration',flush=True); self.error('server_error',500); return
         if hasattr(s,'paired_providers'):
             provider=redirect_provider(req['redirect_uri'])
-            if provider is None or s.paired_providers.get(provider,cid)!=cid: self.error('invalid_grant'); return
+            if provider is None or provider_for_client(s,cid)!=provider or s.paired_providers.get(provider,cid)!=cid: self.error('invalid_grant'); return
         del s.codes[key]
+        if hasattr(s,'paired_providers'):
+            # A fresh authorization supersedes only this client's old credentials.
+            with s.jobs_lock:
+                for k,v in list(s.tokens.items()):
+                    if v.get('client_id')==cid: s.tokens.pop(k,None)
+                for k,v in list(s.refresh.items()):
+                    if v.get('client_id')==cid: s.refresh.pop(k,None)
         print('[AUTH] PKCE verified',flush=True); self.issue_token(cid,'refresh_token' in c['grants'])
     def issue_token(self,cid,with_refresh,refresh_deadline=None):
         s=self.server; now=time.monotonic(); token=secret(); key=digest(token)
@@ -974,6 +981,8 @@ class Handler(BaseHTTPRequestHandler):
         ttl=max(1,int(min(1800,grant_deadline-now)))
         if hasattr(s,'paired_providers'):
             provider=provider_for_client(s,cid)
+            if provider is None or s.paired_providers.get(provider,cid)!=cid:
+                self.error('invalid_grant'); return
             with s.jobs_lock:
                 if provider not in s.paired_providers:
                     wid=default_workspace(s,cid)
@@ -1209,7 +1218,7 @@ class Dashboard(BaseHTTPRequestHandler):
                     principal=local_workspace_owner(s,wid) if isinstance(wid,str) else None
                     if principal is None or not isinstance(wid,str) or wid not in workspace_map(s): raise ValueError()
                     screen_access(s).allow(principal,wid,a['minutes'],s.deadline,a.get('max_bytes',DEFAULT_SCREEN_BYTES),a.get('output'))
-                audit(s,kind='security',status='granted',detail='Local owner allowed temporary on-demand screen captures')
+                audit(s,provider=provider_for_client(s,principal),kind='security',status='granted',detail='Local owner allowed temporary on-demand screen captures')
                 self.send_response(204);self.end_headers();return
             if self.path=='/screen-revoke':
                 if a!={}: raise ValueError()
@@ -1367,14 +1376,21 @@ DASHBOARD_JS += r"""
    if(label){if(!label.id)label.id=select.id+'-glass-label';trigger.setAttribute('aria-labelledby',label.id+' '+value.id);list.setAttribute('aria-labelledby',label.id);}
    else{trigger.setAttribute('aria-labelledby',value.id);list.setAttribute('aria-label',select.id+' options');}
    let current=-1,typed='',lastTyped=0;
-   const entries=Array.from(select.options).map((option,i)=>{
+   let entries=[],optionSignature='';
+   function rebuild(){
+     const signature=JSON.stringify(Array.from(select.options,o=>[o.value,o.text,o.disabled]));
+     if(signature===optionSignature)return;
+     optionSignature=signature;current=-1;list.replaceChildren();list.removeAttribute('aria-activedescendant');
+     entries=Array.from(select.options).map((option,i)=>{
      const row=document.createElement('div');row.className='glass-select-option';row.id=list.id+'-'+i;row.setAttribute('role','option');
      const text=document.createElement('span');text.textContent=option.text;
      const tick=document.createElement('span');tick.className='glass-select-tick';tick.textContent='✓';tick.setAttribute('aria-hidden','true');row.append(text,tick);list.append(row);
      row.addEventListener('pointermove',()=>{if(!option.disabled)setCurrent(i,false);});
      row.addEventListener('click',()=>choose(i));return row;
-   });
+     });
+   }
    function sync(){
+     rebuild();
      value.textContent=select.selectedOptions[0]?.text||'Select';
      trigger.disabled=select.disabled;
      entries.forEach((row,i)=>{row.setAttribute('aria-selected',String(i===select.selectedIndex));row.setAttribute('aria-disabled',String(select.options[i].disabled));});
@@ -1418,7 +1434,7 @@ DASHBOARD_JS += r"""
    });
    select.addEventListener('change',sync);
    if(label)label.addEventListener('click',e=>{e.preventDefault();trigger.focus();});
-   new MutationObserver(sync).observe(select,{attributes:true,subtree:true,attributeFilter:['disabled','selected']});
+   new MutationObserver(sync).observe(select,{childList:true,attributes:true,subtree:true,attributeFilter:['disabled','selected','value']});
    const dialog=select.closest('dialog');
    if(dialog){new MutationObserver(()=>{sync();if(!dialog.open)close();}).observe(dialog,{attributes:true,attributeFilter:['open']});dialog.addEventListener('close',()=>close());}
    wrap.append(trigger,list);select.after(wrap);sync();select.hidden=true;

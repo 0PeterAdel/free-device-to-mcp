@@ -71,3 +71,60 @@ class MultiProviderTests(unittest.TestCase):
         for provider in ('chatgpt','claude','gemini'):
             self.assertIn('data-provider="'+provider+'"',m.DASHBOARD_HTML)
         self.assertIn('activityProvider',m.DASHBOARD_JS)
+
+
+class MultiProviderHTTPTests(unittest.TestCase):
+    def test_shared_pair_code_and_three_live_oauth_clients(self):
+        import http.client
+        import json
+        from http.server import HTTPServer
+        from urllib.parse import urlencode, urlsplit, parse_qs
+        server=HTTPServer(('127.0.0.1',0),m.Handler)
+        server.base='https://fixture.ngrok-free.dev'
+        server.resource=server.base+'/mcp'
+        server.paired_providers={};server.workspace_owners={}
+        server.clients={};server.pending={};server.codes={};server.tokens={};server.refresh={}
+        server.pair_used=False;server.pair_hash=m.digest('shared-fixture-code')
+        server.deadline=time.monotonic()+60;server.audit_lock=threading.Lock()
+        server.jobs_lock=threading.Lock();server.jobs={};server.full_until=0
+        server.audit=deque();server.audit_seq=0;server.completed=0
+        thread=threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.01},daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close);self.addCleanup(thread.join,2);self.addCleanup(server.shutdown)
+        def req(method,path,payload=None,token=None,form=False):
+            conn=http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=5)
+            headers={}
+            if payload is not None:
+                headers['Content-Type']='application/x-www-form-urlencoded' if form else 'application/json'
+                payload=urlencode(payload) if form else json.dumps(payload)
+            if token: headers['Authorization']='Bearer '+token
+            try:
+                conn.request(method,path,payload,headers)
+                r=conn.getresponse()
+                return r.status,dict(r.getheaders()),r.read().decode()
+            finally:conn.close()
+        tokens=[]
+        for redirect in (m.REDIRECT,'https://claude.ai/api/mcp/auth_callback','https://oauth-redirect.googleusercontent.com/r/fixture'):
+            status,_,body=req('POST','/register',{'redirect_uris':[redirect],'token_endpoint_auth_method':'none'})
+            self.assertEqual(status,201,body);cid=json.loads(body)['client_id']
+            verifier='v'*43
+            query={'client_id':cid,'redirect_uri':redirect,'response_type':'code','resource':server.resource,'scope':m.SCOPE,'code_challenge_method':'S256','code_challenge':m.challenge(verifier),'state':'fixture'}
+            self.assertEqual(req('GET','/authorize?'+urlencode(query))[0],200)
+            nonce=next(reversed(server.pending))
+            status,headers,_=req('POST','/approve',{'nonce':nonce,'pair':'shared-fixture-code'},form=True)
+            self.assertEqual(status,303)
+            code=parse_qs(urlsplit(headers['Location']).query)['code'][0]
+            self.assertEqual(req('POST','/approve',{'nonce':nonce,'pair':'shared-fixture-code'},form=True)[0],403)
+            token_payload={'grant_type':'authorization_code','client_id':cid,'redirect_uri':redirect,'resource':server.resource,'code':code,'code_verifier':verifier}
+            status,_,body=req('POST','/token',token_payload,form=True)
+            self.assertEqual(status,200,body);tokens.append(json.loads(body)['access_token'])
+            self.assertEqual(req('POST','/token',token_payload,form=True)[0],400)
+        self.assertEqual(m.connected_providers(server),['chatgpt','claude','gemini'])
+        workspace_ids=[]
+        for token in tokens:
+            status,_,body=req('POST','/mcp',{'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'list_workspaces','arguments':{}}},token)
+            self.assertEqual(status,200)
+            rows=json.loads(json.loads(body)['result']['content'][0]['text'])['workspaces']
+            self.assertEqual(len(rows),1);workspace_ids.append(rows[0]['id'])
+        self.assertEqual(len(set(workspace_ids)),3)
+        self.assertTrue(all(m.principal_is_active(server,cid) for cid in server.paired_providers.values()))
