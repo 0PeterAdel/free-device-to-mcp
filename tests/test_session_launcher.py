@@ -126,7 +126,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(change({'mode':'full'}),409)
         self.assertEqual(change({'mode':'full','confirm':'I understand'}),204)
         self.assertGreater(self.state.full_until-time.monotonic(),3595)
-        self.assertLessEqual(self.state.full_until-time.monotonic(),3600)
+        self.assertLessEqual(self.state.full_until,time.monotonic()+3600)
         self.assertEqual(change({'mode':'review'}),204)
         self.assertEqual(self.state.full_until,0)
 

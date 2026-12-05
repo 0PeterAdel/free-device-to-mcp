@@ -58,6 +58,32 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(raw)
 
+    def test_local_maintenance_blocks_new_calls_and_releases(self):
+        s=self.s;s.auth_lock=threading.RLock();s.ui_nonce="fixture"
+        ui=HTTPServer(("127.0.0.1",0),m.Dashboard);ui.mcp=s
+        worker=threading.Thread(target=ui.serve_forever,kwargs={"poll_interval":.05},daemon=True);worker.start()
+        self.addCleanup(ui.server_close);self.addCleanup(worker.join,2);self.addCleanup(ui.shutdown)
+        owner="a"*32
+        def reserve(enable,nonce="fixture",identity=owner):
+            conn=http.client.HTTPConnection("127.0.0.1",ui.server_port,timeout=5)
+            try:
+                conn.request("POST","/update-maintenance",json.dumps({"owner":identity,"enable":enable}),{"Content-Type":"application/json","Origin":"http://127.0.0.1:"+str(ui.server_port),"X-Local-Nonce":nonce})
+                res=conn.getresponse();res.read();return res.status
+            finally:conn.close()
+        self.assertEqual(reserve(True,nonce="wrong"),403)
+        s.jobs["busy"]={"status":"running"}
+        self.assertEqual(reserve(True),409)
+        s.jobs.clear()
+        self.assertEqual(reserve(True),204)
+        self.assertEqual(reserve(False,identity="b"*32),409)
+        token=m.secret();s.tokens[m.digest(token)]={"exp":time.monotonic()+30,"resource":s.resource,"scope":m.SCOPE}
+        body={"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run_probe","arguments":{}}}
+        headers={"Authorization":"Bearer "+token}
+        self.assertEqual(self.request("POST","/mcp",body,headers)[0],503)
+        self.assertEqual(s.completed,0)
+        self.assertEqual(reserve(False),204)
+        self.assertEqual(self.request("POST","/mcp",body,headers)[0],200)
+
     def test_initialize_icon_version(self):
         new = self.rpc("initialize", {"protocolVersion":"2025-11-25"})["result"]
         self.assertEqual(new["serverInfo"]["version"], "0.3.3")
