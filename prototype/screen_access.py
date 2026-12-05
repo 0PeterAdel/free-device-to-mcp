@@ -35,6 +35,7 @@ class ScreenAccess:
         self.helper_until=0
         self.helper_backend=None
         self.helper_id=None
+        self.consent_epoch=0
 
     def _expire(self):
         now=self.clock()
@@ -63,13 +64,14 @@ class ScreenAccess:
         self.grant={'id':secrets.token_hex(12),'principal':principal,'workspace_id':workspace,
                     'expires':min(deadline,float('inf') if minutes is None else self.clock()+minutes*60),'count':0,'limit':SESSION_CAPTURES if session else MAX_CAPTURES,'session':session,'last':None,'max_bytes':max_bytes,'output':output,'region':region,'backend':self.helper_backend,'helper_id':self.helper_id}
         self.job=None
+        self.consent_epoch+=1
 
     def pairing_offer(self):
         """Snapshot exact active helper at authorization-page creation; never replace a grant."""
         self._expire()
         if self.grant or self.clock()>=self.helper_until or not self.helper_id:return None
         return {'helper_id':self.helper_id,'backend':self.helper_backend,
-                'scope':BACKENDS[self.helper_backend]['scope']}
+                'scope':BACKENDS[self.helper_backend]['scope'],'epoch':self.consent_epoch}
 
     def accept_pairing_offer(self,offer,principal,workspace,deadline):
         if not isinstance(offer,dict) or self.pairing_offer()!=offer:return False
@@ -77,7 +79,7 @@ class ScreenAccess:
         return True
 
     def revoke(self):
-        self.grant=None;self.job=None
+        self.grant=None;self.job=None;self.consent_epoch+=1
 
     def state(self,principal=None,local=False):
         self._expire()
