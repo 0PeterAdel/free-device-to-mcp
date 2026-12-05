@@ -19,7 +19,9 @@
   <a href="#help--documentation">Help</a>
 </p>
 
-<!-- PRODUCT PROMO: insert GitHub video attachment URL here -->
+
+https://github.com/user-attachments/assets/1a390537-6dce-4b76-904f-a5ac52ec3cba
+
 
 ## What is FreeMCP?
 
