@@ -49,11 +49,11 @@ else:
 COMMANDS=build_commands()
 TOOLS.append({'name':'execute_command','description':'Execute a predefined read-only diagnostic available on this device. OAuth required.', 'inputSchema':{'type':'object','properties':{'command':{'type':'string','enum':list(COMMANDS)}},'required':['command'],'additionalProperties':False}})
 TOOLS.extend([
- {'name':'request_command','description':'Request a command on the local computer. Returns an ID. The device owner chooses Review or time-limited Full Access locally. Review requires approval; Full Access automatically runs new requests as the server user. This is not a sandbox. Use absolute executable path. Never request secrets, destructive commands, or privilege escalation.','inputSchema':{'type':'object','properties':{'argv':{'type':'array','items':{'type':'string'},'minItems':1,'maxItems':32},'cwd':{'type':'string'},'reason':{'type':'string'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':900,'default':120},'request_id':{'type':'string','pattern':'^[A-Za-z0-9_-]{8,64}$'},'workspace_id':{'type':'string','description':'Optional owned workspace ID; omit for your automatic provider workspace'}},'required':['argv','reason'],'additionalProperties':False}},
+ {'name':'request_command','description':'Request a command on the local computer. Returns an ID. The device owner chooses Review or time-limited Full Access locally. Review requires approval; Full Access automatically runs new requests as the server user. This is not a sandbox. Use absolute executable path. Never request secrets, destructive commands, or privilege escalation.','inputSchema':{'type':'object','properties':{'argv':{'type':'array','items':{'type':'string'},'minItems':1,'maxItems':32},'cwd':{'type':'string'},'reason':{'type':'string'},'timeout_seconds':{'type':'integer','minimum':1,'maximum':900,'default':120},'request_id':{'type':'string','pattern':'^[A-Za-z0-9_-]{8,64}$'},'expected_bridge_instance':{'type':'string','description':'Optional instance from get_capabilities; refuses submission if the bridge restarted'},'workspace_id':{'type':'string','description':'Optional owned workspace ID; omit for your automatic provider workspace'}},'required':['argv','reason'],'additionalProperties':False}},
  {'name':'command_status','description':'Poll a job without waiting. Use stdout_offset and stderr_offset for subsequent output pages; offsets are character counts. Running jobs return live output.','inputSchema':{'type':'object','properties':{'id':{'type':'string'},'stdout_offset':{'type':'integer','minimum':0},'stderr_offset':{'type':'integer','minimum':0}},'required':['id'],'additionalProperties':False}}
 ])
 TOOLS.extend([
- {'name':'list_commands','description':'Recover job IDs and statuses after disconnect; optionally filter by workspace. Page using offset and next_offset. Results exist only for retained jobs in this bridge process.','inputSchema':{'type':'object','properties':{'workspace_id':{'type':'string'},'offset':{'type':'integer','minimum':0,'maximum':128}},'additionalProperties':False}},
+ {'name':'list_commands','description':'Recover job IDs and statuses after disconnect; optionally filter by workspace and exact request_id. Page using offset and next_offset. Results exist only for retained jobs in this bridge process.','inputSchema':{'type':'object','properties':{'workspace_id':{'type':'string'},'request_id':{'type':'string','pattern':'^[A-Za-z0-9_-]{8,64}$'},'offset':{'type':'integer','minimum':0,'maximum':128}},'additionalProperties':False}},
  {'name':'cancel_command','description':'Request cancellation of a pending or running command by its exact job ID. Does not start a command.','inputSchema':{'type':'object','properties':{'id':{'type':'string'}},'required':['id'],'additionalProperties':False}}
 ])
 TOOLS.extend([
@@ -101,7 +101,7 @@ WORKFLOW_INSTRUCTIONS=(
     'Call get_capabilities to discover current limits. Your provider gets its own workspace automatically; use it by default. '
     'Workspaces isolate bridge job records by OAuth client, not OS filesystem or process permissions. Submit request_command once with a unique request_id '
     'and workspace_id, then poll command_status by job ID. Queued or awaiting approval is not failure; never blindly retry. '
-    'After disconnect, reconnect and use list_commands with workspace_id and offset. '
+    'Record bridge_instance from get_capabilities and pass expected_bridge_instance when submitting. After disconnect, reconnect, compare bridge_instance and use list_commands with workspace_id and request_id. If the instance changed, do not resubmit; inspect saved history or ask the owner to verify effects first. '
     'Live jobs and workspaces are bounded and restart clears them. If the owner enables the optional private archive, list_saved_jobs and read_saved_job recover retained results for the same OAuth client after fresh authorization. Interrupted jobs never replay; do not blindly resubmit. '
     'Local approval and OAuth remain mandatory. Use list_file_scopes and list_workspace_files/read_workspace_file for approved project folders. For large files, use read_workspace_file_chunk with version and offset; do not claim a downloadable attachment unless the host can assemble it. Ask the owner to grant a folder locally if needed; never use terminal commands to bypass a denied file scope or screen consent. Individual local shares remain optional via list_shared_files/read_shared_file. For actual screenshots, request_screenshot then screenshot_status only when the owner has locally enabled Screen access for that workspace and the native helper is available. No continuous capture or provider attachment import.'
 )
@@ -279,7 +279,7 @@ def pairing_available(s,provider,cid):
 
 
 def capabilities(s,principal=None):
-    return {'workflow':WORKFLOW_INSTRUCTIONS,'access_mode':'full' if full_access_active(s) else 'review',
+    return {'workflow':WORKFLOW_INSTRUCTIONS,'bridge_instance':getattr(s,'bridge_instance',None),'access_mode':'full' if full_access_active(s) else 'review',
             'workspace_limit':MAX_WORKSPACES,'queue_limit':MAX_QUEUE,'execution_parallelism':1,
             'default_timeout_seconds':DEFAULT_JOB_TIMEOUT,'max_timeout_seconds':MAX_JOB_TIMEOUT,
             'history_limit':MAX_JOBS,'output_bytes_per_stream':OUTPUT_LIMIT,'output_page_chars':OUTPUT_PAGE,
@@ -370,12 +370,14 @@ def prune_jobs(s):
 def queue_command(s,a,principal=None):
     argv=a.get('argv'); reason=a.get('reason'); cwd=a.get('cwd',os.path.expanduser('~'))
     timeout=a.get('timeout_seconds',DEFAULT_JOB_TIMEOUT); request_id=a.get('request_id'); wid=a.get('workspace_id','default')
+    expected=a.get('expected_bridge_instance')
+    if expected is not None and (not isinstance(expected,str) or not re.fullmatch(r'[0-9a-f]{24}',expected) or expected!=getattr(s,'bridge_instance',None)): raise ValueError('Bridge instance changed or invalid; command not accepted. Inspect history before retrying.')
     if not isinstance(wid,str): raise ValueError('Invalid workspace ID')
     if type(timeout) is not int or not 1<=timeout<=MAX_JOB_TIMEOUT: raise ValueError('timeout_seconds must be 1–900')
     if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{8,64}',request_id)): raise ValueError('Invalid request_id')
     if not isinstance(argv,list) or not 1<=len(argv)<=32 or any(not isinstance(x,str) or not x or len(x)>2048 or '\x00' in x or any(ord(c)<32 for c in x) for x in argv): raise ValueError('Invalid argv')
-    if not isinstance(reason,str) or not 1<=len(reason)<=500 or not isinstance(cwd,str) or not os.path.isabs(cwd) or not os.path.isdir(cwd): raise ValueError('Invalid reason or cwd')
-    if not os.path.isabs(argv[0]) or not os.path.isfile(argv[0]): raise ValueError('Use an existing absolute executable path')
+    if not isinstance(reason,str) or not 1<=len(reason)<=500 or not isinstance(cwd,str) or not os.path.isabs(cwd): raise ValueError('Invalid reason or cwd')
+    if not os.path.isabs(argv[0]): raise ValueError('Use an absolute executable path')
     if os.name=='nt' and not argv[0].lower().endswith('.exe'): raise ValueError('Windows preview accepts native .exe files only')
     if os.path.basename(argv[0]).lower() in ('sudo','su','doas','pkexec','runas','runas.exe'): raise ValueError('Elevation is unavailable')
     fingerprint=digest(json.dumps([argv,cwd,reason,timeout],ensure_ascii=True))
@@ -389,7 +391,11 @@ def queue_command(s,a,principal=None):
             prior,old_fingerprint=ids[key]
             if old_fingerprint!=fingerprint: raise ValueError('request_id already used with different arguments')
             if prior not in s.jobs: raise ValueError('Original job history evicted; request was not repeated')
-            return {'id':prior,'status':s.jobs[prior]['status'],'deduplicated':True,'message':'Original request retained; use command_status.'}
+            return {'id':prior,'workspace_id':wid,'bridge_instance':getattr(s,'bridge_instance',None),'status':s.jobs[prior]['status'],'deduplicated':True,'message':'Original request retained; use command_status.'}
+        # Deduplication precedes filesystem checks: a completed job may have
+        # intentionally moved its working directory or executable.
+        if not os.path.isdir(cwd): raise ValueError('Invalid cwd')
+        if not os.path.isfile(argv[0]): raise ValueError('Use an existing absolute executable path')
         if request_id is not None and len(ids)>=MAX_REQUEST_IDS: raise ValueError('Request identity limit reached; not executed')
         archive=getattr(s,'job_archive',None)
         if archive is None and getattr(s,'history_error',False): raise ValueError('Local history unavailable; resolve storage error before submitting commands')
@@ -422,8 +428,8 @@ def queue_command(s,a,principal=None):
     if auto:
         schedule_next(s)
         with s.jobs_lock: status=s.jobs[jid]['status']
-        return {'id':jid,'workspace_id':wid,'status':status,'message':'Command accepted. Poll command_status; do not resubmit.'}
-    return {'id':jid,'workspace_id':wid,'status':'awaiting approval','message':'Review command locally, then poll command_status.'}
+        return {'id':jid,'workspace_id':wid,'bridge_instance':getattr(s,'bridge_instance',None),'status':status,'message':'Command accepted. Poll command_status; do not resubmit.'}
+    return {'id':jid,'workspace_id':wid,'bridge_instance':getattr(s,'bridge_instance',None),'status':'awaiting approval','message':'Review command locally, then poll command_status.'}
 
 
 def full_access_remaining(s,now=None):
@@ -446,6 +452,7 @@ def job_status(s,jid,stdout_offset=0,stderr_offset=0,principal=None):
         if not j or (principal is not None and not workspace_allowed(s,j.get('workspace_id','default'),principal)): raise ValueError('Unknown or evicted command ID')
         if j['status']=='awaiting approval' and time.monotonic()>=j['expires']: j['status']='expired';history_update_locked(s,j)
         result={k:v for k,v in j.items() if k!='expires'}
+        result['bridge_instance']=getattr(s,'bridge_instance',None)
         for key,offset in (('stdout',stdout_offset),('stderr',stderr_offset)):
             value=j.get(key,'')
             result[key]=value[offset:offset+OUTPUT_PAGE]
@@ -455,7 +462,8 @@ def job_status(s,jid,stdout_offset=0,stderr_offset=0,principal=None):
         return result
 
 
-def list_commands(s,workspace_id=None,offset=0,principal=None):
+def list_commands(s,workspace_id=None,offset=0,principal=None,request_id=None):
+    if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{8,64}',request_id)): raise ValueError('Invalid request_id')
     if type(offset) is not int or not 0<=offset<=MAX_JOBS: raise ValueError('Invalid offset')
     if workspace_id is not None and not isinstance(workspace_id,str): raise ValueError('Invalid workspace ID')
     with s.jobs_lock:
@@ -464,8 +472,9 @@ def list_commands(s,workspace_id=None,offset=0,principal=None):
             if j['status']=='awaiting approval' and now>=j['expires']: j['status']='expired';history_update_locked(s,j)
         if workspace_id is not None: workspace_id=resolve_workspace(s,workspace_id,principal)
         jobs=[j for j in reversed(list(s.jobs.values())) if (workspace_id is None or j.get('workspace_id','default')==workspace_id) and (principal is None or workspace_allowed(s,j.get('workspace_id','default'),principal))]
+        if request_id is not None: jobs=[j for j in jobs if j.get('request_id')==request_id]
         page=[{k:j[k] for k in ('id','workspace_id','request_id','status','created','timeout_seconds','exit_code','finished') if k in j} for j in jobs[offset:offset+32]]
-        return {'jobs':page,'retained':len(jobs),'next_offset':offset+len(page) if offset+len(page)<len(jobs) else None,'history_limit':MAX_JOBS,'scope':'current bridge process only'}
+        return {'jobs':page,'retained':len(jobs),'next_offset':offset+len(page) if offset+len(page)<len(jobs) else None,'history_limit':MAX_JOBS,'bridge_instance':getattr(s,'bridge_instance',None),'scope':'current bridge process only'}
 
 
 def cancel_command(s,jid,principal=None):
@@ -766,11 +775,11 @@ def dispatch(m,s,principal=None):
             try:
                 if not isinstance(a,dict): raise ValueError('Invalid arguments')
                 if n=='request_command':
-                    if not set(a)<= {'argv','cwd','reason','timeout_seconds','request_id','workspace_id'}: raise ValueError('Invalid arguments')
+                    if not set(a)<= {'argv','cwd','reason','timeout_seconds','request_id','workspace_id','expected_bridge_instance'}: raise ValueError('Invalid arguments')
                     o=queue_command(s,a,principal)
                 elif n=='list_commands':
-                    if not set(a)<= {'workspace_id','offset'}: raise ValueError('Invalid arguments')
-                    o=list_commands(s,a.get('workspace_id'),a.get('offset',0),principal)
+                    if not set(a)<= {'workspace_id','offset','request_id'}: raise ValueError('Invalid arguments')
+                    o=list_commands(s,a.get('workspace_id'),a.get('offset',0),principal,a.get('request_id'))
                 elif n=='get_capabilities':
                     if a: raise ValueError('Invalid arguments')
                     o=capabilities(s,principal)
@@ -1080,7 +1089,7 @@ class Handler(BaseHTTPRequestHandler):
             r=dispatch(m,s,principal)
             try: self.send(202 if r is None else 200,r)
             except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError,TimeoutError):
-                print('[MCP] Transport disconnected while returning response; jobs retained in memory',flush=True)
+                print('[MCP] Transport disconnected while returning response; jobs retained in memory'+' instance='+str(getattr(s,'bridge_instance','unknown'))+' provider='+str(provider_for_client(s,principal) or 'unknown')+' duration_ms='+str(round((time.monotonic()-started)*1000)),flush=True)
                 return
             print('[MCP] Response status='+str(202 if r is None else 200)+' duration_ms='+str(round((time.monotonic()-started)*1000)),flush=True)
             return
@@ -1929,6 +1938,8 @@ if __name__=='__main__':
     with HTTPServer(('127.0.0.1',a.port),Handler) as s, HTTPServer(('127.0.0.1',a.dashboard_port),Dashboard) as ui:
         s.base=base; s.resource=base+'/mcp'; s.pair_hash=digest(pair); s.local_pair=pair; s.pair_used=False; s.paired_providers={}; s.workspace_owners={}; s.clients=registry.clients.copy() if registry is not None else {}; s.client_registry=registry; s.pending={}; s.codes={}; s.tokens={}; s.refresh={}; s.timeout=.5; s.deadline=float('inf') if a.no_expiration else time.monotonic()+a.minutes*60; s.audit=deque(maxlen=200); s.audit_lock=threading.Lock(); s.audit_seq=0; s.completed=0; ui.mcp=s; s.jobs={}; s.jobs_lock=threading.Lock(); s.ui_nonce=secret(); s.full_until=0; s.access_duration=None; s.session_duration=None if a.no_expiration else a.minutes
         s.auth_lock=threading.RLock();s.oauth_sessions=None
+        s.bridge_instance=secrets.token_hex(12)
+        print('[MCP] Bridge started instance='+s.bridge_instance,flush=True)
         if registry is not None:
             try:s.oauth_sessions=OAuthSessions(base);restore_oauth_sessions(s)
             except (OSError,ValueError):raise SystemExit('Cannot load private OAuth session store; resolve local storage error before starting.')

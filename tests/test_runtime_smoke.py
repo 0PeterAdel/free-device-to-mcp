@@ -199,9 +199,10 @@ class RuntimeSmokeTests(unittest.TestCase):
         token=m.secret()
         self.s.tokens[m.digest(token)]={"exp":time.monotonic()+30,"resource":self.s.resource,"scope":m.SCOPE}
         self.s.full_until=time.monotonic()+25
+        self.s.bridge_instance='a'*24
         hdr={"Authorization":"Bearer "+token}
         args={"argv":[sys.executable,"-I","-u","-c","print('recovery-marker')"],
-              "cwd":tempfile.gettempdir(),"reason":"synthetic recovery test","request_id":"lost-submit-001"}
+              "cwd":tempfile.gettempdir(),"reason":"synthetic recovery test","request_id":"lost-submit-001","expected_bridge_instance":"a"*24}
         real_send=m.Handler.send
         dropped=threading.Event()
         def lose_response(handler,status,obj=None,headers=None,page=False):
@@ -221,12 +222,16 @@ class RuntimeSmokeTests(unittest.TestCase):
             self.assertFalse(result["isError"],result)
             return json.loads(result["content"][0]["text"])
         self.assertEqual(self.rpc("ping",headers=hdr)["result"],{})
-        jobs=call("list_commands",{})["jobs"]
+        lookup=call("list_commands",{"request_id":"lost-submit-001"})
+        self.assertEqual(lookup["bridge_instance"],"a"*24)
+        jobs=lookup["jobs"]
         self.assertEqual(len(jobs),1)
+        self.assertEqual(call("list_commands",{"request_id":"not-found-001"})["jobs"],[])
         jid=jobs[0]["id"]
         replay=call("request_command",args)
         self.assertEqual(replay["id"],jid)
         self.assertTrue(replay["deduplicated"])
+        self.assertEqual(replay["bridge_instance"],"a"*24)
         end=time.monotonic()+10
         while time.monotonic()<end:
             result=call("command_status",{"id":jid})
@@ -234,6 +239,9 @@ class RuntimeSmokeTests(unittest.TestCase):
             time.sleep(.05)
         self.assertEqual(result["status"],"success")
         self.assertEqual(result["stdout"].strip(),"recovery-marker")
+        self.assertEqual(len(self.s.jobs),1)
+        rejected=self.rpc("tools/call",{"name":"request_command","arguments":{**args,"expected_bridge_instance":"b"*24}},hdr)["result"]
+        self.assertTrue(rejected["isError"])
         self.assertEqual(len(self.s.jobs),1)
         self.s.tokens[m.digest(token)]["exp"]=time.monotonic()-1
         blocked=self.rpc("tools/call",{"name":"command_status","arguments":{"id":jid}},hdr)["result"]
