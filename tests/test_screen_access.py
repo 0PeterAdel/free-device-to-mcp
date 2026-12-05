@@ -223,3 +223,34 @@ class ScreenTests(unittest.TestCase):
             self.now+=5;self.s.claim(self.client)
         with self.assertRaises(ValueError):self.s.select_region(self.client,sid,'select')
         self.assertIsNone(self.s.claim(self.client))
+
+    def test_same_backend_helper_cannot_take_over_an_existing_grant(self):
+        a='a'*32;b='b'*32
+        self.s.claim(self.client,'wayland',a)
+        self.s.allow(self.client,self.workspace,10,1000)
+        sid=self.request()
+        self.assertIsNone(self.s.claim(self.client,'wayland',b))
+        self.assertIsNone(self.s.claim(self.client,'wayland'))
+        self.assertEqual(self.s.claim(self.client,'wayland',a)['id'],sid)
+        self.assertFalse(self.s.keepalive(self.client,sid,b))
+        self.assertFalse(self.s.release_helper(b))
+        with self.assertRaises(ValueError):
+            self.s.complete(self.client,sid,self.image,b)
+        self.assertTrue(self.s.keepalive(self.client,sid,a))
+        self.s.complete(self.client,sid,self.image,a)
+        metadata=json.loads(self.s.result(self.client,self.workspace,sid)[0]['text'])
+        import hashlib
+        self.assertEqual(metadata['sha256'],hashlib.sha256(base64.b64decode(self.image)).hexdigest())
+        self.assertTrue(self.s.release_helper(a))
+        self.assertFalse(self.s.state(local=True)['helper_available'])
+        self.s.claim(self.client,'wayland',b)
+        with self.assertRaises(ValueError):self.s.result(self.client,self.workspace,sid)
+
+    def test_expired_helper_never_transfers_old_grant(self):
+        a='a'*32;b='b'*32
+        self.s.claim(self.client,'windows',a)
+        self.s.allow(self.client,self.workspace,10,1000)
+        self.now+=9
+        self.s.claim(self.client,'windows',b)
+        self.assertIsNone(self.s.state(local=True)['grant'])
+        with self.assertRaises(ValueError):self.request()
