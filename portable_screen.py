@@ -9,6 +9,8 @@ import argparse
 import base64
 import ctypes
 import importlib.util
+import http.client
+import tempfile
 import io
 import os
 from pathlib import Path
@@ -48,14 +50,14 @@ def backend(platform=None,environ=None):
 
 def available(mode):
     if mode not in ('windows','macos','x11'):return False
+    if mode=='macos':return mac_permission() and os.path.isfile('/usr/sbin/screencapture')
     if importlib.util.find_spec('PIL') is None:return False
-    if mode=='macos' and not mac_permission():return False
     return True
 
 
 def capture_frame(mode,max_bytes,grab=None):
     """Capture one visible desktop image, without changing focus or launching UI."""
-    if mode!=backend() or not available(mode):
+    if mode not in ('windows','x11') or mode!=backend() or not available(mode):
         raise ValueError('Local screen backend unavailable or permission missing')
     if type(max_bytes) is not int or not 1024*1024<=max_bytes<=MAX_BYTES:
         raise ValueError('Invalid image limit')
@@ -64,8 +66,6 @@ def capture_frame(mode,max_bytes,grab=None):
         grab=ImageGrab.grab
     if mode=='windows':
         image=grab(all_screens=False)
-    elif mode=='macos':
-        image=grab()
     else:
         # Explicit display name prevents Pillow's external screenshot fallback.
         image=grab(xdisplay=os.environ['DISPLAY'])
@@ -84,6 +84,21 @@ def capture_frame(mode,max_bytes,grab=None):
 
 
 def capture_bounded(mode,max_bytes):
+    if mode!=backend() or not available(mode) or type(max_bytes) is not int or not 1024*1024<=max_bytes<=MAX_BYTES:
+        raise ValueError('Local screen backend or limit unavailable')
+    if mode=='macos':
+        # Fixed absolute system utility, main display only, no UI or sound.
+        # Parent owns the private directory and cleans it even on timeout.
+        with tempfile.TemporaryDirectory(prefix='freemcp-screen-') as directory:
+            target=Path(directory)/'frame.jpg'
+            r=subprocess.run(['/usr/sbin/screencapture','-x','-m','-t','jpg',str(target)],
+                             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5,check=False)
+            if r.returncode or not target.is_file() or not 4<=target.stat().st_size<=max_bytes:
+                raise ValueError('macOS capture failed or exceeded local limit')
+            with target.open('rb') as handle:raw=handle.read(max_bytes+1)
+            if len(raw)>max_bytes or not raw.startswith(b'\xff\xd8\xff') or not raw.endswith(b'\xff\xd9'):
+                raise ValueError('Invalid JPEG output')
+            return base64.b64encode(raw).decode('ascii')
     # Fixed local child process, no shell and no command line from the provider.
     # CREATE_NO_WINDOW prevents a new console stealing focus on Windows; the
     # owner-started parent console remains visible and logs each capture.
@@ -109,7 +124,7 @@ def step(mode,announce,request=local_request,capture=capture_bounded):
             encoded=capture(mode,job.get('max_bytes',DEFAULT_BYTES))
             if request('POST','/screen-claim',{'id':job['id']},nonce).get('active') is not True:
                 encoded=None
-    except (OSError,ValueError,subprocess.SubprocessError):
+    except (OSError,ValueError,http.client.HTTPException,subprocess.SubprocessError):
         encoded=None
     request('POST','/screen-result',{'id':job['id'],'data':encoded},nonce)
 
@@ -127,7 +142,7 @@ def main(argv=None):
         except (OSError,ValueError,ImportError):
             return 1
     if mode is None or not available(mode):
-        print('No supported display backend. Install Pillow locally if needed; on macOS grant Screen Recording in System Settings yourself. Wayland requires its supported native helper. No capture attempted.')
+        print('No supported display backend. Install Pillow locally on Windows/X11 if needed; on macOS grant Screen Recording in System Settings yourself. Wayland requires its supported native helper. No capture attempted.')
         return 1
     print('FreeMCP screen helper — '+mode+' — '+BACKENDS[mode]['scope'])
     print('This does not grant access. Choose the provider and approve Screen access in the local dashboard. Each capture is logged here; Ctrl+C stops the helper. No app will be opened or focused by this helper.')
@@ -137,7 +152,7 @@ def main(argv=None):
     try:
         while True:
             try:step(mode,announce)
-            except (OSError,ValueError,KeyError,subprocess.SubprocessError):pass
+            except (OSError,ValueError,KeyError,http.client.HTTPException,subprocess.SubprocessError):pass
             time.sleep(POLL_SECONDS)
     except KeyboardInterrupt:
         print('\nScreen helper stopped. Temporary grant expires when its heartbeat stops.')
