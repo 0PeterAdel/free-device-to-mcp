@@ -109,7 +109,8 @@ def step(active,announce):
     if not available() or not active():return
     nonce=local_request('GET','/screen-helper')['nonce']
     if not active():return
-    job=local_request('POST','/screen-claim',{},nonce).get('job')
+    backend='wayland' if os.path.isfile(SLURP) and os.access(SLURP,os.X_OK) else 'wayland-display'
+    job=local_request('POST','/screen-claim',{'backend':backend},nonce).get('job')
     if not job:return
     encoded=None
     try:
