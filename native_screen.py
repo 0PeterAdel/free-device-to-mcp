@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import re
+import secrets
 
 HOST='127.0.0.1'
 PORT=8770
@@ -16,6 +17,7 @@ GRIM='/usr/bin/grim'
 SLURP='/usr/bin/slurp'
 MAX_BYTES=10*1024*1024
 DEFAULT_BYTES=5*1024*1024
+HELPER_ID=secrets.token_hex(16)
 
 
 def available():
@@ -23,7 +25,7 @@ def available():
 
 
 def local_request(method,path,body=None,nonce=None):
-    if path not in ('/screen-helper','/screen-claim','/screen-result'):
+    if path not in ('/screen-helper','/screen-claim','/screen-result','/screen-helper-stop'):
         raise ValueError('Unsupported screen helper route')
     conn=http.client.HTTPConnection(HOST,PORT,timeout=3)
     try:
@@ -104,13 +106,14 @@ def pick_region(active):
             if child.poll() is None:child.kill();child.wait()
 
 
-def step(active,announce):
-    """Called only by the open native app, once per poll; never schedules capture."""
+def step(active,announce,helper_id=None):
+    """Called by the owner-started helper, once per poll; never schedules capture."""
     if not available() or not active():return
     nonce=local_request('GET','/screen-helper')['nonce']
     if not active():return
     backend='wayland' if os.path.isfile(SLURP) and os.access(SLURP,os.X_OK) else 'wayland-display'
-    job=local_request('POST','/screen-claim',{'backend':backend},nonce).get('job')
+    identity={'helper_id':helper_id} if helper_id is not None else {}
+    job=local_request('POST','/screen-claim',{'backend':backend,**identity},nonce).get('job')
     if not job:return
     encoded=None
     try:
@@ -127,7 +130,7 @@ def step(active,announce):
                     now=time.monotonic()
                     if now>=next_check:
                         try:
-                            allowed=local_request('POST','/screen-claim',{'id':job['id']},nonce).get('active') is True
+                            allowed=local_request('POST','/screen-claim',{'id':job['id'],**identity},nonce).get('active') is True
                         except (OSError,ValueError,http.client.HTTPException):
                             allowed=False
                         next_check=now+1
@@ -135,8 +138,17 @@ def step(active,announce):
                 geometry=pick_region(live)
                 if live():encoded=capture_jpeg(live,job.get('max_bytes',DEFAULT_BYTES),geometry=geometry)
             else:
-                encoded=capture_jpeg(active,job.get('max_bytes',DEFAULT_BYTES),job.get('output'))
-    except (OSError,ValueError,UnicodeError,subprocess.SubprocessError):
-        pass
+                if helper_id is None or local_request('POST','/screen-claim',{'id':job['id'],**identity},nonce).get('active') is True:
+                    encoded=capture_jpeg(active,job.get('max_bytes',DEFAULT_BYTES),job.get('output'))
+                    if helper_id is not None and local_request('POST','/screen-claim',{'id':job['id'],**identity},nonce).get('active') is not True:encoded=None
+    except (OSError,ValueError,UnicodeError,http.client.HTTPException,subprocess.SubprocessError):
+        encoded=None
     if active():
-        local_request('POST','/screen-result',{'id':job['id'],'data':encoded},nonce)
+        local_request('POST','/screen-result',{'id':job['id'],'data':encoded,**identity},nonce)
+
+
+def release(helper_id):
+    try:
+        nonce=local_request('GET','/screen-helper')['nonce']
+        local_request('POST','/screen-helper-stop',{'helper_id':helper_id},nonce)
+    except (OSError,ValueError,KeyError,http.client.HTTPException):pass
