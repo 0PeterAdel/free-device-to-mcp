@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import json
 import base64
 import hashlib
@@ -34,6 +35,7 @@ class ScopeTests(unittest.TestCase):
         result=self.scopes.read('client-a','workspace-a',self.sid,'src/main.py')
         self.assertEqual(result[1]['resource']['text'],'print("scope-test")')
         self.assertEqual(json.loads(result[0]['text'])['path'],'src/main.py')
+        self.assertEqual(json.loads(result[0]['text'])['sha256'],hashlib.sha256(b'print("scope-test")').hexdigest())
         self.assertEqual(self.scopes.list('client-a')[0]['root'],'project')
         self.assertEqual(self.scopes.list(local=True)[0]['root'],str(self.root))
 
@@ -97,3 +99,16 @@ class ScopeTests(unittest.TestCase):
             with self.assertRaises(ValueError):self.scopes.grant('client-a','workspace-a',str(self.root),60,5000,bad)
         for minutes in (-1,True,1441):
             with self.assertRaises(ValueError):self.scopes.grant('client-a','workspace-a',str(self.root),minutes,5000)
+
+    def test_expired_grant_during_open_never_returns_listing_or_file(self):
+        original=self.scopes._open
+        for path,method in [('src/main.py',self.scopes.read),('.',self.scopes.entries)]:
+            self.now=1000
+            sid=self.scopes.grant('client-a','workspace-a',str(self.root),1,5000)
+            def delayed(*args):
+                fd=original(*args)
+                self.now+=61
+                return fd
+            with patch.object(self.scopes,'_open',side_effect=delayed):
+                with self.assertRaises(ValueError):
+                    method('client-a','workspace-a',sid,path)
