@@ -1105,7 +1105,9 @@ class Handler(BaseHTTPRequestHandler):
         s.pending={k:v for k,v in s.pending.items() if v[1]>time.monotonic()}
         if len(s.pending)>=32 or not pairing_available(s,redirect_provider(redirect),p.get('client_id')):
             print('[AUTH] Authorization rejected: pairing already used or pending limit',flush=True); self.error('access_denied',403); return
-        with s.jobs_lock: offer=screen_access(s).pairing_offer() if hasattr(s,'paired_providers') else None
+        offer=None
+        if hasattr(s,'paired_providers'):
+            with s.jobs_lock: offer=screen_access(s).pairing_offer()
         nonce=secret(); s.pending[nonce]=({**p,'screen_offer':offer},time.monotonic()+300)
         page=pairing_page(nonce, redirect_provider(redirect),getattr(s,'oauth_sessions',None) is not None,hasattr(s,'paired_providers'),offer)
         self.send(200,page,page=True)
