@@ -119,3 +119,48 @@ class ArchiveTests(unittest.TestCase):
             self.assertFalse(orphan.exists())
             orphan.symlink_to(a.root/'missing')
             with self.assertRaises(ValueError):a.purge()
+
+    def test_exact_lookup_and_unicode_pages(self):
+        with self.open() as a:
+            output='🌍'*65536
+            a.save('paired-client',self.job(1,'success',stdout=output,stderr=output,request_id='shared-key-01'))
+            a.save('paired-client',self.job(2,'success',workspace_id='b'*24,request_id='shared-key-01'))
+            a.save('other-client',self.job(3,'success',request_id='shared-key-01'))
+        with self.open() as a:
+            self.assertEqual(a.list('paired-client',request_id='shared-key-01')['retained'],2)
+            self.assertEqual(a.list('paired-client',request_id='shared-key-01',workspace_id='b'*24)['jobs'][0]['id'],self.job(2)['id'])
+            self.assertEqual(a.list('other-client',request_id='shared-key-01')['retained'],1)
+            self.assertEqual(a.list('paired-client',request_id='not-found-01')['jobs'],[])
+            for key in ('stdout','stderr'):
+                chunks=[];offset=0
+                while True:
+                    page=a.read('paired-client',self.job(1)['id'],offset if key=='stdout' else 0,offset if key=='stderr' else 0)
+                    chunks.append(page[key])
+                    self.assertEqual(page[key+'_available_chars'],65536)
+                    offset=page[key+'_next_offset']
+                    if not page[key+'_has_more']:break
+                self.assertEqual(''.join(chunks),output)
+
+    def test_abrupt_process_exit_releases_lock_and_marks_interrupted(self):
+        import subprocess,sys
+        # A separate process writes a checkpoint then exits without close().
+        code="from prototype.job_archive import JobArchive; import os,sys; a=JobArchive(sys.argv[1],sys.argv[2]); a.enable(); a.save('paired-client',{'id':'a'*24,'workspace_id':'default','status':'running','request_id':'crash-test-01','stdout':'partial-output'}); os._exit(0)"
+        subprocess.run([sys.executable,'-c',code,self.resource,str(self.root)],check=True,timeout=15)
+        with JobArchive.open_if_enabled(self.resource,self.root) as a:
+            row=a.read('paired-client','a'*24)
+            self.assertEqual(row['status'],'interrupted')
+            self.assertTrue(row['output_incomplete'])
+            self.assertEqual(row['stdout'],'partial-output')
+            self.assertIsNone(row['exit_code'])
+            self.assertEqual(a.list('paired-client',request_id='crash-test-01')['retained'],1)
+            with self.assertRaises(ValueError):a.save('paired-client',{'id':'a'*24,'status':'queued'})
+
+    def test_failed_write_preserves_last_snapshot(self):
+        from unittest.mock import patch
+        with self.open() as a:
+            a.save('paired-client',self.job(1,'running',stdout='checkpoint'))
+            before=(a.root/(self.job(1)['id']+'.json')).read_bytes()
+            with patch('prototype.job_archive.os.replace',side_effect=OSError('fixture')):
+                with self.assertRaises(OSError):a.save('paired-client',self.job(1,'success',stdout='new'))
+            self.assertEqual((a.root/(self.job(1)['id']+'.json')).read_bytes(),before)
+            self.assertEqual(a.read('paired-client',self.job(1)['id'])['stdout'],'checkpoint')

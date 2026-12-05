@@ -378,6 +378,9 @@ class RuntimeSmokeTests(unittest.TestCase):
             self.s.job_archive=JobArchive.open_if_enabled(self.s.resource,root)
             self.s.jobs={};self.s.request_ids={};self.s.archive_owners={};self.s.full_until=0
         self.assertTrue(call("command_status",{"id":jid})["isError"])
+        lookup=call("list_saved_jobs",{"request_id":"durable-key-1","workspace_id":"default"})
+        self.assertFalse(lookup["isError"],lookup)
+        self.assertEqual(json.loads(lookup["content"][0]["text"])["jobs"][0]["id"],jid)
         saved=call("read_saved_job",{"id":jid})
         self.assertFalse(saved["isError"],saved)
         self.assertEqual(json.loads(saved["content"][0]["text"])["stdout"].strip(),"durable-marker")
@@ -385,6 +388,7 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(self.s.jobs,{})
         self.s.tokens[m.digest(token)]["client_id"]="other-client"
         self.assertTrue(call("read_saved_job",{"id":jid})["isError"])
+        self.assertEqual(json.loads(call("list_saved_jobs",{"request_id":"durable-key-1"})["content"][0]["text"])["jobs"],[])
         self.s.tokens[m.digest(token)]["client_id"]="fixture-client"
         self.assertEqual(local({"action":"disable","confirm":"I understand"}),204)
         self.assertTrue(call("read_saved_job",{"id":jid})["isError"])
