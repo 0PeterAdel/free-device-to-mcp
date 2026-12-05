@@ -254,3 +254,40 @@ class ScreenTests(unittest.TestCase):
         self.s.claim(self.client,'windows',b)
         self.assertIsNone(self.s.state(local=True)['grant'])
         with self.assertRaises(ValueError):self.request()
+
+    def test_session_grant_no_per_capture_approval_bounded(self):
+        helper='a'*32
+        self.s.claim(self.client,'windows',helper)
+        self.s.allow(self.client,self.workspace,None,1000,session=True)
+        self.assertTrue(self.s.state(self.client)['grant']['session'])
+        for n in range(60):
+            if n:
+                self.now+=5;self.s.claim(self.client,'windows',helper)
+                self.now+=5;self.s.claim(self.client,'windows',helper)
+            sid=self.request()
+            self.assertEqual(self.s.claim(self.client,'windows',helper)['id'],sid)
+            self.s.complete(self.client,sid,self.image,helper)
+        self.assertEqual(self.s.state(self.client)['grant']['remaining_captures'],0)
+        self.now+=5;self.s.claim(self.client,'windows',helper)
+        self.now+=5;self.s.claim(self.client,'windows',helper)
+        with self.assertRaises(ValueError):self.request()
+        self.s.revoke()
+        self.assertIsNone(self.s.state(local=True)['grant'])
+        with self.assertRaises(ValueError):self.s.allow(self.client,self.workspace,10,1000,session=True)
+        with self.assertRaises(ValueError):self.s.allow(self.client,self.workspace,None,1000,region=True,session=True)
+
+    def test_pairing_offer_bound_to_exact_helper_and_revocation(self):
+        self.assertIsNone(self.s.pairing_offer())
+        self.s.claim(self.client,'windows','a'*32)
+        offer=self.s.pairing_offer()
+        self.assertEqual(offer['scope'],'primary display')
+        self.s.revoke()
+        self.assertFalse(self.s.accept_pairing_offer(offer,self.client,self.workspace,1000))
+        offer=self.s.pairing_offer()
+        self.s.release_helper('a'*32)
+        self.s.claim(self.client,'windows','b'*32)
+        self.assertFalse(self.s.accept_pairing_offer(offer,self.client,self.workspace,1000))
+        offer=self.s.pairing_offer()
+        self.assertTrue(self.s.accept_pairing_offer(offer,self.client,self.workspace,1000))
+        self.assertIsNone(self.s.pairing_offer())
+        self.assertFalse(self.s.accept_pairing_offer(offer,'other','other',1000))
