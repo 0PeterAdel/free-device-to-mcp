@@ -308,6 +308,27 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(m.shared_files(self.s,"fixture-client"),[])
         with self.assertRaises(ValueError):m.read_shared_file(self.s,sid,"fixture-client")
 
+    def test_portable_manual_share_chunk_integrity_and_revocation(self):
+        import base64,hashlib
+        self.s.tokens["fixture"]={"exp":time.monotonic()+30,"client_id":"fixture-client"}
+        raw=b"portable-file"*100000
+        payload={"name":"fixture.bin","mime":"application/octet-stream","data":base64.b64encode(raw).decode("ascii"),"confirm":"Share this file"}
+        sid=m.share_file(self.s,payload)["id"]
+        self.assertTrue(json.loads(m.read_shared_file(self.s,sid,"fixture-client")[0]["text"])["chunked"])
+        offset=0;received=bytearray()
+        while offset is not None:
+            page=m.read_shared_file_chunk(self.s,sid,"fixture-client",offset)
+            chunk=base64.b64decode(page["data"],validate=True)
+            self.assertLessEqual(len(chunk),m.CHUNK_BYTES)
+            self.assertEqual(hashlib.sha256(chunk).hexdigest(),page["sha256"])
+            received.extend(chunk);offset=page["next_offset"]
+        self.assertEqual(received,raw)
+        for bad in (-1,True,len(raw)):
+            with self.assertRaises(ValueError):m.read_shared_file_chunk(self.s,sid,"fixture-client",bad)
+        with self.assertRaises(ValueError):m.read_shared_file_chunk(self.s,sid,"other-client")
+        m.revoke_share(self.s,sid)
+        with self.assertRaises(ValueError):m.read_shared_file_chunk(self.s,sid,"fixture-client")
+
     def test_provider_discovery_is_truthful(self):
         init=self.rpc("initialize",{"protocolVersion":"2025-11-25"})["result"]
         self.assertIn("get_capabilities",init["instructions"])
