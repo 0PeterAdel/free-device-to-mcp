@@ -17,6 +17,11 @@ MAX_CAPTURES=6
 MIN_INTERVAL=10
 HELPER_TTL=8
 REQUEST_TTL=30
+BACKENDS={'wayland':{'region':True,'named_output':True,'scope':'all displays or named display'},
+          'wayland-display':{'region':False,'named_output':True,'scope':'all displays or named display'},
+          'windows':{'region':False,'named_output':False,'scope':'primary display'},
+          'macos':{'region':False,'named_output':False,'scope':'primary display'},
+          'x11':{'region':False,'named_output':False,'scope':'visible X11 desktop'}}
 
 
 class ScreenAccess:
@@ -25,6 +30,7 @@ class ScreenAccess:
         self.grant=None
         self.job=None
         self.helper_until=0
+        self.helper_backend=None
 
     def _expire(self):
         now=self.clock()
@@ -44,9 +50,12 @@ class ScreenAccess:
             raise ValueError('Choose a local region picker or a display, not both')
         self._expire()
         if self.clock()>=self.helper_until:
-            raise ValueError('Open the supported native Wayland desktop app first')
+            raise ValueError('Start a supported local screen helper first')
+        caps=BACKENDS[self.helper_backend]
+        if region and not caps['region'] or output is not None and not caps['named_output']:
+            raise ValueError('This screen helper does not support the requested scope')
         self.grant={'id':secrets.token_hex(12),'principal':principal,'workspace_id':workspace,
-                    'expires':min(deadline,float('inf') if minutes is None else self.clock()+minutes*60),'count':0,'last':None,'max_bytes':max_bytes,'output':output,'region':region}
+                    'expires':min(deadline,float('inf') if minutes is None else self.clock()+minutes*60),'count':0,'last':None,'max_bytes':max_bytes,'output':output,'region':region,'backend':self.helper_backend}
         self.job=None
 
     def revoke(self):
@@ -56,10 +65,13 @@ class ScreenAccess:
         self._expire()
         now=self.clock()
         result={'helper_available':now<self.helper_until,'grant':None,'job':None}
+        if now<self.helper_until and self.helper_backend in BACKENDS:
+            result['backend']=self.helper_backend
+            result['capture_modes']=dict(BACKENDS[self.helper_backend])
         g=self.grant
         if g and (local or principal is not None and principal==g['principal']):
             result['grant']={'workspace_id':g['workspace_id'],'remaining_seconds':None if g['expires']==float('inf') else max(0,int(g['expires']-now)),
-                             'max_bytes':g['max_bytes'],'output':g['output'],'region':g['region'],
+                             'max_bytes':g['max_bytes'],'output':g['output'],'region':g['region'],'backend':g['backend'],
                              'remaining_captures':MAX_CAPTURES-g['count']}
             if self.job:
                 result['job']={k:self.job[k] for k in ('id','status','reason')}
@@ -82,14 +94,17 @@ class ScreenAccess:
                   'status':'queued','expires':min(g['expires'],now+REQUEST_TTL)}
         return {'id':self.job['id'],'status':'queued','message':'Poll screenshot_status; do not resubmit.'}
 
-    def claim(self,principal):
+    def claim(self,principal,backend='wayland'):
         """Local native helper heartbeat and atomic single claim."""
-        self._expire();self.helper_until=self.clock()+HELPER_TTL
+        if not isinstance(backend,str) or backend not in BACKENDS:raise ValueError('Unsupported screen backend')
+        self._expire()
+        if self.clock()<self.helper_until and self.helper_backend!=backend:return None
+        self.helper_backend=backend;self.helper_until=self.clock()+HELPER_TTL
         if not self.grant or self.grant['principal']!=principal:
             return None
         if not self.job or self.job['status']!='queued': return None
         self.job['status']='capturing'
-        return {'id':self.job['id'],'reason':self.job['reason'],'max_bytes':self.grant['max_bytes'],'output':self.grant['output'],'region':self.grant['region']}
+        return {'id':self.job['id'],'reason':self.job['reason'],'max_bytes':self.grant['max_bytes'],'output':self.grant['output'],'region':self.grant['region'],'backend':self.grant['backend']}
 
     def keepalive(self,principal,sid):
         """Extend only the already claimed live job, never claim another one."""
