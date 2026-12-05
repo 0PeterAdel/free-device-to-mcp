@@ -19,7 +19,7 @@
   <a href="#help--documentation">Help</a>
 </p>
 
-https://github.com/user-attachments/assets/1a390537-6dce-4b76-904f-a5ac52ec3cba
+https://github.com/user-attachments/assets/fb1dd241-5273-4ccf-bb85-92ae52699dc8
 
 ## What is FreeMCP?
 
