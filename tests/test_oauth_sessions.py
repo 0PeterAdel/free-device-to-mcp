@@ -83,3 +83,46 @@ class OAuthSessionTests(unittest.TestCase):
     def test_remember_checkbox_is_explicit(self):
         self.assertIn('name="remember"',m.pairing_page('fixture','chatgpt',True))
         self.assertNotIn('name="remember"',m.pairing_page('fixture','chatgpt',False))
+
+
+    def test_real_http_refresh_after_restart_and_revoke(self):
+        import http.client
+        import json
+        from http.server import HTTPServer
+        from urllib.parse import urlencode
+        s=self.state()
+        old=self.issue(s,self.cid,remember=True)
+        def open_server():
+            state=self.state()
+            server=HTTPServer(('127.0.0.1',0),m.Handler)
+            server.__dict__.update(state.__dict__)
+            thread=threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.01},daemon=True)
+            thread.start()
+            return server,thread
+        def request(server,path,data,token=None,form=False):
+            conn=http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=5)
+            headers={'Content-Type':'application/x-www-form-urlencoded' if form else 'application/json'}
+            if token:headers['Authorization']='Bearer '+token
+            try:
+                conn.request('POST',path,urlencode(data) if form else json.dumps(data),headers)
+                res=conn.getresponse();return res.status,json.loads(res.read())
+            finally:conn.close()
+        def call(server,token):
+            return request(server,'/mcp',{'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'list_workspaces','arguments':{}}},token)
+        server,thread=open_server()
+        try:
+            server.clients[self.cid].update(method='none',secret=None)
+            self.assertEqual(call(server,old['access_token'])[0],200)
+            payload={'grant_type':'refresh_token','client_id':self.cid,'refresh_token':old['refresh_token']}
+            status,new=request(server,'/token',payload,form=True)
+            self.assertEqual(status,200,new)
+            self.assertEqual(request(server,'/token',payload,form=True)[0],400)
+            self.assertEqual(call(server,old['access_token'])[0],401)
+        finally:server.shutdown();thread.join(2);server.server_close()
+        server,thread=open_server()
+        try:
+            self.assertEqual(call(server,new['access_token'])[0],200)
+            m.forget_provider(server,'chatgpt')
+            self.assertEqual(call(server,new['access_token'])[0],401)
+        finally:server.shutdown();thread.join(2);server.server_close()
+        self.assertFalse(self.state().tokens)

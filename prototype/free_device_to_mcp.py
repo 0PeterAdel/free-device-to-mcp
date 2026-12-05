@@ -235,6 +235,12 @@ def forget_provider(s,provider):
                 if value['principal']==cid:file_scopes(s).revoke(key)
             access=screen_access(s)
             if (access.grant or {}).get('principal')==cid:access.revoke()
+            for job in s.jobs.values():
+                if s.workspace_owners.get(job.get('workspace_id'))!=cid:continue
+                if job['status'] in ('queued','awaiting approval'):
+                    job.update(status='cancelled',finished=stamp());history_update_locked(s,job)
+                elif job['status']=='running':
+                    job['status']='cancelling';history_update_locked(s,job)
             for wid,owner in list(s.workspace_owners.items()):
                 if owner==cid:
                     s.workspace_owners.pop(wid,None);workspace_map(s).pop(wid,None)
