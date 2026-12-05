@@ -5,6 +5,7 @@ import http.client
 import json
 import subprocess
 import threading
+import time
 import native_screen
 import stable_update
 from pathlib import Path
@@ -17,6 +18,32 @@ ALLOWED_EXTERNAL="https://chatgpt.com/plugins"
 WORLD="freemcp-desktop-controls"
 CHANNEL="freemcpService"
 ACTIONS={"start","stop","refresh","enable-startup","disable-startup","check-updates","apply-update"}
+
+
+UPDATE_INTERVAL_SECONDS=7*24*60*60
+
+
+class UpdateCheckSchedule:
+    """Coalesce lifecycle/manual requests; weekly checks while desktop is open."""
+    def __init__(self):
+        self.online=None
+        self.requested=True
+        self.last_attempt=None
+
+    def observe(self,online):
+        if self.online is not None and self.online!=online:
+            self.requested=True
+        self.online=online
+
+    def request(self):
+        self.requested=True
+
+    def due(self,now):
+        return self.requested or self.last_attempt is None or now-self.last_attempt>=UPDATE_INTERVAL_SECONDS
+
+    def begin(self,now):
+        self.requested=False
+        self.last_attempt=now
 
 
 def service_command(verb):
@@ -101,13 +128,23 @@ CONTROL_SCRIPT=r"""
     });
   }
   const updateSection=document.createElement('section');
+  updateSection.id='desktop-software-updates';
   updateSection.className='settings-section';
   const updateTitle=document.createElement('h3');updateTitle.textContent='Software updates';
   const updateInfo=document.createElement('p');updateInfo.className='note';updateInfo.textContent='Stable · main · Checking…';updateInfo.setAttribute('role','status');
-  const check=document.createElement('button');check.type='button';check.textContent='Check for Updates';
+  const scheduleInfo=document.createElement('p');scheduleInfo.className='note';scheduleInfo.textContent='Automatic checks: on app launch, bridge start/stop, and weekly while the app is open. Updates require confirmation.';
+  const lastChecked=document.createElement('p');lastChecked.className='note';lastChecked.textContent='Last check: not checked yet';
+  const check=document.createElement('button');check.id='desktop-check-updates';check.type='button';check.textContent='Check for Updates';
   const install=document.createElement('button');install.type='button';install.textContent='Update & Restart';install.hidden=true;
-  updateSection.append(updateTitle,updateInfo,check,install);
-  (document.getElementById('settings-general')||dialog.querySelector('.settings-content')||dialog).append(updateSection);
+  updateSection.append(updateTitle,updateInfo,check,install,lastChecked,scheduleInfo);
+  const general=document.getElementById('settings-general');
+  if(general)general.prepend(updateSection);
+  else {
+    // Offline and older dashboard layouts: keep the Settings heading first.
+    const heading=dialog.querySelector('.settings-heading');
+    if(heading)heading.after(updateSection);
+    else (dialog.querySelector('.settings-content')||dialog).prepend(updateSection);
+  }
   const banner=document.createElement('section');banner.className='panel';banner.hidden=true;banner.setAttribute('role','status');
   const title=document.createElement('strong');title.textContent='Update available';
   const desc=document.createElement('p');desc.className='note';
@@ -120,8 +157,9 @@ CONTROL_SCRIPT=r"""
   later.addEventListener('click',e=>{if(e.isTrusted){dismissed=banner.dataset.target;banner.hidden=true;banner.style.display='none';}});
   window.freemcpDesktopUpdateState=(state,busy)=>{
     updateInfo.textContent='Stable · main · '+state.message+(state.current?' · '+state.current.slice(0,7):'');
+    lastChecked.textContent='Last check: '+(state.last_checked||'not checked yet');
     const available=state.status==='available';
-    check.disabled=busy;install.hidden=!available;install.disabled=busy;install.textContent=busy&&state.status==='installing'?'Updating…':'Update & Restart';
+    check.disabled=busy;check.textContent=state.status==='checking'?'Checking…':'Check for Updates';install.hidden=!available;install.disabled=busy;install.textContent=busy&&state.status==='installing'?'Updating…':'Update & Restart';
     banner.dataset.target=state.target||'';
     banner.hidden=!(available&&dismissed!==state.target);banner.style.display=banner.hidden?'none':'';
     desc.textContent='New revision '+(state.target||'').slice(0,7)+' is available. Local configuration is preserved; remembered OAuth can resume after restart; execution grants reset.';
@@ -187,6 +225,8 @@ def main():
             self.auto_start=None
             self.screen_stop=threading.Event()
             self.screen_worker=None
+            self.update_schedule=UpdateCheckSchedule()
+            self.last_checked=None
             self.update_state={'status':'idle','message':'Not checked'}
             self.update_busy=False
             self.update_applying=False
@@ -197,6 +237,7 @@ def main():
                 self.window.present()
                 return
             self.ready=None
+            self.update_schedule=UpdateCheckSchedule()
             self.screen_stop.set()
             self.screen_stop=threading.Event()
             self.auto_start=startup_state()
@@ -222,7 +263,6 @@ def main():
             self.window.show_all()
             self.poll()
             self.poll_id=GLib.timeout_add_seconds(2,self.poll)
-            self.check_updates()
 
         def destroyed(self,*_):
             self.screen_stop.set()
@@ -261,7 +301,7 @@ def main():
             args=json.dumps([bool(self.ready),busy,label,self.error,self.auto_start])
             js="if(typeof window.freemcpDesktopState==='function') window.freemcpDesktopState(..."+args+");"
             self.web.run_javascript_in_world(js,WORLD,None,None,None)
-            args=json.dumps([self.update_state,self.update_busy or busy])
+            args=json.dumps([{**self.update_state,'last_checked':self.last_checked},self.update_busy or busy])
             self.web.run_javascript_in_world("if(typeof window.freemcpDesktopUpdateState==='function') window.freemcpDesktopUpdateState(..."+args+");",WORLD,None,None,None)
 
         def update_worker(self,operation):
@@ -276,6 +316,8 @@ def main():
             threading.Thread(target=worker,daemon=False).start()
 
         def update_finished(self,state):
+            if not self.update_applying:
+                self.last_checked=time.strftime('%Y-%m-%d %H:%M')
             self.update_state=state
             self.update_busy=False
             self.update_applying=False
@@ -290,7 +332,14 @@ def main():
             return False
 
         def check_updates(self):
-            if self.update_busy or self.pending is not None:return
+            self.update_schedule.request()
+            self.maybe_check_updates()
+
+        def maybe_check_updates(self):
+            if self.window is None or self.update_busy or self.pending is not None or self.update_applying:return
+            now=time.monotonic()
+            if not self.update_schedule.due(now):return
+            self.update_schedule.begin(now)
             self.update_state={"status":"checking","message":"Checking for updates…"}
             self.update_worker(lambda: stable_update.check(Path(__file__).resolve().parent))
 
@@ -384,6 +433,7 @@ def main():
                 conn.close()
             changed=self.ready!=online
             self.ready=online
+            self.update_schedule.observe(online)
             if online:self.poll_screen()
             if changed or force:
                 if online:
@@ -392,6 +442,7 @@ def main():
                     self.web.load_html(offline_html(),None)
             else:
                 self.sync_controls()
+            self.maybe_check_updates()
             return True
 
     app=Application()

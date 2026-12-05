@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import unittest
 import stable_update as u
-from desktop_app import allowed_action, CONTROL_SCRIPT
+from desktop_app import allowed_action, CONTROL_SCRIPT, UpdateCheckSchedule, UPDATE_INTERVAL_SECONDS
 
 A="a"*40
 B="b"*40
@@ -123,3 +123,44 @@ class GitUpdateIntegration(unittest.TestCase):
         (self.installed/"notes.txt").unlink()
         self.run_git(self.installed,"switch","-c","test-feature")
         with self.assertRaisesRegex(u.UpdateError,"branch"):u.check(self.installed)
+
+class UpdateScheduleTests(unittest.TestCase):
+    def test_startup_once_and_weekly_interval(self):
+        schedule=UpdateCheckSchedule()
+        schedule.observe(False)
+        self.assertTrue(schedule.due(0))
+        schedule.begin(0)
+        for now in (1,60,UPDATE_INTERVAL_SECONDS-1):
+            schedule.observe(False)
+            self.assertFalse(schedule.due(now))
+        self.assertTrue(schedule.due(UPDATE_INTERVAL_SECONDS))
+        schedule.begin(UPDATE_INTERVAL_SECONDS)
+        self.assertFalse(schedule.due(UPDATE_INTERVAL_SECONDS+1))
+
+    def test_start_stop_and_manual_request(self):
+        schedule=UpdateCheckSchedule()
+        schedule.observe(False);schedule.begin(0)
+        schedule.observe(True)
+        self.assertTrue(schedule.due(1));schedule.begin(1)
+        schedule.observe(True)
+        self.assertFalse(schedule.due(2))
+        schedule.observe(False)
+        self.assertTrue(schedule.due(3));schedule.begin(3)
+        schedule.request()
+        self.assertTrue(schedule.due(4));schedule.begin(4)
+        self.assertFalse(schedule.due(5))
+
+    def test_busy_lifecycle_changes_coalesce_until_worker_available(self):
+        schedule=UpdateCheckSchedule()
+        schedule.observe(True);schedule.begin(10)
+        schedule.observe(False);schedule.observe(True);schedule.request()
+        self.assertTrue(schedule.due(20))
+        schedule.begin(20)
+        self.assertFalse(schedule.due(21))
+
+    def test_update_controls_first_in_general_and_available_offline(self):
+        self.assertIn("general.prepend(updateSection)",CONTROL_SCRIPT)
+        self.assertIn("heading.after(updateSection)",CONTROL_SCRIPT)
+        self.assertIn("desktop-check-updates",CONTROL_SCRIPT)
+        self.assertIn("Last check:",CONTROL_SCRIPT)
+        self.assertIn("weekly while the app is open",CONTROL_SCRIPT)
