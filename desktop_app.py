@@ -162,7 +162,7 @@ CONTROL_SCRIPT=r"""
     check.disabled=busy;check.textContent=state.status==='checking'?'Checking…':'Check for Updates';install.hidden=!available;install.disabled=busy;install.textContent=busy&&state.status==='installing'?'Updating…':'Update & Restart';
     banner.dataset.target=state.target||'';
     banner.hidden=!(available&&dismissed!==state.target);banner.style.display=banner.hidden?'none':'';
-    desc.textContent='New revision '+(state.target||'').slice(0,7)+' is available. Local configuration is preserved; remembered OAuth can resume after restart; execution grants reset.';
+    desc.textContent='New revision '+(state.target||'').slice(0,7)+' is available. Local configuration is preserved; remembered OAuth can resume after restart; temporary device grants reset; explicit startup command access preferences still apply.';
     updateNow.disabled=busy;
   };
   window.freemcpDesktopState=(online,busy,message,error,autoStart)=>{
@@ -346,7 +346,7 @@ def main():
         def apply_update(self):
             if self.update_busy or self.pending is not None or self.update_state.get("status")!="available":return
             dialog=Gtk.MessageDialog(transient_for=self.window,modal=True,message_type=Gtk.MessageType.WARNING,buttons=Gtk.ButtonsType.OK_CANCEL,text="Update and restart FreeMCP?")
-            dialog.format_secondary_text("Only the official main branch will be installed. Running or pending commands must finish first. Remembered OAuth connections can resume if their credentials remain valid. Full Access and temporary device grants reset. Your ngrok settings are preserved.")
+            dialog.format_secondary_text("Only the official main branch will be installed. Running or pending commands must finish first. Remembered OAuth connections can resume if their credentials remain valid. Temporary device grants reset. Full Access resets unless explicitly configured for startup with the same remembered connections. Your ngrok settings are preserved.")
             approved=dialog.run()==Gtk.ResponseType.OK
             dialog.destroy()
             if not approved:return

@@ -1,6 +1,6 @@
 # Command execution and recovery
 
-FreeMCP runs locally approved jobs asynchronously. The tools require OAuth. The pairing page offers a disclosed Full Access option, which is preselected; uncheck it for Need Review. Full Access requires explicit local consent, allows a configured duration or no separate access timer within the bridge lifetime and valid OAuth, and resets on restart. Neither mode is a sandbox. Use a regular dedicated test account.
+FreeMCP runs locally approved jobs asynchronously. The tools require OAuth. The pairing page offers a disclosed Full Access option, which is preselected; uncheck it for Need Review. Full Access requires explicit local consent, allows a configured duration or no separate access timer within the bridge lifetime and valid OAuth, and resets on restart unless the local owner has explicitly enabled startup access for the same remembered provider identities. Neither mode is a sandbox. Use a regular dedicated test account.
 
 ## Submit once, then poll
 

@@ -44,7 +44,7 @@ Real Web pairing, discovery of 20 tools and a GPU temperature diagnostic were de
 
 - **Remember this connection:** on supported POSIX systems, valid remembered authorization can resume after bridge restart; refresh-capable clients can renew within the authorization window.
 - **Disconnect:** revoke a provider locally. Expired authorization, a changed hostname, or a replacement registration requires pairing again.
-- **Need Review:** access grants reset when the bridge restarts. Remembering an account does not remember Full Access or temporary file/screen permissions.
+- **Need Review:** access grants reset when the bridge restarts. Remembering an account alone does not remember Full Access or temporary file/screen permissions. An explicit Settings → Access → Default at startup choice can enable automatic command access only for the exact remembered provider set; Need Review, new pairing, disconnect or changing the session duration clears it.
 
 Real reboot validation remains open in [#59](https://github.com/0PeterAdel/free-device-to-mcp/issues/59); Windows private storage in [#60](https://github.com/0PeterAdel/free-device-to-mcp/issues/60).
 
