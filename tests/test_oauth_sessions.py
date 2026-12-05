@@ -137,3 +137,68 @@ class OAuthSessionTests(unittest.TestCase):
         page=m.pairing_page('fixture','chatgpt',True,True)
         self.assertIn('name="full_access" value="1" checked',page)
         self.assertIn('without per-command review',page)
+
+    def test_failed_persistence_does_not_claim_provider_or_workspace(self):
+        from unittest.mock import patch
+        s=self.state()
+        errors=[]
+        h=SimpleNamespace(server=s,send=lambda *args:self.fail('issued despite storage failure'),error=lambda *args:errors.append(args))
+        with patch.object(s.oauth_sessions,'replace',side_effect=OSError('fixture')):
+            m.Handler.issue_token(h,self.cid,True,remember=True)
+        self.assertEqual(errors,[('server_error',500)])
+        self.assertEqual(s.paired_providers,{})
+        self.assertEqual(s.workspace_owners,{})
+        self.assertEqual(s.tokens,{})
+        self.issue(s,self.cid,remember=True)
+        self.assertTrue(m.principal_is_active(s,self.cid))
+
+    def test_expired_access_restores_refresh_only_and_expired_grant_restores_nothing(self):
+        s=self.state()
+        self.issue(s,self.cid,remember=True)
+        record=dict(s.oauth_sessions.records[self.cid])
+        record['access_exp']=int(time.time())-1
+        s.oauth_sessions.replace(self.cid,record)
+        fresh=self.state()
+        self.assertEqual(fresh.tokens,{})
+        self.assertIn(record['refresh'],fresh.refresh)
+        self.assertEqual(m.connected_providers(fresh),[])
+        self.assertEqual(m.remembered_providers(fresh),['chatgpt'])
+        record['expires']=record['access_exp']
+        s.oauth_sessions.replace(self.cid,record)
+        fresh=self.state()
+        self.assertEqual(fresh.tokens,{})
+        self.assertEqual(fresh.refresh,{})
+        self.assertEqual(fresh.paired_providers,{})
+
+    def test_corruption_fails_closed_without_overwriting_file(self):
+        s=self.state()
+        self.issue(s,self.cid,remember=True)
+        s.oauth_sessions.path.write_text('{invalid-json')
+        with self.assertRaises(ValueError):self.state()
+        self.assertEqual(s.oauth_sessions.path.read_text(),'{invalid-json')
+
+    def test_failed_atomic_replace_preserves_previous_refresh(self):
+        from unittest.mock import patch
+        s=self.state()
+        old=self.issue(s,self.cid,remember=True)
+        before=s.oauth_sessions.path.read_bytes()
+        errors=[]
+        h=SimpleNamespace(server=s,send=lambda *args:self.fail('issued despite storage failure'),error=lambda *args:errors.append(args))
+        with patch('prototype.oauth_sessions.os.replace',side_effect=OSError('fixture')):
+            m.Handler.issue_token(h,self.cid,True,remember=True,old_refresh=m.digest(old['refresh_token']),old_access=m.digest(old['access_token']),absolute_exp=s.oauth_sessions.records[self.cid]['expires'])
+        self.assertEqual(errors,[('server_error',500)])
+        self.assertEqual(s.oauth_sessions.path.read_bytes(),before)
+        self.assertIn(m.digest(old['refresh_token']),self.state().refresh)
+
+    def test_unapproved_registration_expiration_preserves_approved_and_pending(self):
+        s=self.state()
+        self.issue(s,self.cid,remember=True)
+        stale='c'*43
+        s.clients[stale]=dict(s.clients[self.other])
+        now=time.monotonic()
+        s.unapproved_clients={self.cid:now-1,self.other:now-1,stale:now-1}
+        s.pending={'fixture':({'client_id':self.other},now+20)}
+        m.prune_unapproved_registrations(s)
+        self.assertNotIn(stale,s.clients)
+        self.assertIn(self.cid,s.clients)
+        self.assertIn(self.other,s.clients)
