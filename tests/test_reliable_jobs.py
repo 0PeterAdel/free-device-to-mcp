@@ -166,3 +166,32 @@ class ReliableJobs(unittest.TestCase):
         m.schedule_next(self.s)
         self.assertEqual(sum(j['status']=='awaiting approval' for j in self.s.jobs.values()),m.MAX_PENDING)
 
+
+    def test_request_recovery_after_cwd_removed(self):
+        from pathlib import Path
+        self.s.full_until=0
+        self.s.bridge_instance='a'*24
+        with tempfile.TemporaryDirectory() as root:
+            args={**self.args('print(1)',request_id='moved-cwd-01',expected_bridge_instance='a'*24),'cwd':root}
+            first=m.queue_command(self.s,args)
+            m.cancel_command(self.s,first['id'])
+        self.assertFalse(Path(root).exists())
+        replay=m.queue_command(self.s,args)
+        self.assertEqual(first['id'],replay['id'])
+        self.assertTrue(replay['deduplicated'])
+        self.assertEqual(replay['workspace_id'],first['workspace_id'])
+        self.assertEqual(replay['bridge_instance'],'a'*24)
+        with self.assertRaisesRegex(ValueError,'Bridge instance'):
+            m.queue_command(self.s,{**args,'expected_bridge_instance':'b'*24})
+        self.assertEqual(len(self.s.jobs),1)
+
+    def test_exact_request_lookup_is_workspace_scoped(self):
+        self.s.full_until=0
+        a=m.create_workspace(self.s,'A')['id']
+        b=m.create_workspace(self.s,'B')['id']
+        first=m.queue_command(self.s,self.args('print(1)',workspace_id=a,request_id='shared-key-01'))
+        second=m.queue_command(self.s,self.args('print(2)',workspace_id=b,request_id='shared-key-01'))
+        self.assertEqual([x['id'] for x in m.list_commands(self.s,a,request_id='shared-key-01')['jobs']],[first['id']])
+        self.assertEqual([x['id'] for x in m.list_commands(self.s,b,request_id='shared-key-01')['jobs']],[second['id']])
+        self.assertEqual(m.list_commands(self.s,a,request_id='missing-key-01')['jobs'],[])
+        with self.assertRaises(ValueError):m.list_commands(self.s,request_id='bad')
