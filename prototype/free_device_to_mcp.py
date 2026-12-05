@@ -841,8 +841,9 @@ body{background:radial-gradient(ellipse at 0% 0%,#d4e5f7,transparent 50%),radial
 }
 """
 
-def pairing_page(nonce, provider=None, remember=False):
+def pairing_page(nonce, provider=None, remember=False, access_choice=False):
     name={'chatgpt':'ChatGPT','claude':'Claude','gemini':'Gemini'}.get(provider,'your selected AI provider')
+    access_html='<section class="permissions"><label><input type="checkbox" name="full_access" value="1" checked> Full Access for this running session</label><p class="hint">All connected providers may run commands using your account permissions without per-command review. They may read, change or delete accessible files. Uncheck for Need Review. You can change the timer or disable Full Access in the local app. No OS elevation; this is not a sandbox.</p></section>' if access_choice else ''
     remember_html='<label><input type="checkbox" name="remember" value="1" checked> Remember this connection after restart (up to 30 days)</label><p class="hint">Automatic command permissions are not remembered. Disconnect from the local dashboard to revoke the saved authorization.</p>' if remember else ''
     return ('''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -855,12 +856,12 @@ def pairing_page(nonce, provider=None, remember=False):
 <p>Authorize '''+html.escape(name)+''' to connect to your local device bridge. Continue only if this is the provider you selected.</p>
 <section class="permissions" aria-label="Requested permissions"><strong>What this connection allows</strong><ul>
 <li>Read-only predefined diagnostics</li><li>Individual command requests under your local access settings</li>
-<li>Full Access is the suggested starting selection; automatic execution requires local confirmation</li><li>No automatic administrator elevation</li></ul></section>
+<li>Full Access requires explicit authorization during pairing or in the local app</li><li>No automatic administrator elevation</li></ul></section>
 <form method="post" action="/approve"><input type="hidden" name="nonce" value="'''
     +html.escape(nonce,quote=True)+'''"><label for="pair">Shared pairing code</label>
 <input id="pair" name="pair" type="password" required autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="pair-help">
 <p class="hint" id="pair-help">Copy the code from your local dashboard. Never use your operating system password.</p>
-'''+remember_html+'''<button type="submit">Authorize device</button></form></section>
+'''+remember_html+access_html+'''<button type="submit">Authorize device</button></form></section>
 <footer>Local execution · You control access</footer></main></body></html>''')
 
 
@@ -874,7 +875,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_request(self,code='-',size='-'):
         path=urlsplit(self.path).path
         if path in ('/mcp','/register','/authorize','/approve','/token','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp','/.well-known/oauth-authorization-server','/.well-known/openid-configuration'):
-            print(f'[HTTP] {self.command} {path} -> {code}',flush=True)
+            print(f'[HTTP] {self.command} {path} -> {code} client={"google" if self.google_request() else "other"}',flush=True)
     def send(self,status,obj=None,headers=None,page=False):
         data=b'' if obj is None else (obj.encode() if page else json.dumps(obj).encode())
         self.send_response(status)
@@ -897,12 +898,31 @@ class Handler(BaseHTTPRequestHandler):
         h=self.headers.get('Authorization',''); token=h[7:] if h.startswith('Bearer ') else ''
         record=s.tokens.get(digest(token)) if token else None
         return bool(time.monotonic()<s.deadline and record and record['exp']>time.monotonic() and record['resource']==s.resource and record['scope']==SCOPE)
+    def google_request(self):
+        # Documented Google User-Agent is a compatibility hint, never identity.
+        return self.headers.get('User-Agent','').strip().lower()=='google'
     def challenge_header(self):
-        return f'Bearer resource_metadata="{self.server.base}/.well-known/oauth-protected-resource", scope="{SCOPE}", error_description="OAuth login required"'
+        suffix='/mcp' if self.google_request() else ''
+        invalid=', error="invalid_token"' if self.headers.get('Authorization','').startswith('Bearer ') else ''
+        return f'Bearer resource_metadata="{self.server.base}/.well-known/oauth-protected-resource{suffix}", scope="{SCOPE}"{invalid}'
+    def google_challenge(self):
+        if not self.google_request() or self.token_valid():return False
+        self.close_connection=True
+        # Drain only a bounded body to avoid a connection reset on some clients.
+        if self.command=='POST' and not self.headers.get('Transfer-Encoding'):
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if 0<length<=16384:self.rfile.read(length)
+            except (ValueError,OSError):pass
+        print('[DISCOVERY] Google request requires OAuth before JSON parsing',flush=True)
+        self.send(401,headers={'WWW-Authenticate':self.challenge_header()})
+        return True
     def transport_ok(self):
-        if self.headers.get('Origin') not in (None,self.server.base): self.send(403); return False
+        if self.headers.get('Origin') not in (None,self.server.base):
+            print('[DISCOVERY] Rejected foreign Origin',flush=True);self.send(403);return False
         v=self.headers.get('MCP-Protocol-Version')
-        if v and v not in PROTOCOLS: self.send(400); return False
+        if v and v not in PROTOCOLS:
+            print('[DISCOVERY] Unsupported protocol version header',flush=True);self.send(400);return False
         return True
     def log_route(self):
         path=urlsplit(self.path).path
@@ -933,6 +953,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200,{'issuer':s.base,'authorization_endpoint':s.base+'/authorize','token_endpoint':s.base+'/token','registration_endpoint':s.base+'/register','client_id_metadata_document_supported':False,'response_types_supported':['code'],'grant_types_supported':['authorization_code','refresh_token'],'token_endpoint_auth_methods_supported':['none','client_secret_post','client_secret_basic'],'code_challenge_methods_supported':['S256'],'scopes_supported':[SCOPE],'authorization_response_iss_parameter_supported':True}); return
         if u.path=='/mcp':
             if self.transport_ok():
+                if self.google_challenge():return
                 headers={'Allow':'POST'}
                 if not self.token_valid(): headers['WWW-Authenticate']=self.challenge_header()
                 self.send(405,headers=headers)
@@ -954,7 +975,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(s.pending)>=32 or not pairing_available(s,redirect_provider(redirect),p.get('client_id')):
             print('[AUTH] Authorization rejected: pairing already used or pending limit',flush=True); self.error('access_denied',403); return
         nonce=secret(); s.pending[nonce]=(p,time.monotonic()+300)
-        page=pairing_page(nonce, redirect_provider(redirect),getattr(s,'oauth_sessions',None) is not None)
+        page=pairing_page(nonce, redirect_provider(redirect),getattr(s,'oauth_sessions',None) is not None,hasattr(s,'paired_providers'))
         self.send(200,page,page=True)
     def do_DELETE(self):
         if self.path=='/mcp' and self.transport_ok(): self.send(405,headers={'Allow':'POST'})
@@ -968,6 +989,7 @@ class Handler(BaseHTTPRequestHandler):
         if time.monotonic()>=s.deadline: self.send(410); return
         if path=='/mcp':
             if not self.transport_ok(): return
+            if self.google_challenge():return
             try: m=self.read('application/json')
             except (ValueError,UnicodeError):
                 print('[DISCOVERY] Invalid JSON transport body or content type',flush=True)
@@ -1028,7 +1050,7 @@ class Handler(BaseHTTPRequestHandler):
                 print('[AUTH] Approval rejected: incorrect pairing code',flush=True)
                 req=item[0]; self.send(303,headers={'Location':req['redirect_uri']+'?'+urlencode({'error':'access_denied','state':req['state'],'iss':s.base})}); return
             if not hasattr(s,'paired_providers'): s.pair_used=True
-            req={**item[0],'remember':p.get('remember')=='1' and getattr(s,'oauth_sessions',None) is not None}; code=secret(); s.codes[digest(code)]=(req,time.monotonic()+120)
+            req={**item[0],'remember':p.get('remember')=='1' and getattr(s,'oauth_sessions',None) is not None,'full_access':p.get('full_access')=='1' and hasattr(s,'paired_providers')}; code=secret(); s.codes[digest(code)]=(req,time.monotonic()+120)
             print('[AUTH] Local pairing approved; authorization code issued',flush=True); audit(s,provider=redirect_provider(req['redirect_uri']),kind='auth',status='approved',detail='Local pairing approved')
             self.send(303,headers={'Location':req['redirect_uri']+'?'+urlencode({'code':code,'state':req['state'],'iss':s.base})}); return
         grant=p.get('grant_type')
@@ -1067,8 +1089,8 @@ class Handler(BaseHTTPRequestHandler):
             provider=redirect_provider(req['redirect_uri'])
             if provider is None or provider_for_client(s,cid)!=provider or s.paired_providers.get(provider,cid)!=cid: self.error('invalid_grant'); return
         del s.codes[key]
-        print('[AUTH] PKCE verified',flush=True); self.issue_token(cid,'refresh_token' in c['grants'],remember=req.get('remember',False))
-    def issue_token(self,cid,with_refresh,refresh_deadline=None,remember=False,old_refresh=None,old_access=None,absolute_exp=None):
+        print('[AUTH] PKCE verified',flush=True); self.issue_token(cid,'refresh_token' in c['grants'],remember=req.get('remember',False),pairing_full_access=req.get('full_access',False))
+    def issue_token(self,cid,with_refresh,refresh_deadline=None,remember=False,old_refresh=None,old_access=None,absolute_exp=None,pairing_full_access=False):
         s=self.server; now=time.monotonic(); wall=int(time.time()); token=secret(); key=digest(token)
         store=getattr(s,'oauth_sessions',None)
         provider=provider_for_client(s,cid)
@@ -1105,6 +1127,13 @@ class Handler(BaseHTTPRequestHandler):
                         if v.get('client_id')==cid:mapping.pop(k,None)
             s.tokens[key]={'exp':now+ttl,'resource':s.resource,'scope':SCOPE,'client_id':cid}
             if refresh_key:s.refresh[refresh_key]={'exp':grant_deadline,'client_id':cid,'access_key':key}
+            # Only a successfully exchanged, locally approved pairing code can activate this option.
+            # Never infer it from a refresh, restored token, or user-agent.
+            if pairing_full_access and old_refresh is None and hasattr(s,'paired_providers'):
+                s.access_duration=getattr(s,'access_duration',None)
+                s.full_until=min(s.deadline,float('inf') if s.access_duration is None else now+s.access_duration*60)
+                s.grant_epoch=getattr(s,'grant_epoch',0)+1
+        if pairing_full_access:audit(s,provider=provider,kind='security',status='full access',detail='Owner selected automatic command access at OAuth pairing')
         result={'access_token':token,'token_type':'Bearer','expires_in':ttl,'scope':SCOPE}
         if refresh:result['refresh_token']=refresh
         print('[AUTH] Access token issued',flush=True); audit(s,provider=provider,kind='auth',status='connected',detail='OAuth token issued'); self.send(200,result)
@@ -1174,8 +1203,8 @@ DASHBOARD_CSS += r"""
 """
 DASHBOARD_JS += r"""
 const previousRender=render;render=function(){previousRender();const full=data.access_mode==='full';txt('access-status',full?'Full Access':'Need Review');el('review-mode').setAttribute('aria-pressed',String(!full));el('full-mode').setAttribute('aria-pressed',String(full));el('full-mode').disabled=!data.connected||full;el('review-mode').disabled=!full;txt('access-detail',full?'Automatic execution enabled for new commands · '+(data.access_remaining===null?'No expiration.':Math.floor(data.access_remaining/60)+'m '+data.access_remaining%60+'s left.')+' Returning to review does not stop a command already running.':'New commands require local approval. Existing pending requests remain pending.');};
-let fullPreference=60,choiceKey='',choiceDone='',choiceBusy=false;
-try{const saved=JSON.parse(localStorage.getItem('fdmcp-full-duration')||'60');if(saved===null||Number.isInteger(saved)&&saved>=1&&saved<=1440)fullPreference=saved;}catch(_){}
+let fullPreference=null,choiceKey='',choiceDone='',choiceBusy=false;
+try{const saved=JSON.parse(localStorage.getItem('fdmcp-full-duration')||'null');if(saved===null||Number.isInteger(saved)&&saved>=1&&saved<=1440)fullPreference=saved;}catch(_){}
 const durationLabel=n=>n===null?'No expiration':n+' minutes';
 function validFullPreference(n){return n===null||Number.isInteger(n)&&n>=1&&n<=1440;}
 function syncAccessPreference(){txt('first-full-label','Full Access · '+durationLabel(fullPreference));txt('full-mode','Full Access · '+durationLabel(fullPreference));}
@@ -1267,7 +1296,7 @@ el('cancel-session').onclick=closeSessionEditor;
 saveFull.onclick=async()=>{const never=fullChoice.value==='never',custom=fullChoice.value==='custom',minutes=never?null:Number(custom?fullMinutes.value:fullChoice.value);
  if(!never&&((custom&&!fullMinutes.checkValidity())||!Number.isInteger(minutes)||minutes<1||minutes>1440)){txt('full-feedback','Choose a valid duration.');return;}
  saveFull.disabled=true;
- try{if(data&&data.access_mode==='full'&&!await changeAccess('full',minutes)){txt('full-feedback','Active access was not changed.');return;}storeFullPreference(minutes);loadFullChoice();if(data)render();txt('full-feedback',data&&data.access_mode==='full'?'Saved and active.':'Saved. Full Access still requires local confirmation.');}finally{saveFull.disabled=false;}
+ try{if(data&&data.access_mode==='full'){if(!await changeAccess('full',minutes)){txt('full-feedback','Active access was not changed.');return;}}else if(data){const r=await fetch('/access-preference',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({minutes})});if(!r.ok){txt('full-feedback','Preference was not changed.');return;}}storeFullPreference(minutes);loadFullChoice();if(data)render();txt('full-feedback',data&&data.access_mode==='full'?'Saved and active.':'Saved. Full Access still requires local confirmation.');}finally{saveFull.disabled=false;}
 };
 saveSession.onclick=async()=>{const never=sessionChoice.value==='never',custom=sessionChoice.value==='custom',minutes=Number(custom?sessionMinutes.value:sessionChoice.value);
  if(!data||(!never&&((custom&&!sessionMinutes.checkValidity())||!Number.isInteger(minutes)||minutes<1||minutes>1440))){txt('session-feedback','Choose a valid duration while the bridge is online.');return;}
@@ -1344,7 +1373,7 @@ def open_dashboard(port, app=False):
 class Dashboard(BaseHTTPRequestHandler):
     def do_POST(self):
         host='127.0.0.1:'+str(self.server.server_port); s=self.server.mcp
-        if self.path not in ('/decision','/access-mode','/session-duration','/cancel-command','/share-file','/revoke-share','/job-history','/grant-file-scope','/revoke-file-scope','/screen-grant','/screen-revoke','/screen-claim','/screen-result','/forget-provider') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce):
+        if self.path not in ('/decision','/access-mode','/session-duration','/cancel-command','/share-file','/revoke-share','/job-history','/grant-file-scope','/revoke-file-scope','/screen-grant','/screen-revoke','/screen-claim','/screen-result','/forget-provider','/access-preference') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce):
             # Drain only a bounded, declared body before rejecting. Closing a
             # socket with unread data can reset the response on Windows.
             self.close_connection=True
@@ -1358,6 +1387,12 @@ class Dashboard(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if self.headers.get('Transfer-Encoding') or self.headers.get_content_type()!='application/json' or not 0<n<=(4*((SHARE_LIMIT+2)//3)+4096 if self.path=='/share-file' else 4*((MAX_SCREEN_BYTES+2)//3)+4096 if self.path=='/screen-result' else 4096): raise ValueError()
             a=json.loads(self.rfile.read(n))
+            if self.path=='/access-preference':
+                if not isinstance(a,dict) or set(a)!={'minutes'} or (a['minutes'] is not None and (type(a['minutes']) is not int or not 1<=a['minutes']<=1440)):raise ValueError()
+                with s.jobs_lock:
+                    if full_access_active(s):raise ValueError('Change active access through the confirmation control')
+                    s.access_duration=a['minutes']
+                self.send_response(204);self.end_headers();return
             if self.path=='/forget-provider':
                 if not isinstance(a,dict) or set(a)!={'provider','confirm'} or a['confirm']!='Disconnect provider':raise ValueError()
                 forget_provider(s,a['provider']);self.send_response(204);self.end_headers();return
@@ -1480,7 +1515,7 @@ class Dashboard(BaseHTTPRequestHandler):
             with s.jobs_lock:
                 jobs=[{k:(v[:2048] if k in ('stdout','stderr') else v) for k,v in j.items() if k!='expires'} for j in s.jobs.values() if j['status'] in ('queued','running','cancelling') or (j['status']=='awaiting approval' and j['expires']>now)]
             with s.jobs_lock: scopes=file_scopes(s).list(local=True)
-            data=json.dumps({'screen_access':screen_state(s,local=True),'file_scopes':scopes,'file_scopes_supported':file_scopes_supported(),'access_mode':'full' if full_access_active(s) else 'review','access_remaining':full_access_remaining(s,now),'access_duration':getattr(s,'access_duration',60),'session_duration':getattr(s,'session_duration',None if s.deadline==float('inf') else max(1,int((s.deadline-now+59)//60))),'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'connected_provider':active_provider(s),'connected_providers':connected_providers(s),'remembered_providers':remembered_providers(s),'paired_providers':list(getattr(s,'paired_providers',{})),'remember_supported':getattr(s,'oauth_sessions',None) is not None,'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events,'shares':shared_files(s,local=True),'workspaces':list_workspaces(s)['workspaces'],'history_enabled':getattr(s,'job_archive',None) is not None,'history_supported':os.name=='posix','history_error':bool(getattr(s,'history_error',False))}); typ='application/json'
+            data=json.dumps({'screen_access':screen_state(s,local=True),'file_scopes':scopes,'file_scopes_supported':file_scopes_supported(),'access_mode':'full' if full_access_active(s) else 'review','access_remaining':full_access_remaining(s,now),'access_duration':getattr(s,'access_duration',None),'session_duration':getattr(s,'session_duration',None if s.deadline==float('inf') else max(1,int((s.deadline-now+59)//60))),'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'connected_provider':active_provider(s),'connected_providers':connected_providers(s),'remembered_providers':remembered_providers(s),'paired_providers':list(getattr(s,'paired_providers',{})),'remember_supported':getattr(s,'oauth_sessions',None) is not None,'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events,'shares':shared_files(s,local=True),'workspaces':list_workspaces(s)['workspaces'],'history_enabled':getattr(s,'job_archive',None) is not None,'history_supported':os.name=='posix','history_error':bool(getattr(s,'history_error',False))}); typ='application/json'
         else: self.send_error(404); return
         raw=data.encode(); self.send_response(200); self.send_header('Content-Type',typ); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer'); self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"); self.end_headers(); self.wfile.write(raw)
 
@@ -1796,7 +1831,7 @@ if __name__=='__main__':
         except (OSError,ValueError) as e: raise SystemExit('Cannot load private OAuth registration store: '+str(e))
     pair=secrets.token_hex(16)
     with HTTPServer(('127.0.0.1',a.port),Handler) as s, HTTPServer(('127.0.0.1',a.dashboard_port),Dashboard) as ui:
-        s.base=base; s.resource=base+'/mcp'; s.pair_hash=digest(pair); s.local_pair=pair; s.pair_used=False; s.paired_providers={}; s.workspace_owners={}; s.clients=registry.clients.copy() if registry is not None else {}; s.client_registry=registry; s.pending={}; s.codes={}; s.tokens={}; s.refresh={}; s.timeout=.5; s.deadline=float('inf') if a.no_expiration else time.monotonic()+a.minutes*60; s.audit=deque(maxlen=200); s.audit_lock=threading.Lock(); s.audit_seq=0; s.completed=0; ui.mcp=s; s.jobs={}; s.jobs_lock=threading.Lock(); s.ui_nonce=secret(); s.full_until=0; s.access_duration=60; s.session_duration=None if a.no_expiration else a.minutes
+        s.base=base; s.resource=base+'/mcp'; s.pair_hash=digest(pair); s.local_pair=pair; s.pair_used=False; s.paired_providers={}; s.workspace_owners={}; s.clients=registry.clients.copy() if registry is not None else {}; s.client_registry=registry; s.pending={}; s.codes={}; s.tokens={}; s.refresh={}; s.timeout=.5; s.deadline=float('inf') if a.no_expiration else time.monotonic()+a.minutes*60; s.audit=deque(maxlen=200); s.audit_lock=threading.Lock(); s.audit_seq=0; s.completed=0; ui.mcp=s; s.jobs={}; s.jobs_lock=threading.Lock(); s.ui_nonce=secret(); s.full_until=0; s.access_duration=None; s.session_duration=None if a.no_expiration else a.minutes
         s.auth_lock=threading.RLock();s.oauth_sessions=None
         if registry is not None:
             try:s.oauth_sessions=OAuthSessions(base);restore_oauth_sessions(s)

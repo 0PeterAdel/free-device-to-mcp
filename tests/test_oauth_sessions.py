@@ -126,3 +126,14 @@ class OAuthSessionTests(unittest.TestCase):
             self.assertEqual(call(server,new['access_token'])[0],401)
         finally:server.shutdown();thread.join(2);server.server_close()
         self.assertFalse(self.state().tokens)
+
+    def test_pairing_consent_grants_access_without_extra_dialog(self):
+        s=self.state()
+        self.assertFalse(m.full_access_active(s))
+        self.issue(s,self.cid,remember=True,pairing_full_access=True)
+        self.assertTrue(m.full_access_active(s))
+        self.assertIsNone(s.access_duration)
+        self.assertFalse(m.full_access_active(self.state()))
+        page=m.pairing_page('fixture','chatgpt',True,True)
+        self.assertIn('name="full_access" value="1" checked',page)
+        self.assertIn('without per-command review',page)

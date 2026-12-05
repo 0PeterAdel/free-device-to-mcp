@@ -77,6 +77,25 @@ class RuntimeSmokeTests(unittest.TestCase):
         status,_=self.request('HEAD','/mcp',headers={'Origin':'https://foreign.invalid'})
         self.assertEqual(status,403)
 
+    def test_google_discovery_requires_auth_before_body_parsing(self):
+        conn=http.client.HTTPConnection('127.0.0.1',self.s.server_port,timeout=5)
+        try:
+            conn.request('POST','/mcp',b'',{'User-Agent':'Google'})
+            r=conn.getresponse()
+            self.assertEqual(r.status,401)
+            self.assertIn('/.well-known/oauth-protected-resource/mcp',r.getheader('WWW-Authenticate'))
+            self.assertEqual(r.read(),b'')
+        finally:conn.close()
+        for method in ('GET','HEAD'):
+            self.assertEqual(self.request(method,'/mcp',headers={'User-Agent':'Google'})[0],401)
+        status,_=self.request('POST','/mcp',{'jsonrpc':'2.0','id':1,'method':'tools/call','params':{'name':'run_probe','arguments':{}}},{'User-Agent':'Google'})
+        self.assertEqual(status,401)
+        self.assertEqual(self.s.completed,0)
+        token=m.secret()
+        self.s.tokens[m.digest(token)]={'exp':time.monotonic()+30,'resource':self.s.resource,'scope':m.SCOPE}
+        self.assertIn('result',self.rpc('initialize',{'protocolVersion':'2025-11-25'},{'User-Agent':'Google','Authorization':'Bearer '+token}))
+        self.assertEqual(self.request('POST','/mcp',{'jsonrpc':'2.0','id':1,'method':'initialize'},{'User-Agent':'Google','Origin':'https://foreign.invalid'})[0],403)
+
     def test_public_icon(self):
         status, data = self.request("GET", "/icon.png")
         self.assertEqual(status, 200)
