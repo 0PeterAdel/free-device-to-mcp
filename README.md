@@ -19,7 +19,7 @@
   <a href="#help--documentation">Help</a>
 </p>
 
-![FreeMCP product demo: real tasks with ChatGPT, Claude and Gemini](docs/images/freemcp-promo-hq.webp)
+<!-- PRODUCT PROMO: insert GitHub video attachment URL here -->
 
 ## What is FreeMCP?
 
@@ -49,7 +49,9 @@ cd free-device-to-mcp
 ./setup
 ```
 
-**[▶ Watch the installation video (1:20)](docs/images/freemcp-installation.mp4)** · [Open MP4 directly](docs/images/freemcp-installation.mp4?raw=true)
+<!-- INSTALLATION VIDEO: insert GitHub video attachment URL here -->
+
+[Watch the installation video (1:20)](docs/images/freemcp-installation.mp4)
 
 Follow the setup prompts. Create a free [ngrok account](https://dashboard.ngrok.com/) if needed. Setup opens the official pages where you copy two values: your **Authtoken** and your **assigned domain**. You do not need to start ngrok manually.
 
@@ -90,11 +92,6 @@ Select FreeMCP in your chat and ask something simple:
 > Organize the files in this demo folder by category. Keep all original files.
 
 Review the request in FreeMCP before approving it. You can watch activity and stop the connection from the app.
-
-<p align="center">
-  <img src="docs/screenshots/dashboard.png" width="47%" alt="FreeMCP dashboard">
-  <img src="docs/screenshots/settings.png" width="47%" alt="FreeMCP settings">
-</p>
 
 ## You stay in control
 
