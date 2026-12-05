@@ -40,10 +40,12 @@ def _valid_record(cid, record):
             return False
     elif not isinstance(secret,str) or not re.fullmatch(r'[a-f0-9]{64}',secret):
         return False
-    if not isinstance(uris,list) or not 1 <= len(uris) <= 4 or not all(
+    if not isinstance(uris,list) or not 1 <= len(uris) <= 6 or not all(
         allowed_redirect(uri)
         for uri in uris):
         return False
+    providers={redirect_provider(uri) for uri in uris}
+    if len(providers)!=1 or (providers!={'gemini'} and len(uris)>4): return False
     return (len(set(uris))==len(uris) and isinstance(grants,list) and
             all(isinstance(g,str) for g in grants) and 'authorization_code' in grants and
             set(grants)<= {'authorization_code','refresh_token'} and len(set(grants))==len(grants))

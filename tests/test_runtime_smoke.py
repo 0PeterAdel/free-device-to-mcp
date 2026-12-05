@@ -65,6 +65,18 @@ class RuntimeSmokeTests(unittest.TestCase):
         old = self.rpc("initialize", {"protocolVersion":"2025-06-18"})["result"]
         self.assertNotIn("icons", old["serverInfo"])
 
+    def test_head_discovery_challenge_without_body(self):
+        conn=http.client.HTTPConnection('127.0.0.1',self.s.server_port,timeout=5)
+        try:
+            conn.request('HEAD','/mcp')
+            r=conn.getresponse()
+            self.assertEqual(r.status,401)
+            self.assertIn('/.well-known/oauth-protected-resource',r.getheader('WWW-Authenticate'))
+            self.assertEqual(r.read(),b'')
+        finally:conn.close()
+        status,_=self.request('HEAD','/mcp',headers={'Origin':'https://foreign.invalid'})
+        self.assertEqual(status,403)
+
     def test_public_icon(self):
         status, data = self.request("GET", "/icon.png")
         self.assertEqual(status, 200)

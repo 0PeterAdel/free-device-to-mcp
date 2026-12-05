@@ -165,7 +165,7 @@ The local dashboard is not the public MCP endpoint. General terminal execution i
 | Windows, macOS | Portable runtime tests in CI; native desktop installers and end-to-end support pending. |
 | ChatGPT | Custom OAuth connection, diagnostics and asynchronous command workflow verified on maintainer's account. Newer file/image tools require live validation. |
 | Gemini Web | Experimental OAuth callback and UI support; real-provider pairing and execution not verified; eligibility restrictions apply. |
-| Claude Web | Experimental DCR and OAuth callback support; real-provider pairing and execution not yet verified. |
+| Claude Web | Maintainer-reported real Web pairing; tool execution and reconnect validation pending. |
 | Other MCP clients | Not yet supported by the current OAuth callback policy. |
 | Free client tiers | ChatGPT Free and Claude Free are not verified. Eligibility and usage limits vary by provider. |
 

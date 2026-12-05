@@ -19,8 +19,9 @@ def redirect_ok(uri):
 def registration_error(p):
     uris=p.get('redirect_uris'); method=p.get('token_endpoint_auth_method','client_secret_basic')
     grants=p.get('grant_types',['authorization_code']); responses=p.get('response_types',['code'])
-    if not isinstance(uris,list) or not 1<=len(uris)<=4 or not all(redirect_ok(u) for u in uris) or len(set(uris))!=len(uris): return 'redirect_uris'
-    if len({redirect_provider(u) for u in uris})!=1: return 'redirect_uris'
+    if not isinstance(uris,list) or not 1<=len(uris)<=6 or not all(redirect_ok(u) for u in uris) or len(set(uris))!=len(uris): return 'redirect_uris'
+    providers={redirect_provider(u) for u in uris}
+    if len(providers)!=1 or (providers!={'gemini'} and len(uris)>4): return 'redirect_uris'
     if method not in ('none','client_secret_post','client_secret_basic'): return 'token_endpoint_auth_method'
     if not isinstance(grants,list) or not all(isinstance(g,str) for g in grants) or len(grants)!=len(set(grants)) or 'authorization_code' not in grants or not set(grants)<= {'authorization_code','refresh_token'}: return 'grant_types'
     if responses!=['code']: return 'response_types'
@@ -783,7 +784,7 @@ def pairing_page(nonce, provider=None):
 <p>Authorize '''+html.escape(name)+''' to connect to your local device bridge. Continue only if this is the provider you selected.</p>
 <section class="permissions" aria-label="Requested permissions"><strong>What this connection allows</strong><ul>
 <li>Read-only predefined diagnostics</li><li>Individual command requests under your local access settings</li>
-<li>Need Review by default; time-limited Full Access only when locally enabled</li><li>No automatic administrator elevation</li></ul></section>
+<li>Full Access is the suggested starting selection; automatic execution requires local confirmation</li><li>No automatic administrator elevation</li></ul></section>
 <form method="post" action="/approve"><input type="hidden" name="nonce" value="'''
     +html.escape(nonce,quote=True)+'''"><label for="pair">Shared pairing code</label>
 <input id="pair" name="pair" type="password" required autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="pair-help">
@@ -799,6 +800,10 @@ def reconnect_page():
 class Handler(BaseHTTPRequestHandler):
     def setup(self): super().setup(); self.connection.settimeout(5)
     def log_message(self,*args): pass
+    def log_request(self,code='-',size='-'):
+        path=urlsplit(self.path).path
+        if path in ('/mcp','/register','/authorize','/approve','/token','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp','/.well-known/oauth-authorization-server','/.well-known/openid-configuration'):
+            print(f'[HTTP] {self.command} {path} -> {code}',flush=True)
     def send(self,status,obj=None,headers=None,page=False):
         data=b'' if obj is None else (obj.encode() if page else json.dumps(obj).encode())
         self.send_response(status)
@@ -809,7 +814,7 @@ class Handler(BaseHTTPRequestHandler):
         if data: self.send_header('Content-Type','text/html; charset=utf-8' if page else 'application/json')
         for k,v in (headers or {}).items(): self.send_header(k,v)
         self.send_header('Content-Length',str(len(data))); self.end_headers()
-        if data: self.wfile.write(data)
+        if data and self.command!='HEAD': self.wfile.write(data)
     def error(self,code='invalid_request',status=400): self.send(status,{'error':code})
     def read(self,ctype):
         if self.headers.get('Transfer-Encoding') or self.headers.get_content_type()!=ctype: raise ValueError('type')
@@ -832,6 +837,13 @@ class Handler(BaseHTTPRequestHandler):
         path=urlsplit(self.path).path
         if path in ('/mcp','/authorize','/approve','/token','/register','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp','/.well-known/oauth-authorization-server','/.well-known/openid-configuration'):
             print(f'[HTTP] {self.command} {path}',flush=True)
+    def do_HEAD(self):
+        self.log_route()
+        if self.path!='/mcp': self.send(404); return
+        if not self.transport_ok(): return
+        if time.monotonic()>=self.server.deadline: self.send(410); return
+        if not self.token_valid(): self.send(401,headers={'WWW-Authenticate':self.challenge_header()}); return
+        self.send(405,headers={'Allow':'POST'})
     def do_GET(self):
         self.log_route(); u=urlsplit(self.path); s=self.server
         if u.path in ('/icon.png','/favicon.ico'): serve_icon(self); return
@@ -845,7 +857,10 @@ class Handler(BaseHTTPRequestHandler):
         if u.path=='/.well-known/oauth-authorization-server':
             self.send(200,{'issuer':s.base,'authorization_endpoint':s.base+'/authorize','token_endpoint':s.base+'/token','registration_endpoint':s.base+'/register','client_id_metadata_document_supported':False,'response_types_supported':['code'],'grant_types_supported':['authorization_code','refresh_token'],'token_endpoint_auth_methods_supported':['none','client_secret_post','client_secret_basic'],'code_challenge_methods_supported':['S256'],'scopes_supported':[SCOPE],'authorization_response_iss_parameter_supported':True}); return
         if u.path=='/mcp':
-            if self.transport_ok(): self.send(405,headers={'Allow':'POST'})
+            if self.transport_ok():
+                headers={'Allow':'POST'}
+                if not self.token_valid(): headers['WWW-Authenticate']=self.challenge_header()
+                self.send(405,headers=headers)
             return
         if u.path!='/authorize': self.send(404); return
         try: p=form(u.query)
@@ -875,7 +890,9 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/mcp':
             if not self.transport_ok(): return
             try: m=self.read('application/json')
-            except (ValueError,UnicodeError): self.error(); return
+            except (ValueError,UnicodeError):
+                print('[DISCOVERY] Invalid JSON transport body or content type',flush=True)
+                self.error(); return
             method=m.get('method') if isinstance(m,dict) else None
             if method=='tools/call' and not self.token_valid():
                 print('[AUTH] Tool execution blocked; OAuth required',flush=True); audit(s,kind='security',status='denied',detail='Tool call blocked: OAuth required')
@@ -1003,7 +1020,7 @@ class Handler(BaseHTTPRequestHandler):
 
 DASHBOARD_HTML = r'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Free Device to MCP</title><link rel="icon" type="image/png" href="/icon.png"><link rel="stylesheet" href="/style.css"></head><body>
 <header><div class="brand"><img class="logo" src="/icon.png" alt="" width="32" height="32"><div><strong>Free Device to MCP</strong><small>Local device bridge · v0.3.3</small></div></div><div class="header-controls"><button id="session-settings" type="button" aria-expanded="false" aria-haspopup="dialog" aria-controls="session-editor">Settings</button><span id="status" class="pill" role="status">Connecting…</span></div></header>
-<main><div class="stats"><article><small>AUTHORIZATION</small><h2 id="auth">—</h2></article><article><small>SESSION REMAINING</small><h2 id="remaining">—</h2></article><article><small>COMPLETED CALLS</small><h2 id="calls">—</h2></article></div><section class="panel access-panel" aria-labelledby="access-title"><div class="sectionhead"><h2 id="access-title">Command access</h2><span id="access-status" class="tag" role="status">Need Review</span></div><p class="note">Choose local review or automatic execution with your account permissions. <button type="button" class="inline-settings" data-settings-tab="access">Access settings</button></p><div class="access-options"><button id="review-mode" aria-pressed="true">Need Review</button><button id="full-mode" aria-pressed="false">Full Access</button></div><p id="access-detail" class="note" role="status">Waiting for local state…</p></section><section class="panel" id="approvals" hidden><div class="sectionhead"><h2>Command approvals</h2><span class="tag">Pending requests</span></div><p id="approval-note">No pending commands.</p><div id="jobs"></div></section>
+<main><div class="stats"><article><small>AUTHORIZATION</small><h2 id="auth">—</h2></article><article><small>SESSION REMAINING</small><h2 id="remaining">—</h2></article><article><small>COMPLETED CALLS</small><h2 id="calls">—</h2></article></div><section class="panel access-panel" aria-labelledby="access-title"><div class="sectionhead"><h2 id="access-title">Command access</h2><span id="access-status" class="tag" role="status">Need Review</span></div><p class="note">Choose local review or automatic execution with your account permissions. <button type="button" class="inline-settings" data-settings-tab="access">Access settings</button></p><div id="first-access" hidden><p class="note">Choose your starting mode. Full Access is preselected; execution without individual review requires local confirmation.</p><label class="access-choice"><input type="radio" name="first-access-mode" id="first-full" checked> <span id="first-full-label">Full Access</span></label><label class="access-choice"><input type="radio" name="first-access-mode" id="first-review"> Need Review</label><button type="button" id="first-access-apply">Apply access mode</button></div><div class="access-options" id="access-mode-controls"><button id="review-mode" aria-pressed="true">Need Review</button><button id="full-mode" aria-pressed="false">Full Access</button></div><p id="access-detail" class="note" role="status">Waiting for local state…</p></section><section class="panel" id="approvals" hidden><div class="sectionhead"><h2>Command approvals</h2><span class="tag">Pending requests</span></div><p id="approval-note">No pending commands.</p><div id="jobs"></div></section>
 
 <dialog id="session-editor" class="panel session-editor tabbed-settings" aria-labelledby="settings-title"><div class="settings-content"><div class="settings-heading"><div><small class="eyebrow">DEVICE PREFERENCES</small><h2 id="settings-title">Settings</h2></div><button id="cancel-session" type="button" aria-label="Close settings">×</button></div><div class="settings-tabs" role="tablist" aria-label="Settings categories"><button type="button" role="tab" id="tab-general" aria-controls="settings-general" aria-selected="true" tabindex="0">General</button><button type="button" role="tab" id="tab-access" aria-controls="settings-access" aria-selected="false" tabindex="-1">Access</button><button type="button" role="tab" id="tab-files" aria-controls="settings-files" aria-selected="false" tabindex="-1">Files</button><button type="button" role="tab" id="tab-screen" aria-controls="settings-screen" aria-selected="false" tabindex="-1">Screen</button><button type="button" role="tab" id="tab-workspaces" aria-controls="settings-workspaces" aria-selected="false" tabindex="-1">Workspaces</button></div><div class="settings-tab-body"><div class="settings-tab-panel" id="settings-general" role="tabpanel" aria-labelledby="tab-general"><section class="settings-section"><h3>Appearance</h3><label for="theme">Theme</label><select id="theme"><option value="system">System</option><option value="light">Glass Light</option><option value="dark">Glass Dark</option></select></section><section class="settings-section" id="desktop-startup-section" hidden><h3>Startup</h3><div id="desktop-startup-slot"></div><p class="note">Start the bridge at sign-in. Full Access is never enabled automatically.</p></section><section class="settings-section"><h3>Private job history</h3><p class="note">Optional local results for the same paired client after restart. Up to 128 records, with a 7-day retention policy, including potentially sensitive output. No credentials or command replay. Disabled by default.</p><button id="history-toggle" type="button">Enable private history</button><p id="history-feedback" class="note" role="status"></p></section></div><div class="settings-tab-panel" id="settings-access" role="tabpanel" aria-labelledby="tab-access" hidden><section class="settings-section"><h3>Command access</h3><label for="full-choice">Full Access duration</label><select id="full-choice"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour (default)</option><option value="120">2 hours</option><option value="480">8 hours</option><option value="720">12 hours</option><option value="1440">24 hours</option><option value="never">No expiration (until revoked or stopped)</option><option value="custom">Custom duration</option></select><div id="full-custom" hidden><label for="full-minutes">Minutes (1–1440)</label><input id="full-minutes" type="number" min="1" max="1440" step="1" value="60"></div><button id="save-full" type="button">Save access duration</button><p class="note">Changes to active Full Access require confirmation. No expiration never bypasses OAuth or the bridge deadline. Restart returns to Need Review.</p><p id="full-feedback" class="note" role="status"></p></section><section class="settings-section"><h3>Bridge session</h3><label for="session-choice">Bridge session duration</label><select id="session-choice"><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option><option value="480">8 hours</option><option value="720">12 hours</option><option value="1440">24 hours</option><option value="never">No expiration (until stopped)</option><option value="custom">Custom duration</option></select><div id="session-custom" hidden><label for="session-minutes">Minutes from now (1–1440)</label><input id="session-minutes" type="number" min="1" max="1440" step="1" value="60"></div><button type="button" id="save-session">Apply bridge duration</button><p class="note">Changing the bridge duration returns access to Need Review. OAuth credentials retain their own expiry.</p><p id="session-feedback" class="note" role="status"></p></section></div><div class="settings-tab-panel" id="settings-files" role="tabpanel" aria-labelledby="tab-files" hidden><section class="settings-section"><h3>File preferences</h3><p class="note">New grants only. Set 0 minutes for no separate timer. Existing grants are unchanged.</p><label for="file-duration-pref">File permission minutes (0–1440)</label><input id="file-duration-pref" type="number" min="0" max="1440" step="1" value="60"><label for="file-size-pref">Maximum file size (1–100 MiB)</label><input id="file-size-pref" type="number" min="1" max="100" step="1" value="100"><button id="save-device-limits" type="button">Save file preferences</button><p id="device-limits-feedback" class="note" role="status"></p></section><section class="settings-section"><h3>Project folder access</h3><p class="note">Grant a specific folder once. The paired client can list and read supported files inside it for the chosen duration, without selecting every file. This is not a restriction on separately approved terminal commands.</p><label for="scope-root">Absolute project folder</label><input id="scope-root" type="text" placeholder="/home/user/Projects/example" maxlength="500"><label for="scope-workspace">Provider workspace</label><select id="scope-workspace"><option value="">Choose provider</option></select><p id="scope-limit-summary" class="note"></p><button id="scope-grant" type="button">Grant read access</button><p id="scope-feedback" role="status" class="note"></p><div id="scope-list"></div></section><section class="settings-section"><details><summary>Optional individual file or screenshot share</summary><p class="note">Share one locally selected file for up to ten minutes (256 KiB). Incoming provider attachments are not yet available.</p><label for="share-workspace">Share with</label><select id="share-workspace"><option value="">Choose provider</option></select><label for="share-input">Choose local file</label><input id="share-input" type="file"><button id="share-send" type="button">Share selected file</button><p id="share-feedback" role="status" class="note"></p><div id="share-list"></div></details></section></div><div class="settings-tab-panel" id="settings-screen" role="tabpanel" aria-labelledby="tab-screen" hidden><section class="settings-section"><h3>Screen preferences</h3><p class="note">New grants only. Set 0 minutes for no separate timer. Existing grants are unchanged.</p><label for="screen-duration-pref">Screen permission minutes (0–1440)</label><input id="screen-duration-pref" type="number" min="0" max="1440" step="1" value="10"><label for="screen-size-pref">Maximum screenshot size (1–10 MiB)</label><input id="screen-size-pref" type="number" min="1" max="10" step="1" value="5"><button id="save-screen-limits" type="button">Save screen preferences</button><p id="screen-limits-feedback" class="note" role="status"></p></section><section class="settings-section"><h3>Screen access</h3><p class="note">Allow the paired AI client to request actual screenshots of a selected display or all visible displays. Native Wayland app must stay open. Off by default; no periodic capture. Screen contents may include private data.</p><label for="screen-workspace">Provider workspace</label><select id="screen-workspace"><option value="">Choose provider</option></select><label for="screen-output">Display scope (blank = all displays)</label><input id="screen-output" type="text" placeholder="e.g. eDP-1" maxlength="64"><p id="screen-limit-summary" class="note"></p><button id="screen-grant" type="button">Allow screen access</button><button id="screen-revoke" type="button">Revoke screen access</button><p id="screen-feedback" role="status" class="note"></p></section></div><div class="settings-tab-panel" id="settings-workspaces" role="tabpanel" aria-labelledby="tab-workspaces" hidden><section class="settings-section"><h3>Device workspaces</h3><div id="workspace-list"></div><p class="note">Workspaces organize jobs; they do not isolate filesystem access.</p></section></div></div></div></dialog><div class="layout"><section class="panel permission-overview" aria-label="Device permissions"><div class="sectionhead"><h2>Device permissions</h2><button type="button" class="inline-settings" data-settings-tab="files">Manage</button></div><div class="permission-row"><span>File access</span><span id="home-file-status" class="tag">Off</span><button type="button" data-settings-tab="files">Files</button></div><div class="permission-row"><span>Screen access</span><span id="home-screen-status" class="tag">Off</span><button type="button" id="home-screen-revoke" hidden>Revoke</button><button type="button" data-settings-tab="screen">Screen</button></div></section><section class="panel providers" aria-labelledby="providers-title"><div class="sectionhead"><h2 id="providers-title">Providers</h2><button id="connect-more" aria-expanded="false" aria-controls="connection-setup">+ Connect</button></div>
 <div class="provider-list"><div class="provider"><span class="provider-icon chat-icon" aria-hidden="true">G</span><strong>ChatGPT</strong><span class="provider-status" id="chat-status" data-state="off" role="status"><span class="led"></span><span id="chat-label">Not connected</span></span></div><div class="provider"><span class="provider-icon claude-icon" aria-hidden="true">C</span><strong>Claude</strong><span class="provider-status" id="claude-status" data-state="off" role="status"><span class="led"></span><span id="claude-label">Not connected</span></span></div><div class="provider"><span class="provider-icon chat-icon" aria-hidden="true">✦</span><strong>Gemini</strong><span class="provider-status" id="gemini-status" data-state="off" role="status"><span class="led"></span><span id="gemini-label">Not connected</span></span></div></div>
@@ -1062,19 +1079,42 @@ const themeControl=el('theme');let preferredTheme='system';try{const saved=local
 """
 
 DASHBOARD_CSS += r"""
-.access-panel{margin-bottom:16px}.access-options{display:grid;grid-template-columns:1fr 1fr;gap:8px}.access-options button{font-size:15px;font-weight:600}.access-options button[aria-pressed='true']{outline:2px solid var(--focus);outline-offset:2px}.access-options #full-mode[aria-pressed='true']{color:var(--danger);border-color:var(--danger);outline-color:var(--danger)}
+.access-panel{margin-bottom:16px}#first-access{padding:10px;border:1px solid var(--line);border-radius:8px;margin:8px 0}#first-access .access-choice{display:flex;align-items:center;gap:8px;padding:6px 0}#first-access input[type=radio]{width:auto;min-height:0;margin:0;accent-color:var(--focus)}#first-access[hidden],#access-mode-controls[hidden]{display:none}.access-options{display:grid;grid-template-columns:1fr 1fr;gap:8px}.access-options button{font-size:15px;font-weight:600}.access-options button[aria-pressed='true']{outline:2px solid var(--focus);outline-offset:2px}.access-options #full-mode[aria-pressed='true']{color:var(--danger);border-color:var(--danger);outline-color:var(--danger)}
 """
 DASHBOARD_JS += r"""
 const previousRender=render;render=function(){previousRender();const full=data.access_mode==='full';txt('access-status',full?'Full Access':'Need Review');el('review-mode').setAttribute('aria-pressed',String(!full));el('full-mode').setAttribute('aria-pressed',String(full));el('full-mode').disabled=!data.connected||full;el('review-mode').disabled=!full;txt('access-detail',full?'Automatic execution enabled for new commands · '+(data.access_remaining===null?'No expiration.':Math.floor(data.access_remaining/60)+'m '+data.access_remaining%60+'s left.')+' Returning to review does not stop a command already running.':'New commands require local approval. Existing pending requests remain pending.');};
-let fullPreference=60;
+let fullPreference=60,choiceKey='',choiceDone='',choiceBusy=false;
 try{const saved=JSON.parse(localStorage.getItem('fdmcp-full-duration')||'60');if(saved===null||Number.isInteger(saved)&&saved>=1&&saved<=1440)fullPreference=saved;}catch(_){}
+const durationLabel=n=>n===null?'No expiration':n+' minutes';
+function validFullPreference(n){return n===null||Number.isInteger(n)&&n>=1&&n<=1440;}
+function syncAccessPreference(){txt('first-full-label','Full Access · '+durationLabel(fullPreference));txt('full-mode','Full Access · '+durationLabel(fullPreference));}
+function storeFullPreference(minutes){if(!validFullPreference(minutes))return;fullPreference=minutes;try{localStorage.setItem('fdmcp-full-duration',JSON.stringify(minutes));}catch(_){}syncAccessPreference();}
 async function changeAccess(mode,minutes=fullPreference){
  if(!data)return false;
  if(mode==='full'&&!confirm('Enable Full Access for all currently connected providers '+(minutes===null?'without a timer (until revoked or bridge stops)':'for up to '+minutes+' minutes')+'? New commands execute without individual review and can read, change or delete files accessible to your account. Only enable on a trusted test account. This is not a sandbox. Continue?'))return false;
  const payload=mode==='full'?{mode,confirm:'I understand',...(minutes===null?{no_expiration:true}:{minutes})}:{mode};
- try{const r=await fetch('/access-mode',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify(payload)});if(!r.ok)throw Error();await tick();return true;}catch(_){alert('Access mode not changed');return false;}
+ try{const r=await fetch('/access-mode',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify(payload)});if(!r.ok)throw Error();if(mode==='full')storeFullPreference(minutes);await tick();return true;}catch(_){alert('Access mode not changed');return false;}
 }
 el('review-mode').onclick=()=>changeAccess('review');el('full-mode').onclick=()=>changeAccess('full');
+const accessRender=render;
+render=function(){
+ accessRender();
+ if(data.access_mode==='full'&&data.access_duration!==undefined&&validFullPreference(data.access_duration))storeFullPreference(data.access_duration);
+ syncAccessPreference();
+ const providers=(data.connected_providers||[]).slice().sort().join(',');
+ const key=data.nonce+':'+providers;
+ if(choiceKey!==key){choiceKey=key;el('first-full').checked=true;}
+ if(data.access_mode==='full')choiceDone=key;
+ const show=data.connected&&data.access_mode!=='full'&&choiceDone!==key;
+ el('first-access').hidden=!show;el('access-mode-controls').hidden=show;
+};
+el('first-access-apply').onclick=async()=>{
+ if(choiceBusy||!data||!data.connected)return;
+ const key=choiceKey;choiceBusy=true;el('first-access-apply').disabled=true;
+ try{if(el('first-full').checked&&!await changeAccess('full',fullPreference))return;choiceDone=key;if(data)render();}
+ finally{choiceBusy=false;el('first-access-apply').disabled=false;}
+};
+syncAccessPreference();
 """
 
 
@@ -1095,7 +1135,7 @@ DASHBOARD_JS += r"""
 const connectButton=el('connect-more'), setupPanel=el('connection-setup'), providerPicker=el('client');
 connectButton.addEventListener('click',()=>{const opening=setupPanel.hidden;setupPanel.hidden=!opening;connectButton.setAttribute('aria-expanded',String(opening));connectButton.textContent=opening?'Close':'+ Connect';if(opening)providerPicker.focus();else{visible=false;if(data)render();}});
 providerPicker.addEventListener('change',()=>{const links={chatgpt:['https://chatgpt.com/plugins','ChatGPT Plugins'],claude:['https://claude.ai/','Claude — Customize → Connectors'],gemini:['https://gemini.google.com/devmode','Gemini Developer Mode (experimental)']};const selected=links[providerPicker.value];el('chat-setup').hidden=!selected;el('provider-unavailable').hidden=Boolean(selected);if(selected){const link=el('provider-link');link.href=selected[0];link.textContent=selected[1];}});
-function providerState(state){const connected=Boolean(state&&state.connected&&(state.remaining===null||state.remaining>0));for(const [provider,id] of [['chatgpt','chat'],['claude','claude'],['gemini','gemini']]){const on=connected&&(state.connected_providers||[state.connected_provider]).includes(provider);el(id+'-status').dataset.state=on?'on':'off';txt(id+'-label',on?'Connected':'Not connected');}el('auth').dataset.state=connected?'on':'off';const providers=state?.connected_providers||[];if(activityProvider!=='all'&&!providers.includes(activityProvider))activityProvider='all';for(const tab of el('provider-tabs').querySelectorAll('button')){tab.hidden=tab.dataset.provider!=='all'&&!providers.includes(tab.dataset.provider);tab.setAttribute('aria-pressed',String(tab.dataset.provider===activityProvider));}if(!state){txt('auth','Offline');el('full-mode').disabled=true;el('review-mode').disabled=true;}}
+function providerState(state){const connected=Boolean(state&&state.connected&&(state.remaining===null||state.remaining>0));for(const [provider,id] of [['chatgpt','chat'],['claude','claude'],['gemini','gemini']]){const on=connected&&(state.connected_providers||[state.connected_provider]).includes(provider);el(id+'-status').dataset.state=on?'on':'off';txt(id+'-label',on?'Connected':'Not connected');}el('auth').dataset.state=connected?'on':'off';const providers=state?.connected_providers||[];if(activityProvider!=='all'&&!providers.includes(activityProvider)){activityProvider='all';renderEvents();}for(const tab of el('provider-tabs').querySelectorAll('button')){tab.hidden=tab.dataset.provider!=='all'&&!providers.includes(tab.dataset.provider);tab.setAttribute('aria-pressed',String(tab.dataset.provider===activityProvider));}if(!state){txt('auth','Offline');el('full-mode').disabled=true;el('review-mode').disabled=true;}}
 const renderWithAccess=render;render=function(){renderWithAccess();providerState(data);};
 const pollState=tick;tick=async function(){await pollState();providerState(data);};
 """
@@ -1108,19 +1148,21 @@ DASHBOARD_JS += r"""
 const sessionEditor=el('session-editor'),sessionSettings=el('session-settings'),sessionMinutes=el('session-minutes'),sessionChoice=el('session-choice'),saveSession=el('save-session'),fullChoice=el('full-choice'),fullMinutes=el('full-minutes'),saveFull=el('save-full');
 function syncSessionChoice(){el('session-custom').hidden=sessionChoice.value!=='custom';}
 function syncFullChoice(){el('full-custom').hidden=fullChoice.value!=='custom';}
+function refreshSelect(select){select.dispatchEvent(new Event('change',{bubbles:true}));}
+function loadFullChoice(){fullMinutes.value=fullPreference===null?60:fullPreference;fullChoice.value=fullPreference===null?'never':['15','30','60','120','480','720','1440'].includes(String(fullPreference))?String(fullPreference):'custom';refreshSelect(fullChoice);}
 sessionChoice.onchange=syncSessionChoice;fullChoice.onchange=syncFullChoice;
 function closeSessionEditor(){if(sessionEditor.open)sessionEditor.close();}
 sessionEditor.addEventListener('close',()=>{sessionSettings.setAttribute('aria-expanded','false');sessionSettings.focus();});
 sessionEditor.addEventListener('click',e=>{if(e.target===sessionEditor)closeSessionEditor();});
 sessionSettings.onclick=()=>{if(sessionEditor.open)return;
- if(data){if(data.remaining===null)sessionChoice.value='never';else{const n=Math.min(1440,Math.max(1,Math.ceil(data.remaining/60)));sessionMinutes.value=n;sessionChoice.value=['30','60','120','480','720','1440'].includes(String(n))?String(n):'custom';}}
- fullMinutes.value=fullPreference===null?60:fullPreference;fullChoice.value=fullPreference===null?'never':['15','30','60','120','480','720','1440'].includes(String(fullPreference))?String(fullPreference):'custom';
+ if(data){if(data.session_duration===null||data.remaining===null)sessionChoice.value='never';else{const n=data.session_duration||Math.min(1440,Math.max(1,Math.ceil(data.remaining/60)));sessionMinutes.value=n;sessionChoice.value=['30','60','120','480','720','1440'].includes(String(n))?String(n):'custom';}}
+ loadFullChoice();refreshSelect(sessionChoice);
  syncSessionChoice();syncFullChoice();txt('session-feedback','');txt('full-feedback','');sessionEditor.showModal();sessionSettings.setAttribute('aria-expanded','true');el('cancel-session').focus();};
 el('cancel-session').onclick=closeSessionEditor;
 saveFull.onclick=async()=>{const never=fullChoice.value==='never',custom=fullChoice.value==='custom',minutes=never?null:Number(custom?fullMinutes.value:fullChoice.value);
  if(!never&&((custom&&!fullMinutes.checkValidity())||!Number.isInteger(minutes)||minutes<1||minutes>1440)){txt('full-feedback','Choose a valid duration.');return;}
  saveFull.disabled=true;
- try{if(data&&data.access_mode==='full'&&!await changeAccess('full',minutes)){txt('full-feedback','Active access was not changed.');return;}fullPreference=minutes;try{localStorage.setItem('fdmcp-full-duration',JSON.stringify(minutes));}catch(_){}txt('full-feedback','Saved. Full Access still requires local confirmation.');}finally{saveFull.disabled=false;}
+ try{if(data&&data.access_mode==='full'&&!await changeAccess('full',minutes)){txt('full-feedback','Active access was not changed.');return;}storeFullPreference(minutes);loadFullChoice();if(data)render();txt('full-feedback',data&&data.access_mode==='full'?'Saved and active.':'Saved. Full Access still requires local confirmation.');}finally{saveFull.disabled=false;}
 };
 saveSession.onclick=async()=>{const never=sessionChoice.value==='never',custom=sessionChoice.value==='custom',minutes=Number(custom?sessionMinutes.value:sessionChoice.value);
  if(!data||(!never&&((custom&&!sessionMinutes.checkValidity())||!Number.isInteger(minutes)||minutes<1||minutes>1440))){txt('session-feedback','Choose a valid duration while the bridge is online.');return;}
@@ -1269,6 +1311,7 @@ class Dashboard(BaseHTTPRequestHandler):
                 now=time.monotonic()
                 with s.jobs_lock:
                     if now>=s.deadline: raise ValueError()
+                    s.session_duration=None if unlimited else a['minutes']
                     s.deadline=float('inf') if unlimited else now+a['minutes']*60
                     s.full_until=0
                     s.grant_epoch=getattr(s,'grant_epoch',0)+1
@@ -1284,6 +1327,7 @@ class Dashboard(BaseHTTPRequestHandler):
                         elif keys=={'mode','confirm','minutes'} and type(a['minutes']) is int and 1<=a['minutes']<=1440: minutes=a['minutes']
                         elif keys=={'mode','confirm','no_expiration'} and a['no_expiration'] is True: minutes=None
                         else: raise ValueError()
+                        s.access_duration=minutes
                         s.full_until=min(s.deadline,float('inf') if minutes is None else time.monotonic()+minutes*60)
                     else:
                         if set(a)!= {'mode'}: raise ValueError()
@@ -1328,7 +1372,7 @@ class Dashboard(BaseHTTPRequestHandler):
             with s.jobs_lock:
                 jobs=[{k:(v[:2048] if k in ('stdout','stderr') else v) for k,v in j.items() if k!='expires'} for j in s.jobs.values() if j['status'] in ('queued','running','cancelling') or (j['status']=='awaiting approval' and j['expires']>now)]
             with s.jobs_lock: scopes=file_scopes(s).list(local=True)
-            data=json.dumps({'screen_access':screen_state(s,local=True),'file_scopes':scopes,'file_scopes_supported':file_scopes_supported(),'access_mode':'full' if full_access_active(s) else 'review','access_remaining':full_access_remaining(s,now),'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'connected_provider':active_provider(s),'connected_providers':connected_providers(s),'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events,'shares':shared_files(s,local=True),'workspaces':list_workspaces(s)['workspaces'],'history_enabled':getattr(s,'job_archive',None) is not None,'history_supported':os.name=='posix','history_error':bool(getattr(s,'history_error',False))}); typ='application/json'
+            data=json.dumps({'screen_access':screen_state(s,local=True),'file_scopes':scopes,'file_scopes_supported':file_scopes_supported(),'access_mode':'full' if full_access_active(s) else 'review','access_remaining':full_access_remaining(s,now),'access_duration':getattr(s,'access_duration',60),'session_duration':getattr(s,'session_duration',None if s.deadline==float('inf') else max(1,int((s.deadline-now+59)//60))),'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'connected_provider':active_provider(s),'connected_providers':connected_providers(s),'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events,'shares':shared_files(s,local=True),'workspaces':list_workspaces(s)['workspaces'],'history_enabled':getattr(s,'job_archive',None) is not None,'history_supported':os.name=='posix','history_error':bool(getattr(s,'history_error',False))}); typ='application/json'
         else: self.send_error(404); return
         raw=data.encode(); self.send_response(200); self.send_header('Content-Type',typ); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer'); self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"); self.end_headers(); self.wfile.write(raw)
 
@@ -1512,8 +1556,7 @@ DASHBOARD_JS += r"""
    if(!valid(p)){txt(feedback,'Choose valid limits.');return;}
    prefs=p;try{localStorage.setItem('fdmcp-device-limits',JSON.stringify(prefs));txt(feedback,'Saved for new grants.');}catch(_){txt(feedback,'Saved for this window only.');}
    for(const k of keys)el(fields[k]).value=prefs[k];
-   txt('scope-limit-summary',describe(prefs.fileMinutes)+' · '+prefs.fileMiB+' MiB per file');
-   txt('screen-limit-summary',describe(prefs.screenMinutes)+' · '+prefs.screenMiB+' MiB per screenshot');
+   syncPrefs();
  }
  el('save-device-limits').onclick=()=>savePrefs(['fileMinutes','fileMiB'],'device-limits-feedback');
  el('save-screen-limits').onclick=()=>savePrefs(['screenMinutes','screenMiB'],'screen-limits-feedback');
@@ -1645,7 +1688,7 @@ if __name__=='__main__':
         except (OSError,ValueError) as e: raise SystemExit('Cannot load private OAuth registration store: '+str(e))
     pair=secrets.token_hex(16)
     with HTTPServer(('127.0.0.1',a.port),Handler) as s, HTTPServer(('127.0.0.1',a.dashboard_port),Dashboard) as ui:
-        s.base=base; s.resource=base+'/mcp'; s.pair_hash=digest(pair); s.local_pair=pair; s.pair_used=False; s.paired_providers={}; s.workspace_owners={}; s.clients=registry.clients.copy() if registry is not None else {}; s.client_registry=registry; s.pending={}; s.codes={}; s.tokens={}; s.refresh={}; s.timeout=.5; s.deadline=float('inf') if a.no_expiration else time.monotonic()+a.minutes*60; s.audit=deque(maxlen=200); s.audit_lock=threading.Lock(); s.audit_seq=0; s.completed=0; ui.mcp=s; s.jobs={}; s.jobs_lock=threading.Lock(); s.ui_nonce=secret(); s.full_until=0
+        s.base=base; s.resource=base+'/mcp'; s.pair_hash=digest(pair); s.local_pair=pair; s.pair_used=False; s.paired_providers={}; s.workspace_owners={}; s.clients=registry.clients.copy() if registry is not None else {}; s.client_registry=registry; s.pending={}; s.codes={}; s.tokens={}; s.refresh={}; s.timeout=.5; s.deadline=float('inf') if a.no_expiration else time.monotonic()+a.minutes*60; s.audit=deque(maxlen=200); s.audit_lock=threading.Lock(); s.audit_seq=0; s.completed=0; ui.mcp=s; s.jobs={}; s.jobs_lock=threading.Lock(); s.ui_nonce=secret(); s.full_until=0; s.access_duration=60; s.session_duration=None if a.no_expiration else a.minutes
         s.job_archive=None;s.archive_owners={};s.history_error=False
         try: s.job_archive=JobArchive.open_if_enabled(s.resource)
         except (OSError,ValueError):
