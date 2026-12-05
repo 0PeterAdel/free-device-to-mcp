@@ -72,6 +72,24 @@ class DashboardTests(unittest.TestCase):
         self.state.tokens.clear()
         self.assertIsNone(json.loads(self.get('/state'))['connected_provider'])
 
+    def test_access_preference_is_dynamic_and_requires_local_consent(self):
+        markup=Markup();markup.feed(self.get('/'))
+        self.assertIn('checked',markup.ids['first-full'])
+        self.assertIn('hidden',markup.ids['first-access'])
+        self.assertIn('first-full-label',markup.ids)
+        js=self.get('/app.js')
+        self.assertIn("changeAccess('full',fullPreference)",js)
+        self.assertIn("storeFullPreference(minutes)",js)
+        self.assertNotIn("changeAccess('full',60)",js)
+        self.assertIn("confirm('Enable Full Access",js)
+        state=json.loads(self.get('/state'))
+        self.assertEqual(state['access_mode'],'review')
+        self.state.access_duration=120
+        self.state.session_duration=480
+        state=json.loads(self.get('/state'))
+        self.assertEqual(state['access_duration'],120)
+        self.assertEqual(state['session_duration'],480)
+
     def test_terminal_and_provider_assets(self):
         css=self.get('/style.css')
         js=self.get('/app.js')

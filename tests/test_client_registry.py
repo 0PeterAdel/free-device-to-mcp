@@ -56,6 +56,17 @@ class RegistryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reg.remember(self.cid,{**self.record,"redirect_uris":[uri]})
 
+    def test_gemini_six_callback_registration_roundtrip(self):
+        uris=['https://'+host+'.googleusercontent.com/'+kind+'/fixture' for host in ('oauth-redirect','oauth-redirect-test','oauth-redirect-sandbox') for kind in ('r','a')]
+        self.assertIsNone(m.registration_error({'redirect_uris':uris}))
+        reg=ClientRegistry(self.origin,self.root)
+        record={**self.record,'redirect_uris':uris}
+        reg.remember(self.cid,record)
+        self.assertEqual(ClientRegistry(self.origin,self.root).clients[self.cid],record)
+        self.assertEqual(m.registration_error({'redirect_uris':uris+[m.REDIRECT]}),'redirect_uris')
+        self.assertEqual(m.registration_error({'redirect_uris':uris[:-1]+[m.REDIRECT]}),'redirect_uris')
+        with self.assertRaises(ValueError):reg.remember(self.cid,{**record,'redirect_uris':uris[:-1]+[m.REDIRECT]})
+
     def test_claude_callback_roundtrip_and_rejection(self):
         from prototype.client_registry import redirect_provider
         uri='https://claude.ai/api/mcp/auth_callback'
