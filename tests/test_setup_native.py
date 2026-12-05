@@ -274,7 +274,7 @@ class SetupTests(unittest.TestCase):
             'general':('theme','desktop-startup-slot','history-toggle'),
             'access':('full-choice','session-choice'),
             'files':('scope-root','scope-grant','file-duration-pref','file-size-pref','save-device-limits','share-input','scope-list'),
-            'screen':('screen-output','screen-region','screen-select','screen-decline','screen-grant','screen-revoke','screen-duration-pref','screen-size-pref','save-screen-limits'),
+            'screen':('screen-output','screen-region','screen-session','screen-consent-summary','screen-select','screen-decline','screen-grant','screen-revoke','screen-duration-pref','screen-size-pref','save-screen-limits'),
             'workspaces':('workspace-list',)
         }
         for tab,controls in expected.items():
