@@ -8,20 +8,20 @@ Experimental development; public source repository. Milestones describe evidence
 | Repository foundation | Implemented | #2 |
 | Compact dashboard and themes | Implemented; real-device visual checks remain | #3, #11, #20, #22 |
 | Portable diagnostics | CI verified | #8 |
-| Stable ngrok connectivity | Live assigned hostname; restart authorization remains partial | #13, #14 |
+| Stable ngrok connectivity | Live assigned hostname; remembered authorization implemented; live reboot pending | #13, #14, #59 |
 | Linux desktop and setup | Implemented, initial real-device install and systemd fix | #9, #22, #24, #26 |
-| Reliable jobs | CI and 30-second live regression passed | #28 |
+| Reliable jobs | CI and 30-second live regression passed; durable opt-in archive merged | #28, #39, #59 |
 | Windows/macOS native packaging | Pending | #9 |
-| Durable OAuth and restart recovery | Partial; client registration retained on POSIX only | #14 |
-| Transport termination investigation | Open; longer execution alone does not prove resolution | [#30](https://github.com/0PeterAdel/free-device-to-mcp/issues/30) |
+| Durable OAuth and restart recovery | Implemented POSIX remembered authorization; real reboot pending | #14, #59, #60 |
+| Transport termination investigation | Recovery guards merged; original provider error not reproduced | #30, #59 |
 | Independent security review | Pending | Release gate |
 | Public beta / stable release | Blocked on release gates | Source is public; no stable release yet |
 
 ## Next priorities
 
-1. Verify Linux desktop controls, restart/reconnect, cancellation and longer jobs end-to-end with the existing provider.
+1. Verify Linux desktop controls, restart/reconnect, cancellation and longer jobs end-to-end with ChatGPT, Claude and Gemini (#59).
 2. Investigate provider transport termination with sanitized timing evidence and controlled reconnect tests. Never blindly replay commands.
-3. Complete bounded and revocable authorization lifecycle and Windows credential-storage design. Do not persist Full Access.
+3. Complete Windows private OAuth/history storage (#60) and validate bounded, revocable authorization on real devices. Do not persist Full Access.
 4. Validate Windows/macOS native installers and supported client compatibility, including actual free-tier availability.
 5. Complete independent security review, process lifecycle testing, reproducible packaging and release documentation.
 
@@ -34,7 +34,7 @@ Experimental development; public source repository. Milestones describe evidence
 - No credentials, private endpoints or personal command output in the repository.
 - Explicit maintainer approval before publishing packages or declaring a stable release.
 
-Use GitHub Issues as the source of truth. Close items only after acceptance criteria are met.
+Use GitHub Issues as the source of truth. Implementation tickets #14, #30 and #39 are closed; remaining acceptance criteria are preserved in #59 and #60. Release gates remain open.
 
 ## Device Workspace generation
 

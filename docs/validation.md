@@ -33,12 +33,19 @@ The updated result was retrieved from the existing in-memory job without resubmi
 
 [PR #28 CI run](https://github.com/0PeterAdel/free-device-to-mcp/actions/runs/46299112261) passed all six OS/Python matrix jobs. Linux ran 53 tests, including the actual >20-second regression, live output, pagination, cancellation, timeout, retention, deduplication and review-mode checks. Some platform-specific tests are skipped on other operating systems.
 
+## Integrated implementation and live demos — 2026-12-05
+
+- ChatGPT: actual local diagnostics and asynchronous commands on the maintainer's Linux device.
+- Claude Web: actual pairing and a local file-organization workflow.
+- Gemini Web: actual pairing, discovery of 20 tools and a GPU temperature diagnostic. OAuth callback and chunked transport corrections are merged (#55).
+- Merged updater (#53), OAuth lifecycle (#56), transport recovery (#57) and durable history (#58) passed all six integrated OS/Python CI jobs. Tests include Git rollback fixtures, local transport loss and deduplication, credential persistence failures, separate-process archive recovery and Unicode paging. POSIX persistence tests are platform-gated; passing Windows CI does not establish Windows native storage.
+
 ## Not yet verified
 
 - The original provider error `McpServerError: Session terminated` was not reproduced; its cause is not established.
 - Live 60/120-second jobs, cancellation and reconnect after an actual transport drop.
-- Durable jobs or authorization after bridge restart; current results are memory-only.
-- Native Windows/macOS installation, other providers, free client tiers and provider icon rendering.
+- Live provider restart/reboot recovery, refresh/revocation, native updater relaunch/rollback and durable archive recovery on actual devices ([#59](https://github.com/0PeterAdel/free-device-to-mcp/issues/59)).
+- Native Windows/macOS installation, Windows private storage ([#60](https://github.com/0PeterAdel/free-device-to-mcp/issues/60)), broader provider tool coverage, free client tiers and provider icon rendering.
 - Independent security certification and production-grade process isolation.
 
 These are experimental observations, not a production reliability guarantee. Use sanitized, synthetic data for subsequent tests.
