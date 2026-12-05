@@ -4,11 +4,15 @@ Experimental development, not a released installer. Linux setup targets systemd-
 
 ## Linux setup
 
-From the repository root, run:
+Install Git and Python 3.11+ if needed. Open a regular-user terminal and run:
 
 ```sh
+git clone https://github.com/0PeterAdel/free-device-to-mcp.git
+cd free-device-to-mcp
 ./setup
 ```
+
+[▶ Watch the installation walkthrough (1:20)](images/freemcp-installation.mp4).
 
 Setup checks Python 3.11+, systemd user manager, GTK3/WebKitGTK 4.1 bindings, and ngrok. Missing native packages are installed only after your explicit confirmation. Missing ngrok on x86_64/arm64 is downloaded from an official version-pinned archive with SHA-256 verification.
 
@@ -38,20 +42,57 @@ Search Free Device to MCP in your application menu. The native GTK window embeds
 
 ## Portable development mode
 
-Python 3.11+ and an authenticated ngrok agent are required. On Linux/macOS use `python3 start.py`; Windows use `py -3 start.py`. Use `--url https://YOUR-ASSIGNED.ngrok-free.dev` if discovery fails. The launcher reuses matching forwarding to 127.0.0.1:8769 or starts its own ngrok child. The dashboard remains loopback-only on port 8770. Do not tunnel it. Quick Tunnel is no longer supported.
+Windows and macOS currently have a **portable experimental runtime**, not a native FreeMCP desktop installer. A working Python launcher is not proof of end-to-end provider support. See [validation](validation.md). Do not run as administrator or root.
 
-`--no-expiration` keeps the bridge running until stopped; `--minutes 60` chooses timed startup. Settings allow a live duration change, which resets access to Need Review. Full Access requires explicit local confirmation and defaults to one hour; the local owner can choose 1–1440 minutes or no access timer in Settings, bounded by session lifetime and valid OAuth. The duration preference may be saved locally; the grant itself is not retained. Changing an active grant requires confirmation. It is not a sandbox. OAuth access tokens expire within 30 minutes and refresh grants within 24 hours. No-expiration does not make tokens permanent.
+### Before you start
+
+1. Install [Git](https://git-scm.com/downloads), [Python 3.11 or newer](https://www.python.org/downloads/) and [ngrok](https://ngrok.com/download).
+2. Create or sign in to a free ngrok account. Use the official [Authtoken page](https://dashboard.ngrok.com/get-started/your-authtoken) to authenticate the installed agent once. Do not publish your token.
+3. Copy your assigned HTTPS domain from [Domains](https://dashboard.ngrok.com/domains). You do not need to start a tunnel manually.
+
+### Windows
+
+Open PowerShell as a regular user:
+
+```powershell
+git clone https://github.com/0PeterAdel/free-device-to-mcp.git
+cd free-device-to-mcp
+py -3 start.py
+```
+
+When prompted, paste your assigned ngrok HTTPS URL (without /mcp). If the dashboard does not open, visit [http://127.0.0.1:8770](http://127.0.0.1:8770/) on the same computer. Copy the Server URL and follow the [AI connection guide](clients.md).
+
+Windows private OAuth and job-history storage, native packaging, and live provider testing remain pending ([#9](https://github.com/0PeterAdel/free-device-to-mcp/issues/9), [#60](https://github.com/0PeterAdel/free-device-to-mcp/issues/60)).
+
+### macOS
+
+Open Terminal as a regular user:
+
+```sh
+git clone https://github.com/0PeterAdel/free-device-to-mcp.git
+cd free-device-to-mcp
+python3 start.py
+```
+
+Paste your assigned ngrok HTTPS URL when prompted. Open the local dashboard at [http://127.0.0.1:8770](http://127.0.0.1:8770/) if needed, then follow the [AI connection guide](clients.md). Native macOS packaging and real-device validation remain pending.
+
+### Portable runtime notes
+
+Keep the terminal open while you use FreeMCP. Press Ctrl+C to stop the foreground bridge. The launcher reuses a matching tunnel or starts its own ngrok child. Use `--url https://YOUR-ASSIGNED.ngrok-free.dev` if automatic URL discovery fails. The dashboard remains loopback-only on port 8770; never expose it publicly. Quick Tunnel is not supported.
+
+`--no-expiration` keeps the bridge running until stopped; `--minutes 60` chooses timed startup. Settings allow a live duration change, which resets access to Need Review. The pairing page offers an explicitly disclosed, preselected Full Access option. Uncheck it for Need Review. The owner can choose 1–1440 minutes or no separate access timer in Settings, bounded by session lifetime and valid OAuth. The duration preference may be saved locally; the grant itself is not retained. Changing an active grant requires confirmation. It is not a sandbox. Remembered OAuth access tokens expire within 30 minutes, and refresh-capable clients can renew within the 30-day remembered authorization window. No-expiration does not make tokens permanent.
 
 ## Reconnect
 
-On Linux/macOS, successful OAuth registrations are saved under ~/.config/free-device-to-mcp/oauth-clients for the exact stable origin. After restart enter the new pairing code in the existing provider connection. Old pre-persistence registrations need one fresh registration. Access/refresh tokens and Full Access are not retained. Windows registration persistence and full client restart validation remain pending.
+On Linux/macOS, remembered provider authorization is stored as owner-only credential digests for the exact stable origin. Choose Remember this connection during pairing. A valid remembered session can resume after a bridge restart, or renew if the client supports refresh; expired or revoked authorization, a changed hostname, or an old connection without remembered authorization needs fresh pairing. Full Access and temporary file/screen grants never persist. Actual device reboot and provider refresh/revocation validation remain tracked in #59; Windows private storage is tracked in #60.
 
 ## Diagnostics and limitations
 
 Linux fixed-path diagnostics, Windows native memory/uptime, and macOS memory total/uptime are covered by prior CI. Native desktop installation, real ngrok download and WebKit rendering require real-device tests. The Linux service uses the existing tunnel if its local inspection API matches; inspect configuration may capture traffic on independent agents. Disable request inspection in your own ngrok service before sensitive use. This is experimental software, not a secure remote administration product.
 
 ## Long commands and reconnecting
-General commands return a job ID immediately. Default timeout 120 seconds; optional timeout_seconds 1–900 is included in local approval. Poll command_status (no long-held request) and use stdout_offset/stderr_offset with the returned next offsets for live output; up to 64 KiB retained per stream and 8192 characters per response. list_commands recovers up to 64 recent IDs; 128 total jobs retained, completed jobs evicted first. Use a unique request_id per intended operation and retry with identical arguments only if needed. A repeated ID is not executed twice within the same process, even if its result was evicted; after 4096 distinct request IDs, new keyed requests are refused until restart. Unkeyed requests are not deduplicated. Cancel in the local dashboard or via authenticated cancel_command. Windows cancellation stops the direct child only; POSIX kills the child's process group, not detached descendants. No automatic retry of commands or persistence across restart. MCP ping remains stateless. A transport failure is not proof of command failure; reconnect then poll or list, never blindly resubmit. OAuth expiration and service restarts are separate. Diagnostic calls still have a five-second bound.
+
+See [Command execution and recovery](execution.md) for task IDs, timeouts, output paging, cancellation, and optional durable history. Do not repeat a command just because its connection dropped.
 
 ## Stable software updates (Linux desktop)
 
