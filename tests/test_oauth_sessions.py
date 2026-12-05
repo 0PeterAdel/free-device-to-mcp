@@ -202,3 +202,46 @@ class OAuthSessionTests(unittest.TestCase):
         self.assertNotIn(stale,s.clients)
         self.assertIn(self.cid,s.clients)
         self.assertIn(self.other,s.clients)
+
+    def test_explicit_startup_preference_restores_only_same_clients(self):
+        s=self.state()
+        self.issue(s,self.cid,remember=True)
+        s.oauth_sessions.set_startup_access({self.cid},None)
+        fresh=self.state()
+        self.assertTrue(m.full_access_active(fresh))
+        self.assertTrue(m.startup_access_enabled(fresh))
+        self.assertIsNone(fresh.access_duration)
+        self.issue(fresh,self.other,remember=True)
+        self.assertFalse(m.full_access_active(fresh))
+        self.assertFalse(m.startup_access_enabled(self.state()))
+
+    def test_manual_revocation_and_fresh_pairing_clear_startup_preference(self):
+        s=self.state()
+        self.issue(s,self.cid,remember=True)
+        s.oauth_sessions.set_startup_access({self.cid},60)
+        fresh=self.state()
+        m.clear_startup_access(fresh)
+        self.assertFalse(m.full_access_active(self.state()))
+        fresh.oauth_sessions.set_startup_access({self.cid},60)
+        self.issue(fresh,self.cid,remember=True)
+        self.assertFalse(m.full_access_active(self.state()))
+        self.assertFalse(m.startup_access_enabled(self.state()))
+
+    def test_startup_preference_survives_refresh_not_disconnect(self):
+        s=self.state()
+        old=self.issue(s,self.cid,remember=True)
+        s.oauth_sessions.set_startup_access({self.cid},15)
+        fresh=self.state()
+        self.issue(fresh,self.cid,remember=True,old_refresh=m.digest(old['refresh_token']),old_access=m.digest(old['access_token']),absolute_exp=fresh.oauth_sessions.records[self.cid]['expires'])
+        again=self.state()
+        self.assertTrue(m.full_access_active(again))
+        self.assertEqual(again.access_duration,15)
+        m.forget_provider(again,'chatgpt')
+        self.assertFalse(m.startup_access_enabled(self.state()))
+
+    def test_no_preference_for_unremembered_or_invalid_clients(self):
+        s=self.state()
+        self.issue(s,self.cid,remember=True)
+        with self.assertRaises(ValueError):s.oauth_sessions.set_startup_access({self.cid,self.other},None)
+        with self.assertRaises(ValueError):s.oauth_sessions.set_startup_access({self.cid},0)
+        self.assertFalse(m.full_access_active(self.state()))

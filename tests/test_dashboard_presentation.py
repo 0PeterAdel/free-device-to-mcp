@@ -74,11 +74,12 @@ class DashboardTests(unittest.TestCase):
 
     def test_access_preference_is_dynamic_and_requires_local_consent(self):
         markup=Markup();markup.feed(self.get('/'))
-        self.assertIn('checked',markup.ids['first-full'])
-        self.assertIn('hidden',markup.ids['first-access'])
-        self.assertIn('first-full-label',markup.ids)
+        self.assertNotIn('first-access',markup.ids)
+        self.assertIn('startup-full-access',markup.ids)
+        self.assertIn('disabled',markup.ids['startup-full-access'])
         js=self.get('/app.js')
-        self.assertIn("changeAccess('full',fullPreference)",js)
+        self.assertIn("event.isTrusted",js)
+        self.assertIn("fetch('/startup-access'",js)
         self.assertIn("storeFullPreference(minutes)",js)
         self.assertNotIn("changeAccess('full',60)",js)
         self.assertIn("confirm('Enable Full Access",js)

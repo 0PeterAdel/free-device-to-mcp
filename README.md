@@ -94,7 +94,7 @@ Review the request in FreeMCP before approving it. You can watch activity and st
 ## You stay in control
 
 - **Need Review:** approve commands before they run.
-- **Full Access:** allow commands without individual approval for the active session. Only enable it when you trust the assistant and the task.
+- **Full Access:** allow commands without individual approval for the active session. Only enable it when you trust the assistant and the task. In Settings → Access, you may explicitly enable automatic startup access for your remembered providers.
 - **Stop / Disconnect:** stop the bridge or revoke a provider's connection.
 
 FreeMCP is an experimental tool, not a security sandbox. Commands run with your account's permissions and can read, change or delete accessible files. Use a dedicated non-administrator test account, and never share your pairing code or ngrok token.

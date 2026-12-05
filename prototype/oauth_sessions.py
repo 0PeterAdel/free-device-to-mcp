@@ -1,4 +1,4 @@
-"""Origin-bound, owner-only OAuth token digests. Never persist raw tokens or grants."""
+"""Origin-bound, owner-only OAuth digests and explicit startup access preferences."""
 import hashlib
 import json
 import os
@@ -36,6 +36,7 @@ class OAuthSessions:
             raise ValueError('OAuth session directory must be owner-only')
         self.path=root/(hashlib.sha256(origin.encode()).hexdigest()+'.json')
         self.records={}
+        self.startup_access=None
         try:fd=os.open(self.path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         except FileNotFoundError:return
         with os.fdopen(fd,'rb') as f:
@@ -45,7 +46,7 @@ class OAuthSessions:
             raw=f.read(MAX_BYTES+1)
         if len(raw)>MAX_BYTES:raise ValueError('OAuth session file too large')
         data=json.loads(raw)
-        if not isinstance(data,dict) or set(data)!={'origin','records'} or data['origin']!=origin:
+        if not isinstance(data,dict) or set(data) not in ({'origin','records'},{'origin','records','startup_access'}) or data['origin']!=origin:
             raise ValueError('OAuth session origin mismatch')
         records=data['records']
         if not isinstance(records,dict) or len(records)>3 or not all(valid_record(k,v) for k,v in records.items()):
@@ -53,15 +54,38 @@ class OAuthSessions:
         if len({r['provider'] for r in records.values()})!=len(records):
             raise ValueError('Duplicate provider sessions')
         self.records={k:r for k,r in records.items() if r['expires']>time.time()}
+        policy=data.get('startup_access')
+        if policy is not None:
+            if not isinstance(policy,dict) or set(policy)!={'clients','minutes'}:raise ValueError('Invalid startup access policy')
+            clients=policy['clients'];minutes=policy['minutes']
+            if not isinstance(clients,list) or not 1<=len(clients)<=3 or not all(isinstance(x,str) and CID.fullmatch(x) for x in clients) or len(set(clients))!=len(clients) or (minutes is not None and (type(minutes) is not int or not 1<=minutes<=1440)):
+                raise ValueError('Invalid startup access policy')
+            if set(clients)==set(self.records):self.startup_access=policy
 
-    def replace(self,cid,record=None):
+    def replace(self,cid,record=None,*,clear_startup=False):
         """Atomic replacement before issuing new credentials or acknowledging revocation."""
         updated={k:r for k,r in self.records.items() if r['expires']>time.time() and k!=cid}
         if record is not None:
             if not valid_record(cid,record):raise ValueError('Invalid OAuth session')
             updated={k:r for k,r in updated.items() if r['provider']!=record['provider']}
             updated[cid]=record
-        raw=json.dumps({'origin':self.origin,'records':updated},sort_keys=True).encode()
+        policy=self.startup_access
+        if clear_startup or (policy is not None and set(policy['clients'])!=set(updated)):policy=None
+        self._write(updated,policy)
+
+    def set_startup_access(self,clients,minutes=None):
+        """Save only explicit local opt-in for the exact remembered client set."""
+        updated={k:r for k,r in self.records.items() if r['expires']>time.time()}
+        if clients is None:
+            policy=None
+        else:
+            if not clients or set(clients)!=set(updated) or (minutes is not None and (type(minutes) is not int or not 1<=minutes<=1440)):
+                raise ValueError('Remember all linked providers before enabling startup access')
+            policy={'clients':sorted(clients),'minutes':minutes}
+        self._write(updated,policy)
+
+    def _write(self,updated,policy):
+        raw=json.dumps({'origin':self.origin,'records':updated,'startup_access':policy},sort_keys=True).encode()
         fd,tmp=tempfile.mkstemp(prefix='.session-',dir=self.path.parent)
         try:
             with os.fdopen(fd,'wb') as f:
@@ -70,3 +94,4 @@ class OAuthSessions:
         finally:
             if os.path.exists(tmp):os.unlink(tmp)
         self.records=updated
+        self.startup_access=policy
