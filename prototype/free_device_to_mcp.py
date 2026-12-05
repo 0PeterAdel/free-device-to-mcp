@@ -1049,6 +1049,8 @@ class Handler(BaseHTTPRequestHandler):
                 if 'id' not in m: self.send(202); return
                 self.send(200,{'jsonrpc':'2.0','id':m['id'],'result':{'content':[{'type':'text','text':'OAuth login required. No command was executed.'}],'isError':True,'_meta':{'mcp/www_authenticate':[self.challenge_header()]}}}); return
             if method in ('initialize','tools/list'): print(f'[DISCOVERY] {method}',flush=True)
+            if method=='tools/call' and time.monotonic()<getattr(s,'maintenance_until',0):
+                self.send(503,{'error':'maintenance'},headers={'Retry-After':'5'});return
             started=time.monotonic()
             auth=self.headers.get('Authorization','')
             principal=s.tokens.get(digest(auth[7:]),{}).get('client_id') if auth.startswith('Bearer ') and self.token_valid() else None
@@ -1420,7 +1422,7 @@ def open_dashboard(port, app=False):
 class Dashboard(BaseHTTPRequestHandler):
     def do_POST(self):
         host='127.0.0.1:'+str(self.server.server_port); s=self.server.mcp
-        if self.path not in ('/decision','/access-mode','/session-duration','/cancel-command','/share-file','/revoke-share','/job-history','/grant-file-scope','/revoke-file-scope','/screen-grant','/screen-revoke','/screen-claim','/screen-result','/forget-provider','/access-preference') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce):
+        if self.path not in ('/decision','/access-mode','/session-duration','/cancel-command','/share-file','/revoke-share','/job-history','/grant-file-scope','/revoke-file-scope','/screen-grant','/screen-revoke','/screen-claim','/screen-result','/forget-provider','/access-preference','/update-maintenance') or self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site' or not hmac.compare_digest(self.headers.get('X-Local-Nonce',''),s.ui_nonce):
             # Drain only a bounded, declared body before rejecting. Closing a
             # socket with unread data can reset the response on Windows.
             self.close_connection=True
@@ -1434,6 +1436,24 @@ class Dashboard(BaseHTTPRequestHandler):
             n=int(self.headers.get('Content-Length','0'))
             if self.headers.get('Transfer-Encoding') or self.headers.get_content_type()!='application/json' or not 0<n<=(4*((SHARE_LIMIT+2)//3)+4096 if self.path=='/share-file' else 4*((MAX_SCREEN_BYTES+2)//3)+4096 if self.path=='/screen-result' else 4096): raise ValueError()
             a=json.loads(self.rfile.read(n))
+            if self.path=='/update-maintenance':
+                if not isinstance(a,dict) or set(a)!={'owner','enable'} or not isinstance(a['owner'],str) or not re.fullmatch(r'[0-9a-f]{32}',a['owner']) or type(a['enable']) is not bool:raise ValueError()
+                lock=getattr(s,'auth_lock',None)
+                if lock is None or not lock.acquire(timeout=1):raise ValueError()
+                try:
+                    now=time.monotonic()
+                    active=now<getattr(s,'maintenance_until',0)
+                    if active and getattr(s,'maintenance_owner',None)!=a['owner']:raise ValueError()
+                    if a['enable']:
+                        with s.jobs_lock:
+                            if any(j['status'] in ('queued','running','cancelling') or (j['status']=='awaiting approval' and j['expires']>now) for j in s.jobs.values()):raise ValueError()
+                            screen=screen_access(s).state(local=True)['job']
+                            if screen and screen['status'] in ('queued','capturing'):raise ValueError()
+                            s.maintenance_owner=a['owner'];s.maintenance_until=now+60
+                    else:
+                        s.maintenance_owner=None;s.maintenance_until=0
+                finally:lock.release()
+                self.send_response(204);self.end_headers();return
             if self.path=='/access-preference':
                 if not isinstance(a,dict) or set(a)!={'minutes'} or (a['minutes'] is not None and (type(a['minutes']) is not int or not 1<=a['minutes']<=1440)):raise ValueError()
                 with s.jobs_lock:
