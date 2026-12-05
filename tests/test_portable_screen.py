@@ -59,3 +59,14 @@ class PortableScreenTests(unittest.TestCase):
             return next(replies)
         p.step('x11',lambda:True,request=request,capture=lambda *_:'frame')
         self.assertEqual(completed,[{'id':'id','data':None}])
+
+    def test_portable_helper_sends_instance_id_with_every_operation(self):
+        helper='a'*32
+        replies=iter([{'nonce':'fixture'},{'job':{'id':'id','backend':'x11'}},{'active':True},{'active':True},{}])
+        seen=[]
+        def request(method,path,body=None,nonce=None):
+            if method=='POST':seen.append(body)
+            return next(replies)
+        p.step('x11',lambda:True,request=request,capture=lambda *_:'frame',helper_id=helper)
+        self.assertEqual(len(seen),4)
+        self.assertTrue(all(x['helper_id']==helper for x in seen))
