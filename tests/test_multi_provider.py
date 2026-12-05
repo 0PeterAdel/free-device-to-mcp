@@ -64,6 +64,24 @@ class MultiProviderTests(unittest.TestCase):
         self.assertTrue(m.principal_is_active(self.s,'a'))
         self.assertTrue(m.principal_is_active(self.s,'b'))
 
+    def test_pairing_screen_opt_in_is_not_inferred_from_full_access(self):
+        screen=m.screen_access(self.s)
+        screen.claim(None,'windows','a'*32)
+        offer=screen.pairing_offer()
+        page=m.pairing_page('nonce','chatgpt',False,True,offer)
+        self.assertIn('name="screen_access" value="1">',page)
+        self.assertNotIn('name="screen_access" value="1" checked',page)
+        self.assertNotIn('name="screen_access"',m.pairing_page('nonce','chatgpt',False,True))
+        m.Handler.issue_token(self.handler,'a',False,pairing_full_access=True)
+        self.assertIsNone(screen.state(local=True)['grant'])
+        m.Handler.issue_token(self.handler,'b',False,pairing_screen_offer=offer)
+        self.assertIsNone(screen.state('a')['grant'])
+        self.assertTrue(screen.state('b')['grant']['session'])
+        self.assertEqual(screen.state('b')['grant']['workspace_id'],m.default_workspace(self.s,'b'))
+        self.assertEqual(screen.state('b')['grant']['remaining_captures'],60)
+        m.Handler.issue_token(self.handler,'c',False,pairing_screen_offer=offer)
+        self.assertIsNone(screen.state('c')['grant'])
+
     def test_mixed_provider_callbacks_rejected(self):
         self.assertEqual(m.registration_error({'redirect_uris':[m.REDIRECT,'https://claude.ai/api/mcp/auth_callback']}),'redirect_uris')
 
@@ -104,14 +122,19 @@ class MultiProviderHTTPTests(unittest.TestCase):
                 return r.status,dict(r.getheaders()),r.read().decode()
             finally:conn.close()
         tokens=[]
+        m.screen_access(server).claim(None,'windows','a'*32)
         for redirect in (m.REDIRECT,'https://claude.ai/api/mcp/auth_callback','https://oauth-redirect.googleusercontent.com/r/fixture'):
             status,_,body=req('POST','/register',{'redirect_uris':[redirect],'token_endpoint_auth_method':'none'})
             self.assertEqual(status,201,body);cid=json.loads(body)['client_id']
             verifier='v'*43
             query={'client_id':cid,'redirect_uri':redirect,'response_type':'code','resource':server.resource,'scope':m.SCOPE,'code_challenge_method':'S256','code_challenge':m.challenge(verifier),'state':'fixture'}
-            self.assertEqual(req('GET','/authorize?'+urlencode(query))[0],200)
+            m.screen_access(server).claim(None,'windows','a'*32)
+            status,_,page=req('GET','/authorize?'+urlencode(query))
+            self.assertEqual(status,200)
+            first=not tokens
+            self.assertEqual('name="screen_access"' in page,first)
             nonce=next(reversed(server.pending))
-            status,headers,body=req('POST','/approve',{'nonce':nonce,'pair':'shared-fixture-code'},form=True)
+            status,headers,body=req('POST','/approve',{'nonce':nonce,'pair':'shared-fixture-code','screen_access':'1'},form=True)
             if m.redirect_provider(redirect)=='gemini':
                 import html,re
                 self.assertEqual(status,200)
@@ -135,4 +158,7 @@ class MultiProviderHTTPTests(unittest.TestCase):
             rows=json.loads(json.loads(body)['result']['content'][0]['text'])['workspaces']
             self.assertEqual(len(rows),1);workspace_ids.append(rows[0]['id'])
         self.assertEqual(len(set(workspace_ids)),3)
+        screen=m.screen_access(server)
+        self.assertEqual(screen.state(local=True)['grant']['workspace_id'],workspace_ids[0])
+        self.assertEqual(screen.state(local=True)['grant']['remaining_captures'],60)
         self.assertTrue(all(m.principal_is_active(server,cid) for cid in server.paired_providers.values()))
