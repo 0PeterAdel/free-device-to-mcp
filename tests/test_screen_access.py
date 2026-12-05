@@ -107,3 +107,150 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(self.s.state(self.client)['grant']['remaining_seconds'],5)
         self.now=105
         self.assertIsNone(self.s.state(self.client)['grant'])
+
+    def test_region_grant_and_heartbeat_are_exact_and_bounded(self):
+        self.s.claim(self.client)
+        for bad in (1,'true',None):
+            with self.assertRaises(ValueError):
+                self.s.allow(self.client,self.workspace,10,1000,region=bad)
+        with self.assertRaises(ValueError):
+            self.s.allow(self.client,self.workspace,10,1000,output='eDP-1',region=True)
+        self.s.allow(self.client,self.workspace,10,1000,region=True)
+        sid=self.request()
+        self.assertIsNone(self.s.claim(self.client))
+        self.assertFalse(self.s.keepalive(self.client,sid))
+        self.s.select_region(self.client,sid,'select')
+        claim=self.s.claim(self.client)
+        self.assertTrue(claim['region'])
+        for _ in range(4):
+            self.now+=6
+            self.assertFalse(self.s.keepalive('other',sid))
+            self.assertFalse(self.s.keepalive(self.client,'other-id'))
+            self.assertTrue(self.s.keepalive(self.client,sid))
+        self.assertTrue(self.s.state(self.client)['grant']['region'])
+        self.now+=6
+        self.assertFalse(self.s.keepalive(self.client,sid))
+        with self.assertRaises(ValueError):self.s.complete(self.client,sid,self.image)
+
+    def test_region_revoke_during_picker(self):
+        self.s.claim(self.client)
+        self.s.allow(self.client,self.workspace,10,1000,region=True)
+        sid=self.request();self.s.select_region(self.client,sid,'select');self.s.claim(self.client)
+        self.assertTrue(self.s.keepalive(self.client,sid))
+        self.s.revoke()
+        self.assertFalse(self.s.keepalive(self.client,sid))
+        with self.assertRaises(ValueError):self.s.complete(self.client,sid,self.image)
+
+    def test_native_region_uses_local_geometry_and_exact_heartbeat(self):
+        calls=[]
+        def request(method,path,body=None,nonce=None):
+            calls.append((path,body))
+            if path=='/screen-helper':return {'nonce':'fixture'}
+            if path=='/screen-claim':
+                if 'backend' in body:return {'job':{'id':'fixture-id','region':True,'max_bytes':5*1024*1024}}
+                self.assertEqual(body,{'id':'fixture-id'})
+                return {'active':True}
+            self.assertEqual(body,{'id':'fixture-id','data':self.image})
+            return {}
+        def pick(active):
+            self.assertTrue(active())
+            return '-300,20 640x480'
+        with patch.object(native_screen,'available',return_value=True),patch.object(native_screen,'local_request',side_effect=request),patch.object(native_screen,'pick_region',side_effect=pick),patch.object(native_screen,'capture_jpeg',return_value=self.image) as capture:
+            native_screen.step(lambda:True,lambda:True)
+            self.assertEqual(capture.call_args.kwargs['geometry'],'-300,20 640x480')
+            self.assertNotIn('output',capture.call_args.kwargs)
+        self.assertIn(('/screen-claim',{'id':'fixture-id'}),calls)
+
+    def test_native_region_cancel_or_revoked_never_captures_full_display(self):
+        for revoked in (False,True):
+            with self.subTest(revoked=revoked):
+                def request(method,path,body=None,nonce=None):
+                    if path=='/screen-helper':return {'nonce':'fixture'}
+                    if path=='/screen-claim':
+                        if 'backend' in body:return {'job':{'id':'fixture-id','region':True}}
+                        return {'active':not revoked}
+                    self.assertEqual(body,{'id':'fixture-id','data':None})
+                    return {}
+                def pick(active):
+                    if revoked:self.assertFalse(active())
+                    else:self.assertTrue(active())
+                    raise ValueError('Selection cancelled')
+                with patch.object(native_screen,'available',return_value=True),patch.object(native_screen,'local_request',side_effect=request),patch.object(native_screen,'pick_region',side_effect=pick),patch.object(native_screen,'capture_jpeg') as capture:
+                    native_screen.step(lambda:True,lambda:True)
+                    capture.assert_not_called()
+
+    def test_region_geometry_rejects_options_and_invalid_dimensions(self):
+        self.assertTrue(native_screen.valid_geometry('-1920,0 1920x1080'))
+        for bad in (None,'--help','0,0 0x1','0,0 1x99999','1,2 3x4\n','1,2 3x4;foo','1,2 3x4 extra'):
+            self.assertFalse(native_screen.valid_geometry(bad))
+
+    def test_backend_modes_never_silently_expand_scope(self):
+        for mode in ('windows','macos','x11','wayland-display'):
+            with self.subTest(mode=mode):
+                screen=ScreenAccess(lambda:self.now)
+                screen.claim(self.client,mode)
+                state=screen.state(local=True)
+                self.assertEqual(state['backend'],mode)
+                self.assertFalse(state['capture_modes']['region'])
+                with self.assertRaises(ValueError):
+                    screen.allow(self.client,self.workspace,10,1000,region=True)
+                if mode!='wayland-display':
+                    with self.assertRaises(ValueError):
+                        screen.allow(self.client,self.workspace,10,1000,output='eDP-1')
+                screen.allow(self.client,self.workspace,10,1000)
+                sid=screen.request(self.client,self.workspace,'One display')['id']
+                self.assertIsNone(screen.claim(self.client,'wayland'))
+                self.assertEqual(screen.claim(self.client,mode)['backend'],mode)
+                self.assertTrue(screen.keepalive(self.client,sid))
+
+    def test_region_waits_for_exact_local_gesture_and_decline(self):
+        self.s.claim(self.client)
+        self.s.allow(self.client,self.workspace,10,1000,region=True)
+        result=self.s.request(self.client,self.workspace,'Inspect selected area')
+        sid=result['id']
+        self.assertEqual(result['status'],'awaiting selection')
+        self.assertIsNone(self.s.claim(self.client))
+        with self.assertRaises(ValueError):self.s.select_region('other',sid,'select')
+        with self.assertRaises(ValueError):self.s.select_region(self.client,'wrong-id','select')
+        with self.assertRaises(ValueError):self.s.request(self.client,self.workspace,'Duplicate')
+        self.s.select_region(self.client,sid,'decline')
+        self.assertIsNone(self.s.claim(self.client))
+        self.assertEqual(json.loads(self.s.result(self.client,self.workspace,sid)[0]['text'])['status'],'failed')
+        for _ in range(2):
+            self.now+=5;self.s.claim(self.client)
+        sid=self.request()
+        for _ in range(25):
+            self.now+=5;self.s.claim(self.client)
+        with self.assertRaises(ValueError):self.s.select_region(self.client,sid,'select')
+        self.assertIsNone(self.s.claim(self.client))
+
+    def test_same_backend_helper_cannot_take_over_an_existing_grant(self):
+        a='a'*32;b='b'*32
+        self.s.claim(self.client,'wayland',a)
+        self.s.allow(self.client,self.workspace,10,1000)
+        sid=self.request()
+        self.assertIsNone(self.s.claim(self.client,'wayland',b))
+        self.assertIsNone(self.s.claim(self.client,'wayland'))
+        self.assertEqual(self.s.claim(self.client,'wayland',a)['id'],sid)
+        self.assertFalse(self.s.keepalive(self.client,sid,b))
+        self.assertFalse(self.s.release_helper(b))
+        with self.assertRaises(ValueError):
+            self.s.complete(self.client,sid,self.image,b)
+        self.assertTrue(self.s.keepalive(self.client,sid,a))
+        self.s.complete(self.client,sid,self.image,a)
+        metadata=json.loads(self.s.result(self.client,self.workspace,sid)[0]['text'])
+        import hashlib
+        self.assertEqual(metadata['sha256'],hashlib.sha256(base64.b64decode(self.image)).hexdigest())
+        self.assertTrue(self.s.release_helper(a))
+        self.assertFalse(self.s.state(local=True)['helper_available'])
+        self.s.claim(self.client,'wayland',b)
+        with self.assertRaises(ValueError):self.s.result(self.client,self.workspace,sid)
+
+    def test_expired_helper_never_transfers_old_grant(self):
+        a='a'*32;b='b'*32
+        self.s.claim(self.client,'windows',a)
+        self.s.allow(self.client,self.workspace,10,1000)
+        self.now+=9
+        self.s.claim(self.client,'windows',b)
+        self.assertIsNone(self.s.state(local=True)['grant'])
+        with self.assertRaises(ValueError):self.request()

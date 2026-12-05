@@ -3,6 +3,7 @@
 import base64
 import http.client
 import json
+import secrets
 import subprocess
 import threading
 import time
@@ -225,6 +226,7 @@ def main():
             self.auto_start=None
             self.screen_stop=threading.Event()
             self.screen_worker=None
+            self.screen_helper_id=None
             self.update_schedule=UpdateCheckSchedule()
             self.last_checked=None
             self.update_state={'status':'idle','message':'Not checked'}
@@ -240,6 +242,7 @@ def main():
             self.update_schedule=UpdateCheckSchedule()
             self.screen_stop.set()
             self.screen_stop=threading.Event()
+            self.screen_helper_id=secrets.token_hex(16)
             self.auto_start=startup_state()
             self.window=Gtk.ApplicationWindow(application=self,title="Free Device to MCP")
             self.window.set_default_size(620,760)
@@ -266,6 +269,9 @@ def main():
 
         def destroyed(self,*_):
             self.screen_stop.set()
+            helper_id=self.screen_helper_id
+            if helper_id:
+                threading.Thread(target=native_screen.release,args=(helper_id,),daemon=True).start()
             if self.poll_id:
                 GLib.source_remove(self.poll_id)
                 self.poll_id=None
@@ -391,6 +397,7 @@ def main():
             if self.screen_worker is not None and self.screen_worker.is_alive():return
             if not native_screen.available():return
             stop=self.screen_stop
+            helper_id=self.screen_helper_id
             def active():return not stop.is_set()
             def announce():
                 done=threading.Event();shown=[]
@@ -407,7 +414,7 @@ def main():
                 GLib.idle_add(notice)
                 return done.wait(1) and bool(shown) and active()
             def worker():
-                try:native_screen.step(active,announce)
+                try:native_screen.step(active,announce,helper_id=helper_id)
                 except (OSError,ValueError,KeyError,http.client.HTTPException):pass
             self.screen_worker=threading.Thread(target=worker,daemon=True)
             self.screen_worker.start()

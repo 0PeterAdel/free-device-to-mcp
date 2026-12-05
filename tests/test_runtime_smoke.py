@@ -308,6 +308,30 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(m.shared_files(self.s,"fixture-client"),[])
         with self.assertRaises(ValueError):m.read_shared_file(self.s,sid,"fixture-client")
 
+    def test_portable_manual_share_chunk_integrity_and_revocation(self):
+        import base64,hashlib
+        self.s.tokens["fixture"]={"exp":time.monotonic()+30,"client_id":"fixture-client"}
+        raw=b"portable-file"*100000
+        payload={"name":"fixture.bin","mime":"application/octet-stream","data":base64.b64encode(raw).decode("ascii"),"confirm":"Share this file"}
+        sid=m.share_file(self.s,payload)["id"]
+        metadata=json.loads(m.read_shared_file(self.s,sid,"fixture-client")[0]["text"])
+        self.assertTrue(metadata["chunked"])
+        self.assertEqual(metadata["sha256"],hashlib.sha256(raw).hexdigest())
+        offset=0;received=bytearray()
+        while offset is not None:
+            page=m.read_shared_file_chunk(self.s,sid,"fixture-client",offset)
+            chunk=base64.b64decode(page["data"],validate=True)
+            self.assertLessEqual(len(chunk),m.CHUNK_BYTES)
+            self.assertEqual(hashlib.sha256(chunk).hexdigest(),page["sha256"])
+            self.assertEqual(page["file_sha256"],metadata["sha256"])
+            received.extend(chunk);offset=page["next_offset"]
+        self.assertEqual(received,raw)
+        for bad in (-1,True,len(raw)):
+            with self.assertRaises(ValueError):m.read_shared_file_chunk(self.s,sid,"fixture-client",bad)
+        with self.assertRaises(ValueError):m.read_shared_file_chunk(self.s,sid,"other-client")
+        m.revoke_share(self.s,sid)
+        with self.assertRaises(ValueError):m.read_shared_file_chunk(self.s,sid,"fixture-client")
+
     def test_provider_discovery_is_truthful(self):
         init=self.rpc("initialize",{"protocolVersion":"2025-11-25"})["result"]
         self.assertIn("get_capabilities",init["instructions"])
@@ -437,6 +461,9 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(json.loads(raw)["job"]["id"],sid)
         self.assertEqual(json.loads(raw)["job"]["output"],"eDP-1")
         self.assertEqual(json.loads(raw)["job"]["max_bytes"],10*1024*1024)
+        self.assertFalse(json.loads(local("/screen-claim",{"id":"not-this-job"})[1])["active"])
+        self.assertEqual(local("/screen-claim",{"id":sid},"bad-nonce")[0],403)
+        self.assertTrue(json.loads(local("/screen-claim",{"id":sid})[1])["active"])
         image=base64.b64encode(b'\xff\xd8\xffsynthetic-jpeg\xff\xd9').decode()
         self.assertEqual(local("/screen-result",{"id":sid,"data":image})[0],204)
         r=call("screenshot_status",{"workspace_id":"default","id":sid})
@@ -444,6 +471,22 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertTrue(call("screenshot_status",{"workspace_id":"other","id":sid})["isError"])
         self.assertEqual(local("/screen-revoke",{})[0],204)
         self.assertTrue(call("screenshot_status",{"workspace_id":"default","id":sid})["isError"])
+        self.assertFalse(json.loads(local("/screen-claim",{"id":sid})[1])["active"])
+        self.assertEqual(local("/screen-grant",{**permission,"region":True})[0],409)
+        self.assertEqual(local("/screen-grant",{**permission,"output":None,"region":True})[0],204)
+        region_req=result("request_screenshot",req)
+        region_id=region_req["id"]
+        self.assertEqual(region_req["status"],"awaiting selection")
+        self.assertIsNone(json.loads(local("/screen-claim",{})[1])["job"])
+        select={"id":region_id,"decision":"select"}
+        self.assertEqual(self.request("POST","/screen-selection",None,hdr)[0],404)
+        self.assertEqual(local("/screen-selection",select,"bad-nonce")[0],403)
+        self.assertEqual(local("/screen-selection",{**select,"id":"other"})[0],409)
+        self.assertEqual(local("/screen-selection",select)[0],204)
+        self.assertTrue(json.loads(local("/screen-claim",{})[1])["job"]["region"])
+        self.assertTrue(json.loads(local("/screen-claim",{"id":region_id})[1])["active"])
+        self.assertEqual(local("/screen-revoke",{})[0],204)
+        self.assertEqual(local("/screen-result",{"id":region_id,"data":image})[0],409)
         self.assertEqual(result("list_file_scopes",{})["scopes"],[])
         if supported():
             with tempfile.TemporaryDirectory() as tmp:
