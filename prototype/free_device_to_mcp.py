@@ -262,7 +262,7 @@ def prune_unapproved_registrations(s):
     ages=getattr(s,'unapproved_clients',{})
     registry=getattr(s,'client_registry',None)
     approved=set(getattr(registry,'clients',{})) | set(getattr(s,'paired_providers',{}).values())
-    protected=approved | {rec.get('client_id') for rec in list(s.tokens.values())+list(getattr(s,'refresh',{}).values())}
+    protected=approved | {rec.get('client_id') for rec in list(getattr(s,'tokens',{}).values())+list(getattr(s,'refresh',{}).values())}
     protected.update(req.get('client_id') for mapping in (getattr(s,'pending',{}),getattr(s,'codes',{})) for req,exp in list(mapping.values()) if exp>now)
     for cid,expiry in list(ages.items()):
         if cid in approved:ages.pop(cid,None)
