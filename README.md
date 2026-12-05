@@ -29,7 +29,7 @@ Normally, an AI can explain how to organize files or check your computer. With F
 - Run scripts and project tasks, follow their progress and retrieve results.
 - Read approved project files and request screenshots on supported devices.
 
-Use the AI you already have. FreeMCP is free and open source, and requires no extra model API key. Your AI provider's plan, custom-connector availability and ngrok limits still apply.
+Use the AI you already have. FreeMCP is free and open source, and requires no extra model API key. Your AI provider's plan, custom-connector availability and ngrok limits still apply. ChatGPT Free and Claude Free are not verified.
 
 ## Install FreeMCP
 
@@ -56,7 +56,7 @@ Follow the setup prompts. Create a free [ngrok account](https://dashboard.ngrok.
 When setup finishes, find **Free Device to MCP** in your app menu and press **Start**.
 
 <details>
-<summary>Windows &amp; macOS — portable preview</summary>
+<summary>Windows, macOS — portable preview</summary>
 
 These systems do not yet have the native FreeMCP installer or the same feature coverage as Linux. Install Git, Python 3.11+ and ngrok, then follow the [portable setup guide](docs/installation.md#portable-development-mode).
 
