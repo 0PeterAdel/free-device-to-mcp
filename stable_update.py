@@ -1,0 +1,162 @@
+"""User-confirmed stable-channel updates for the installed Linux checkout.
+
+Never changes a development branch, local modifications or ngrok/OAuth config.
+Network access is pinned to the official repository and refs/heads/main.
+"""
+import http.client
+import json
+from pathlib import Path
+import re
+import subprocess
+import time
+
+OFFICIAL="https://github.com/0PeterAdel/free-device-to-mcp.git"
+MAIN="refs/heads/main"
+UNIT="freemcp.service"
+SHA=re.compile(r"[0-9a-f]{40}")
+OFFICIAL_ORIGINS={OFFICIAL,OFFICIAL[:-4],"git@github.com:0PeterAdel/free-device-to-mcp.git"}
+
+
+class UpdateError(RuntimeError):
+    pass
+
+
+def _run(argv,root,timeout=20):
+    try:
+        return subprocess.run(argv,cwd=root,stdin=subprocess.DEVNULL,
+                              capture_output=True,text=True,timeout=timeout,check=False)
+    except (OSError,subprocess.SubprocessError) as exc:
+        raise UpdateError("Update operation unavailable or timed out.") from exc
+
+
+def git(root,*args,timeout=20):
+    result=_run(["git","-c","core.hooksPath=/dev/null","-c","credential.interactive=false",*args],root,timeout)
+    if result.returncode:
+        raise UpdateError("Git operation failed: "+args[0]+". Your checkout was not force-reset.")
+    return result.stdout.strip()
+
+
+def revision(value):
+    if not SHA.fullmatch(value): raise UpdateError("Invalid repository revision.")
+    return value
+
+
+def checkout(root):
+    root=Path(root).resolve()
+    if Path(git(root,"rev-parse","--show-toplevel")).resolve()!=root:
+        raise UpdateError("Not an installed FreeMCP Git checkout.")
+    if git(root,"remote","get-url","origin") not in OFFICIAL_ORIGINS:
+        raise UpdateError("Updates are available only for the official FreeMCP repository.")
+    if git(root,"rev-parse","--abbrev-ref","HEAD")!="main":
+        raise UpdateError("Test/development branch detected. Stable updates are disabled.")
+    if git(root,"status","--porcelain","--untracked-files=normal"):
+        raise UpdateError("Local changes detected. Save them before updating.")
+    return revision(git(root,"rev-parse","HEAD"))
+
+
+def check(root):
+    """Read the advertised main revision, without downloading or applying code."""
+    current=checkout(root)
+    raw=git(root,"ls-remote","--exit-code",OFFICIAL,MAIN)
+    fields=raw.split()
+    if len(fields)!=2 or fields[1]!=MAIN: raise UpdateError("Invalid stable-channel response.")
+    target=revision(fields[0])
+    return {"status":"current" if current==target else "available",
+            "current":current,"target":target,
+            "message":"FreeMCP is up to date." if current==target else "A new stable revision is available."}
+
+
+def service_state(root):
+    result=_run(["systemctl","--user","is-active",UNIT],root,5)
+    state=result.stdout.strip()
+    if state=="active" and result.returncode==0: return True
+    if state in ("inactive","failed") and result.returncode!=0: return False
+    raise UpdateError("Cannot determine the local bridge state.")
+
+
+def service(root,action):
+    if action not in ("start","stop"): raise UpdateError("Unsupported service action.")
+    if _run(["systemctl","--user",action,UNIT],root,25).returncode:
+        raise UpdateError("Could not "+action+" the local bridge.")
+
+
+def dashboard_state():
+    conn=http.client.HTTPConnection("127.0.0.1",8770,timeout=1.5)
+    try:
+        conn.request("GET","/state")
+        res=conn.getresponse()
+        raw=res.read(2*1024*1024+1)
+        if res.status!=200 or len(raw)>2*1024*1024: raise ValueError()
+        state=json.loads(raw)
+        if not isinstance(state,dict) or not isinstance(state.get("jobs"),list) or not isinstance(state.get("url"),str):
+            raise ValueError()
+        return state
+    except (OSError,ValueError,http.client.HTTPException) as exc:
+        raise UpdateError("Local bridge health could not be verified.") from exc
+    finally:
+        conn.close()
+
+
+def wait_healthy(seconds=25):
+    until=time.monotonic()+seconds
+    while time.monotonic()<until:
+        try:
+            dashboard_state()
+            return
+        except UpdateError:
+            time.sleep(.3)
+    raise UpdateError("Updated bridge did not become healthy.")
+
+
+def validate_source(root):
+    for name in ("desktop_app.py","start.py","stable_update.py","prototype/free_device_to_mcp.py"):
+        path=Path(root)/name
+        try:
+            compile(path.read_bytes(),str(path),"exec")
+        except (OSError,SyntaxError) as exc:
+            raise UpdateError("Updated source failed preflight validation.") from exc
+
+
+def apply(root,current,target):
+    """Apply the exact confirmed stable revision; keep an offline bridge offline."""
+    root=Path(root).resolve()
+    current,target=revision(current),revision(target)
+    if current==target or checkout(root)!=current: raise UpdateError("Checkout changed; check for updates again.")
+    git(root,"fetch","--no-tags","--no-recurse-submodules",OFFICIAL,MAIN,timeout=90)
+    if revision(git(root,"rev-parse","FETCH_HEAD"))!=target:
+        raise UpdateError("Main changed during download; check for updates again.")
+    if _run(["git","merge-base","--is-ancestor",current,target],root).returncode:
+        raise UpdateError("Stable update is not a fast-forward. No changes were applied.")
+    if checkout(root)!=current: raise UpdateError("Local checkout changed during download.")
+    online=service_state(root)
+    if online and dashboard_state()["jobs"]:
+        raise UpdateError("Finish or cancel pending and running commands before updating.")
+    stopped=False
+    moved=False
+    try:
+        if online:
+            stopped=True
+            service(root,"stop")
+        if checkout(root)!=current: raise UpdateError("Checkout changed before update.")
+        git(root,"merge","--ff-only","--no-edit",target)
+        moved=True
+        if checkout(root)!=target: raise UpdateError("Updated checkout did not match the selected revision.")
+        validate_source(root)
+        if online:
+            service(root,"start")
+            wait_healthy()
+        return {"status":"updated","current":target,"target":target,"message":"Updated. Restarting the desktop app."}
+    except UpdateError as exc:
+        # Roll back only our own clean, exact fast-forward. Never discard user edits.
+        try:
+            if moved:
+                if checkout(root)!=target: raise UpdateError("Checkout changed; automatic rollback refused.")
+                if online: service(root,"stop")
+                git(root,"reset","--keep",current)
+                if checkout(root)!=current: raise UpdateError("Previous revision could not be restored.")
+            if online and stopped:
+                service(root,"start")
+                wait_healthy()
+        except UpdateError as restore:
+            raise UpdateError("Update failed and recovery requires manual attention: "+str(restore)) from exc
+        raise UpdateError(str(exc)+" Previous revision retained or restored.") from exc

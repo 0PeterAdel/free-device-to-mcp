@@ -6,13 +6,17 @@ import json
 import subprocess
 import threading
 import native_screen
+import stable_update
+from pathlib import Path
+import os
+import sys
 
 LOCAL="http://127.0.0.1:8770/"
 OFFLINE="about:blank"
 ALLOWED_EXTERNAL="https://chatgpt.com/plugins"
 WORLD="freemcp-desktop-controls"
 CHANNEL="freemcpService"
-ACTIONS={"start","stop","refresh","enable-startup","disable-startup"}
+ACTIONS={"start","stop","refresh","enable-startup","disable-startup","check-updates","apply-update"}
 
 
 def service_command(verb):
@@ -96,6 +100,33 @@ CONTROL_SCRIPT=r"""
       window.webkit.messageHandlers.freemcpService.postMessage(requested?'enable-startup':'disable-startup');
     });
   }
+  const updateSection=document.createElement('section');
+  updateSection.className='settings-section';
+  const updateTitle=document.createElement('h3');updateTitle.textContent='Software updates';
+  const updateInfo=document.createElement('p');updateInfo.className='note';updateInfo.textContent='Stable · main · Checking…';updateInfo.setAttribute('role','status');
+  const check=document.createElement('button');check.type='button';check.textContent='Check for Updates';
+  const install=document.createElement('button');install.type='button';install.textContent='Update & Restart';install.hidden=true;
+  updateSection.append(updateTitle,updateInfo,check,install);
+  (document.getElementById('settings-general')||dialog.querySelector('.settings-content')||dialog).append(updateSection);
+  const banner=document.createElement('section');banner.className='panel';banner.hidden=true;banner.setAttribute('role','status');
+  const title=document.createElement('strong');title.textContent='Update available';
+  const desc=document.createElement('p');desc.className='note';
+  const updateNow=document.createElement('button');updateNow.type='button';updateNow.textContent='Update & Restart';
+  const later=document.createElement('button');later.type='button';later.textContent='Later';
+  banner.append(title,desc,updateNow,later);document.querySelector('main')?.prepend(banner);
+  let dismissed='';
+  function action(button,verb){button.addEventListener('click',e=>{if(e.isTrusted&&!button.disabled)window.webkit.messageHandlers.freemcpService.postMessage(verb);});}
+  action(check,'check-updates');action(install,'apply-update');action(updateNow,'apply-update');
+  later.addEventListener('click',e=>{if(e.isTrusted){dismissed=banner.dataset.target;banner.hidden=true;}});
+  window.freemcpDesktopUpdateState=(state,busy)=>{
+    updateInfo.textContent='Stable · main · '+state.message+(state.current?' · '+state.current.slice(0,7):'');
+    const available=state.status==='available';
+    check.disabled=busy;install.hidden=!available;install.disabled=busy;
+    banner.dataset.target=state.target||'';
+    banner.hidden=!(available&&dismissed!==state.target);
+    desc.textContent='New revision '+(state.target||'').slice(0,7)+' is available. Local configuration is preserved; active connections must reauthorize after restart.';
+    updateNow.disabled=busy;
+  };
   window.freemcpDesktopState=(online,busy,message,error,autoStart)=>{
     buttons.start.disabled=busy||online;
     buttons.stop.disabled=busy;
@@ -156,6 +187,10 @@ def main():
             self.auto_start=None
             self.screen_stop=threading.Event()
             self.screen_worker=None
+            self.update_state={'status':'idle','message':'Not checked'}
+            self.update_busy=False
+            self.update_applying=False
+            self.relaunch=False
 
         def do_activate(self):
             if self.window is not None:
@@ -187,6 +222,7 @@ def main():
             self.window.show_all()
             self.poll()
             self.poll_id=GLib.timeout_add_seconds(2,self.poll)
+            self.check_updates()
 
         def destroyed(self,*_):
             self.screen_stop.set()
@@ -219,15 +255,59 @@ def main():
                 return
             if not allowed_action(self.web.get_uri(),"refresh",self.ready is False):
                 return
-            busy=self.pending is not None
+            busy=self.pending is not None or self.update_applying
             label=({"start":"Starting…","stop":"Stopping…","enable-startup":"Saving startup…","disable-startup":"Saving startup…"}.get(self.pending_verb,"Working…")) if busy else (
                 "Action failed · see logs" if self.error else "Running" if self.ready else "Offline")
             args=json.dumps([bool(self.ready),busy,label,self.error,self.auto_start])
             js="if(typeof window.freemcpDesktopState==='function') window.freemcpDesktopState(..."+args+");"
             self.web.run_javascript_in_world(js,WORLD,None,None,None)
+            args=json.dumps([self.update_state,self.update_busy or busy])
+            self.web.run_javascript_in_world("if(typeof window.freemcpDesktopUpdateState==='function') window.freemcpDesktopUpdateState(..."+args+");",WORLD,None,None,None)
+
+        def update_worker(self,operation):
+            self.update_busy=True
+            self.hold()
+            self.sync_controls()
+            def worker():
+                try: state=operation()
+                except stable_update.UpdateError as exc: state={"status":"error","message":str(exc)}
+                except Exception: state={"status":"error","message":"Update operation failed unexpectedly. Inspect local status before retrying."}
+                GLib.idle_add(self.update_finished,state)
+            threading.Thread(target=worker,daemon=False).start()
+
+        def update_finished(self,state):
+            self.update_state=state
+            self.update_busy=False
+            self.update_applying=False
+            if state["status"]=="updated":
+                self.relaunch=True
+                self.screen_stop.set()
+                self.release()
+                self.quit()
+            else:
+                self.sync_controls()
+                self.release()
+            return False
+
+        def check_updates(self):
+            if self.update_busy or self.pending is not None:return
+            self.update_state={"status":"checking","message":"Checking for updates…"}
+            self.update_worker(lambda: stable_update.check(Path(__file__).resolve().parent))
+
+        def apply_update(self):
+            if self.update_busy or self.pending is not None or self.update_state.get("status")!="available":return
+            dialog=Gtk.MessageDialog(transient_for=self.window,modal=True,message_type=Gtk.MessageType.WARNING,buttons=Gtk.ButtonsType.OK_CANCEL,text="Update and restart FreeMCP?")
+            dialog.format_secondary_text("Only the official main branch will be installed. Running or pending commands must finish first. Existing provider sessions will need fresh authorization. Your ngrok settings and saved registrations are preserved.")
+            approved=dialog.run()==Gtk.ResponseType.OK
+            dialog.destroy()
+            if not approved:return
+            current,target=self.update_state["current"],self.update_state["target"]
+            self.update_applying=True
+            self.update_state={"status":"installing","message":"Downloading and applying update…","current":current,"target":target}
+            self.update_worker(lambda: stable_update.apply(Path(__file__).resolve().parent,current,target))
 
         def message(self,manager,result):
-            if self.window is None or self.pending is not None:
+            if self.window is None or self.pending is not None or self.update_applying:
                 return
             try:
                 value=result.get_js_value()
@@ -238,6 +318,10 @@ def main():
                 return
             if not allowed_action(self.web.get_uri(),verb,self.ready is False):
                 return
+            if verb=="check-updates":
+                self.check_updates();return
+            if verb=="apply-update":
+                self.apply_update();return
             if verb=="refresh":
                 self.auto_start=startup_state()
                 self.error=False
@@ -310,7 +394,11 @@ def main():
                 self.sync_controls()
             return True
 
-    return Application().run([])
+    app=Application()
+    result=app.run([])
+    if app.relaunch:
+        os.execv(sys.executable,[sys.executable,str(Path(__file__).resolve())])
+    return result
 
 
 if __name__=="__main__":

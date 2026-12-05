@@ -192,3 +192,7 @@ Try it, share reproducible compatibility reports, or contribute to the open issu
 - Report vulnerabilities **privately** following [SECURITY.md](SECURITY.md), without posting credentials, device identifiers or personal output.
 
 Licensed under [Apache-2.0](LICENSE).
+
+### Software updates (Linux desktop)
+
+On a clean official `main` checkout, FreeMCP checks for updates on startup. Use **Settings → Software updates → Check for Updates**, then **Update & Restart** to install a confirmed update. Development branches and unsaved local changes are protected. Provider sessions need fresh authorization after restart.
