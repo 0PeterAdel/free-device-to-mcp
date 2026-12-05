@@ -19,9 +19,7 @@
   <a href="#help--documentation">Help</a>
 </p>
 
-
 https://github.com/user-attachments/assets/1a390537-6dce-4b76-904f-a5ac52ec3cba
-
 
 ## What is FreeMCP?
 
@@ -51,9 +49,7 @@ cd free-device-to-mcp
 ./setup
 ```
 
-<!-- INSTALLATION VIDEO: insert GitHub video attachment URL here -->
-
-[Watch the installation video (1:20)](docs/images/freemcp-installation.mp4)
+https://github.com/user-attachments/assets/be668396-35d0-4d01-945d-356a66824f8b
 
 Follow the setup prompts. Create a free [ngrok account](https://dashboard.ngrok.com/) if needed. Setup opens the official pages where you copy two values: your **Authtoken** and your **assigned domain**. You do not need to start ngrok manually.
 
