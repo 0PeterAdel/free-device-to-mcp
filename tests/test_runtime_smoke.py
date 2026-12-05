@@ -471,7 +471,15 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertFalse(json.loads(local("/screen-claim",{"id":sid})[1])["active"])
         self.assertEqual(local("/screen-grant",{**permission,"region":True})[0],409)
         self.assertEqual(local("/screen-grant",{**permission,"output":None,"region":True})[0],204)
-        region_id=result("request_screenshot",req)["id"]
+        region_req=result("request_screenshot",req)
+        region_id=region_req["id"]
+        self.assertEqual(region_req["status"],"awaiting selection")
+        self.assertIsNone(json.loads(local("/screen-claim",{})[1])["job"])
+        select={"id":region_id,"decision":"select"}
+        self.assertEqual(self.request("POST","/screen-selection",None,hdr)[0],404)
+        self.assertEqual(local("/screen-selection",select,"bad-nonce")[0],403)
+        self.assertEqual(local("/screen-selection",{**select,"id":"other"})[0],409)
+        self.assertEqual(local("/screen-selection",select)[0],204)
         self.assertTrue(json.loads(local("/screen-claim",{})[1])["job"]["region"])
         self.assertTrue(json.loads(local("/screen-claim",{"id":region_id})[1])["active"])
         self.assertEqual(local("/screen-revoke",{})[0],204)
