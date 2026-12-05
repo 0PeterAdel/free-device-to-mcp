@@ -33,18 +33,20 @@ class ScreenAccess:
         elif self.job and now>=self.job['expires']:
             self.job=None
 
-    def allow(self,principal,workspace,minutes,deadline,max_bytes=DEFAULT_SCREEN_BYTES,output=None):
+    def allow(self,principal,workspace,minutes,deadline,max_bytes=DEFAULT_SCREEN_BYTES,output=None,region=False):
         if not isinstance(principal,str) or not principal or not isinstance(workspace,str) or not workspace:
             raise ValueError('Paired client and workspace required')
         if minutes is not None and (type(minutes) is not int or not 1<=minutes<=MAX_SCREEN_MINUTES):
             raise ValueError('Choose 1–1440 minutes or no timer')
         if type(max_bytes) is not int or not MIB<=max_bytes<=MAX_SCREEN_BYTES: raise ValueError('Image limit must be 1–10 MiB')
         if output is not None and (not isinstance(output,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}',output)): raise ValueError('Invalid display name')
+        if type(region) is not bool or region and output is not None:
+            raise ValueError('Choose a local region picker or a display, not both')
         self._expire()
         if self.clock()>=self.helper_until:
             raise ValueError('Open the supported native Wayland desktop app first')
         self.grant={'id':secrets.token_hex(12),'principal':principal,'workspace_id':workspace,
-                    'expires':min(deadline,float('inf') if minutes is None else self.clock()+minutes*60),'count':0,'last':None,'max_bytes':max_bytes,'output':output}
+                    'expires':min(deadline,float('inf') if minutes is None else self.clock()+minutes*60),'count':0,'last':None,'max_bytes':max_bytes,'output':output,'region':region}
         self.job=None
 
     def revoke(self):
@@ -57,7 +59,7 @@ class ScreenAccess:
         g=self.grant
         if g and (local or principal is not None and principal==g['principal']):
             result['grant']={'workspace_id':g['workspace_id'],'remaining_seconds':None if g['expires']==float('inf') else max(0,int(g['expires']-now)),
-                             'max_bytes':g['max_bytes'],'output':g['output'],
+                             'max_bytes':g['max_bytes'],'output':g['output'],'region':g['region'],
                              'remaining_captures':MAX_CAPTURES-g['count']}
             if self.job:
                 result['job']={k:self.job[k] for k in ('id','status','reason')}
@@ -87,7 +89,16 @@ class ScreenAccess:
             return None
         if not self.job or self.job['status']!='queued': return None
         self.job['status']='capturing'
-        return {'id':self.job['id'],'reason':self.job['reason'],'max_bytes':self.grant['max_bytes'],'output':self.grant['output']}
+        return {'id':self.job['id'],'reason':self.job['reason'],'max_bytes':self.grant['max_bytes'],'output':self.grant['output'],'region':self.grant['region']}
+
+    def keepalive(self,principal,sid):
+        """Extend only the already claimed live job, never claim another one."""
+        self._expire()
+        g=self.grant;j=self.job
+        if not g or g['principal']!=principal or not j or j['id']!=sid or j['grant_id']!=g['id'] or j['status']!='capturing':
+            return False
+        self.helper_until=self.clock()+HELPER_TTL
+        return True
 
     def complete(self,principal,sid,encoded=None):
         self._expire()
