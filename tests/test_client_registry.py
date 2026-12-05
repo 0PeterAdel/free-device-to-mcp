@@ -56,6 +56,26 @@ class RegistryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reg.remember(self.cid,{**self.record,"redirect_uris":[uri]})
 
+    def test_claude_callback_roundtrip_and_rejection(self):
+        from prototype.client_registry import redirect_provider
+        uri='https://claude.ai/api/mcp/auth_callback'
+        self.assertEqual(redirect_provider(uri),'claude')
+        self.assertIsNone(m.registration_error({'redirect_uris':[uri]}))
+        reg=ClientRegistry(self.origin,self.root)
+        record={**self.record,'redirect_uris':[uri]}
+        reg.remember(self.cid,record)
+        self.assertEqual(ClientRegistry(self.origin,self.root).clients[self.cid],record)
+        for bad in (uri+'?next=evil',uri+'/',uri+'#fragment',
+                    'https://claude.ai.evil.invalid/api/mcp/auth_callback',
+                    'http://claude.ai/api/mcp/auth_callback',
+                    'https://claude.ai@evil.invalid/api/mcp/auth_callback'):
+            self.assertIsNone(redirect_provider(bad))
+            self.assertEqual(m.registration_error({'redirect_uris':[bad]}),'redirect_uris')
+
+    def test_claude_reconnect_fresh_pair_and_pkce(self):
+        self.record={**self.record,'redirect_uris':['https://claude.ai/api/mcp/auth_callback']}
+        self.test_reconnect_fresh_pair_and_pkce()
+
     def test_invalid_storage_rejected(self):
         reg=ClientRegistry(self.origin,self.root)
         with self.assertRaises(ValueError):
@@ -100,7 +120,10 @@ class RegistryTests(unittest.TestCase):
         status,_,body=req('GET','/authorize?'+urlencode({**query,'client_id':'unknown'}))
         self.assertEqual(status,400);self.assertIn('Connection needs setup',body)
         self.assertEqual(req('GET','/authorize?'+urlencode({**query,'redirect_uri':'https://foreign.invalid'}))[0],400)
-        self.assertEqual(req('GET','/authorize?'+urlencode(query))[0],200)
+        status,_,page=req('GET','/authorize?'+urlencode(query))
+        self.assertEqual(status,200)
+        from prototype.client_registry import redirect_provider
+        self.assertIn({'chatgpt':'ChatGPT','claude':'Claude','gemini':'Gemini'}[redirect_provider(redirect)],page)
         nonce=next(iter(server.pending))
         status,headers,_=req('POST','/approve',urlencode(dict(nonce=nonce,pair='fixture-pair')))
         self.assertEqual(status,303)
@@ -112,6 +135,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(status,200)
         credentials=json.loads(body)
         self.assertTrue(credentials['access_token'])
+        self.assertEqual(m.active_provider(server),redirect_provider(redirect))
         self.assertEqual(req('POST','/token',urlencode(token))[0],400)
         stored=reg.path.read_text()
         self.assertNotIn(credentials['access_token'],stored)

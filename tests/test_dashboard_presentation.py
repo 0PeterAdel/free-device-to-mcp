@@ -61,6 +61,17 @@ class DashboardTests(unittest.TestCase):
         for id in ('review-mode','full-mode','jobs','client','theme','export','filter','pair','url'):
             self.assertIn(id,markup.ids)
 
+    def test_shared_url_and_actual_provider_status(self):
+        self.state.clients={}
+        for provider,uri in [('chatgpt',m.REDIRECT),('claude','https://claude.ai/api/mcp/auth_callback'),('gemini','https://oauth-redirect.googleusercontent.com/r/demo')]:
+            self.state.clients={'test':{'redirect_uris':[uri]}}
+            self.state.tokens={'test':{'exp':time.monotonic()+50,'client_id':'test'}}
+            state=json.loads(self.get('/state'))
+            self.assertEqual(state['connected_provider'],provider)
+            self.assertEqual(state['url'],self.state.resource)
+        self.state.tokens.clear()
+        self.assertIsNone(json.loads(self.get('/state'))['connected_provider'])
+
     def test_terminal_and_provider_assets(self):
         css=self.get('/style.css')
         js=self.get('/app.js')
