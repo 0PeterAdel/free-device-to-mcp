@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 
+import native_screen
 from native_screen import local_request, MAX_BYTES, DEFAULT_BYTES
 from prototype.screen_access import BACKENDS
 
@@ -111,22 +112,23 @@ def capture_bounded(mode,max_bytes):
     return base64.b64encode(r.stdout).decode('ascii')
 
 
-def step(mode,announce,request=local_request,capture=capture_bounded):
+def step(mode,announce,request=local_request,capture=capture_bounded,helper_id=None):
     nonce=request('GET','/screen-helper')['nonce']
-    job=request('POST','/screen-claim',{'backend':mode},nonce).get('job')
+    identity={'helper_id':helper_id} if helper_id is not None else {}
+    job=request('POST','/screen-claim',{'backend':mode,**identity},nonce).get('job')
     if not job:return
     encoded=None
     try:
         # A portable helper never substitutes a display for a selected region.
         if job.get('backend')!=mode or job.get('region') or job.get('output') is not None:
             raise ValueError('Unsupported capture scope')
-        if announce() and request('POST','/screen-claim',{'id':job['id']},nonce).get('active') is True:
+        if announce() and request('POST','/screen-claim',{'id':job['id'],**identity},nonce).get('active') is True:
             encoded=capture(mode,job.get('max_bytes',DEFAULT_BYTES))
-            if request('POST','/screen-claim',{'id':job['id']},nonce).get('active') is not True:
+            if request('POST','/screen-claim',{'id':job['id'],**identity},nonce).get('active') is not True:
                 encoded=None
     except (OSError,ValueError,http.client.HTTPException,subprocess.SubprocessError):
         encoded=None
-    request('POST','/screen-result',{'id':job['id'],'data':encoded},nonce)
+    request('POST','/screen-result',{'id':job['id'],'data':encoded,**identity},nonce)
 
 
 def main(argv=None):
@@ -141,8 +143,11 @@ def main(argv=None):
             return 0
         except (OSError,ValueError,ImportError):
             return 1
-    if mode is None or not available(mode):
-        print('No supported display backend. Install Pillow locally on Windows/X11 if needed; on macOS grant Screen Recording in System Settings yourself. Wayland requires its supported native helper. No capture attempted.')
+    wayland=native_screen.available()
+    if wayland:
+        mode='wayland' if os.path.isfile(native_screen.SLURP) and os.access(native_screen.SLURP,os.X_OK) else 'wayland-display'
+    if not wayland and (mode is None or not available(mode)):
+        print('No supported display backend. Install Pillow locally on Windows/X11 if needed; on macOS grant Screen Recording in System Settings yourself. Wayland requires a compositor supporting grim. No capture attempted.')
         return 1
     print('FreeMCP screen helper — '+mode+' — '+BACKENDS[mode]['scope'])
     print('This does not grant access. Choose the provider and approve Screen access in the local dashboard. Each capture is logged here; Ctrl+C stops the helper. No app will be opened or focused by this helper.')
@@ -151,11 +156,15 @@ def main(argv=None):
         return True
     try:
         while True:
-            try:step(mode,announce)
+            try:
+                if wayland:native_screen.step(lambda:True,announce,helper_id=native_screen.HELPER_ID)
+                else:step(mode,announce,helper_id=native_screen.HELPER_ID)
             except (OSError,ValueError,KeyError,http.client.HTTPException,subprocess.SubprocessError):pass
             time.sleep(POLL_SECONDS)
     except KeyboardInterrupt:
-        print('\nScreen helper stopped. Temporary grant expires when its heartbeat stops.')
+        print('\nScreen helper stopped. Revoking its temporary screen grant.')
+    finally:
+        native_screen.release(native_screen.HELPER_ID)
     return 0
 
 
