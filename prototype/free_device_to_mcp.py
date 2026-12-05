@@ -888,11 +888,42 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length',str(len(data))); self.end_headers()
         if data and self.command!='HEAD': self.wfile.write(data)
     def error(self,code='invalid_request',status=400): self.send(status,{'error':code})
+    def read_chunked_mcp(self):
+        # Google sends HTTP/1.1 chunked JSON through the tunnel. Bound both
+        # decoded bytes and framing, and reject ambiguous length headers.
+        if self.headers.get_all('Content-Length'):raise ValueError('ambiguous framing')
+        data=bytearray()
+        for _ in range(129):
+            line=self.rfile.readline(33)
+            if not re.fullmatch(rb'[0-9a-fA-F]{1,8}\r\n',line):raise ValueError('invalid chunk size')
+            size=int(line[:-2],16)
+            if size==0:
+                # No trailer fields are needed by our MCP transport.
+                if self.rfile.read(2)!=b'\r\n':raise ValueError('unsupported trailers')
+                if not data:raise ValueError('empty body')
+                return bytes(data)
+            if len(data)+size>16384:raise ValueError('size')
+            chunk=self.rfile.read(size)
+            if len(chunk)!=size or self.rfile.read(2)!=b'\r\n':raise ValueError('invalid chunk framing')
+            data.extend(chunk)
+        raise ValueError('too many chunks')
+
     def read(self,ctype):
-        if self.headers.get('Transfer-Encoding') or self.headers.get_content_type()!=ctype: raise ValueError('type')
-        n=int(self.headers.get('Content-Length','-1'))
-        if not 0<n<=16384: raise ValueError('size')
-        raw=self.rfile.read(n).decode(); return json.loads(raw) if ctype=='application/json' else form(raw)
+        if self.headers.get_content_type()!=ctype:raise ValueError('type')
+        enc=self.headers.get_all('Transfer-Encoding') or []
+        if enc:
+            if self.path!='/mcp' or ctype!='application/json' or len(enc)!=1 or enc[0].strip().lower()!='chunked':
+                raise ValueError('unsupported transfer encoding')
+            raw=self.read_chunked_mcp().decode()
+        else:
+            lengths=self.headers.get_all('Content-Length') or []
+            if len(lengths)!=1 or not re.fullmatch(r'[0-9]{1,8}',lengths[0]):raise ValueError('invalid content length')
+            n=int(lengths[0])
+            if not 0<n<=16384:raise ValueError('size')
+            body=self.rfile.read(n)
+            if len(body)!=n:raise ValueError('incomplete body')
+            raw=body.decode()
+        return json.loads(raw) if ctype=='application/json' else form(raw)
     def token_valid(self):
         s=self.server
         h=self.headers.get('Authorization',''); token=h[7:] if h.startswith('Bearer ') else ''
@@ -991,7 +1022,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self.transport_ok(): return
             if self.google_challenge():return
             try: m=self.read('application/json')
-            except (ValueError,UnicodeError):
+            except (ValueError,UnicodeError,OSError):
+                self.close_connection=True
                 print('[DISCOVERY] Invalid JSON transport body or content type',flush=True)
                 self.error(); return
             method=m.get('method') if isinstance(m,dict) else None

@@ -96,6 +96,42 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertIn('result',self.rpc('initialize',{'protocolVersion':'2025-11-25'},{'User-Agent':'Google','Authorization':'Bearer '+token}))
         self.assertEqual(self.request('POST','/mcp',{'jsonrpc':'2.0','id':1,'method':'initialize'},{'User-Agent':'Google','Origin':'https://foreign.invalid'})[0],403)
 
+    def test_authenticated_google_chunked_initialize_and_discovery(self):
+        token=m.secret()
+        self.s.tokens[m.digest(token)]={'exp':time.monotonic()+30,'resource':self.s.resource,'scope':m.SCOPE}
+        headers={'User-Agent':'Google','Authorization':'Bearer '+token,'Content-Type':'application/json; charset=utf-8'}
+        for method,params,expected in [('initialize',{'protocolVersion':'2025-11-25'},200),('notifications/initialized',{},202),('tools/list',{},200)]:
+            msg={'jsonrpc':'2.0','method':method,'params':params}
+            if not method.startswith('notifications/'):msg['id']=1
+            raw=json.dumps(msg).encode()
+            conn=http.client.HTTPConnection('127.0.0.1',self.s.server_port,timeout=5)
+            try:
+                conn.request('POST','/mcp',[raw[:7],raw[7:]],headers,encode_chunked=True)
+                res=conn.getresponse();body=res.read()
+                self.assertEqual(res.status,expected)
+                if expected==200:self.assertIn('result',json.loads(body))
+            finally:conn.close()
+
+    def test_chunked_transport_rejects_ambiguous_and_malformed_framing(self):
+        token=m.secret()
+        self.s.tokens[m.digest(token)]={'exp':time.monotonic()+30,'resource':self.s.resource,'scope':m.SCOPE}
+        base={'Authorization':'Bearer '+token,'Content-Type':'application/json','Transfer-Encoding':'chunked'}
+        cases=[('/mcp',b'0\r\n\r\n',{}),('/mcp',b'4001\r\n',{}),
+               ('/mcp',b'1\r\nx!!0\r\n\r\n',{}),
+               ('/mcp',b'1\r\nx\r\n0\r\n\r\n',{'Content-Length':'11'}),
+               ('/mcp',b'1\r\nx\r\n0\r\n\r\n',{'Transfer-Encoding':'gzip, chunked'}),
+               ('/register',b'2\r\n{}\r\n0\r\n\r\n',{}),
+               ('/mcp',b'1\r\nx\r\n'*129+b'0\r\n\r\n',{})]
+        for path,body,extra in cases:
+            with self.subTest(path=path,extra=extra):
+                conn=http.client.HTTPConnection('127.0.0.1',self.s.server_port,timeout=5)
+                try:
+                    conn.request('POST',path,body,{**base,**extra})
+                    res=conn.getresponse();res.read()
+                    self.assertEqual(res.status,400)
+                finally:conn.close()
+        self.assertEqual(self.s.completed,0)
+
     def test_public_icon(self):
         status, data = self.request("GET", "/icon.png")
         self.assertEqual(status, 200)
