@@ -10,7 +10,16 @@ From the repository root, run:
 ./setup
 ```
 
-Setup checks Python 3.11+, systemd user manager, GTK3/WebKitGTK 4.1 bindings, and ngrok. Missing GTK dependencies on Arch/Debian are installed through the OS package manager only after your explicit confirmation (sudo may prompt locally). Missing ngrok on x86_64/arm64 is downloaded from an official version-pinned archive with SHA-256 verification. Existing ngrok credentials and services are reused, not overwritten. For a fresh install, answer `y` to the missing dependency and ngrok download prompts. When asked to configure the Authtoken, answer `y`. Setup opens the official [Authtoken page](https://dashboard.ngrok.com/get-started/your-authtoken) in your browser. Paste either the raw token or the full `ngrok config add-authtoken YOUR_TOKEN` command into the hidden prompt; only the token is passed to ngrok, never the pasted command as a shell command. The token is stored by ngrok locally. Setup then opens [Domains](https://dashboard.ngrok.com/domains) if there is no saved hostname. Copy your assigned development domain (with or without `https://`). Do not click Start an endpoint or run a separate ngrok tunnel. FreeMCP starts its own tunnel when you run it. Headless users can open the printed links manually. No credentials are sent to this project.
+Setup checks Python 3.11+, systemd user manager, GTK3/WebKitGTK 4.1 bindings, and ngrok. Missing native packages are installed only after your explicit confirmation. Missing ngrok on x86_64/arm64 is downloaded from an official version-pinned archive with SHA-256 verification.
+
+For a fresh setup:
+
+1. Accept the dependency prompts if needed.
+2. At the Authtoken prompt, wait 5 seconds without typing to open the official [Authtoken page](https://dashboard.ngrok.com/get-started/your-authtoken), or type `o` and press Enter to open it immediately. Sign in or create a free ngrok account. Copy the raw Authtoken or full `ngrok config add-authtoken YOUR_TOKEN` command, return to your terminal, paste and press Enter. Input is hidden. FreeMCP extracts only the token; it never executes the pasted command. If ngrok is already configured, type `skip` to keep its credentials.
+3. At the domain prompt, the same 5-second timer and `o` shortcut open [Share Localhost](https://dashboard.ngrok.com/get-started/share-localhost). Copy the assigned development domain (with or without HTTPS) or paste the full `ngrok http --url=YOUR_URL 80` example. If the page does not show your domain, use [Domains](https://dashboard.ngrok.com/domains). Do not start an endpoint or run the ngrok command manually. FreeMCP handles the tunnel.
+4. Invalid input is retried in the same step. The timer stops as soon as you begin typing, and a page opens automatically only once per prompt. Headless terminals print the official URLs for manual access. Saved domains may be retained with Enter; existing credentials are not replaced unless requested. A matching running tunnel is reused.
+
+No credentials are sent to this project. Tokens are stored locally by ngrok.
 
 **What you need to copy:** just your ngrok Authtoken and assigned development domain. The app provides the complete MCP URL later — do not type it by hand or add an endpoint on ngrok.
 

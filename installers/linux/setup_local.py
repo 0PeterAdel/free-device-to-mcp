@@ -1,5 +1,4 @@
 """Interactive, user-local Linux installation. No unattended sudo."""
-import getpass
 import hashlib
 import io
 import json
@@ -43,7 +42,9 @@ def ask(question):
 
 
 TOKEN_PAGE = "https://dashboard.ngrok.com/get-started/your-authtoken"
-DOMAIN_PAGE = "https://dashboard.ngrok.com/domains"
+DOMAIN_PAGE = "https://dashboard.ngrok.com/get-started/share-localhost"
+DOMAINS_FALLBACK = "https://dashboard.ngrok.com/domains"
+HELP_DELAY = 5.0
 
 
 def open_setup_page(url):
@@ -52,9 +53,16 @@ def open_setup_page(url):
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         return
     try:
-        webbrowser.open(url, new=2)
+        # A desktop opener must not hold the installer's terminal hostage.
+        opener = shutil.which("xdg-open")
+        if opener:
+            subprocess.Popen([opener, url], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        else:
+            webbrowser.open(url, new=2)
     except (OSError, webbrowser.Error):
-        pass
+        say("If the browser did not open, use the link above.")
 
 
 def extract_authtoken(value):
@@ -72,6 +80,157 @@ def extract_authtoken(value):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,512}", token) or token.startswith("-"):
         raise ValueError("Invalid ngrok authtoken format.")
     return token
+
+
+def guided_input(label, url, *, hidden=False, default=None, delay=HELP_DELAY):
+    """Open official help once if no key is pressed; O + Enter reopens it.
+
+    Linux terminal input is read without echo so tokens are never displayed.
+    Stop the timer at the first key, including a pasted character. Restore
+    terminal settings even on Ctrl+C, EOF or an exception.
+    """
+    import select
+    import termios
+    import tty
+
+    fd = sys.stdin.fileno()
+    settings = termios.tcgetattr(fd)
+    opened = False
+    say("Help: " + url)
+    say("Paste your value and press Enter, or type O and press Enter to open the browser.")
+    if default is None:
+        say("The page opens automatically after 5 seconds if you have not started typing.")
+    prompt = label + (" [" + default + "]" if default else "") + ": "
+    try:
+        tty.setcbreak(fd)
+        while True:
+            sys.stdout.write(prompt)
+            sys.stdout.flush()
+            chars = bytearray()
+            escape = 0
+            if default is None and not opened:
+                if not select.select([fd], [], [], delay)[0]:
+                    sys.stdout.write("\n")
+                    open_setup_page(url)
+                    opened = True
+                    sys.stdout.write(prompt)
+                    sys.stdout.flush()
+            while True:
+                key = os.read(fd, 1)
+                if not key:
+                    raise EOFError("Input closed.")
+                value = key[0]
+                # Ignore terminal escape sequences (arrows, bracketed paste markers).
+                if escape == 1:
+                    escape = 2 if value in (ord("["), ord("O")) else 0
+                    continue
+                if escape == 2:
+                    if 0x40 <= value <= 0x7e:
+                        escape = 0
+                    continue
+                if value == 27:
+                    escape = 1
+                    continue
+                if value in (10, 13) or (value == 4 and chars):
+                    break
+                if value == 4:
+                    raise EOFError("Input closed.")
+                if value == 3:
+                    raise KeyboardInterrupt
+                if value in (8, 127, 21):
+                    count = len(chars) if value == 21 else min(1, len(chars))
+                    if count:
+                        del chars[-count:]
+                        if not hidden:
+                            sys.stdout.write("\b \b" * count)
+                            sys.stdout.flush()
+                    continue
+                if 32 <= value <= 126 and len(chars) < 2048:
+                    chars.append(value)
+                    if not hidden:
+                        sys.stdout.write(chr(value))
+                        sys.stdout.flush()
+            sys.stdout.write("\n")
+            sys.stdout.flush()
+            answer = chars.decode("ascii").strip()
+            if answer.lower() == "o" or (not answer and default is None):
+                open_setup_page(url)
+                opened = True
+                continue
+            return answer or default
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, settings)
+
+
+def extract_domain(value):
+    """Accept an origin or a simple ngrok http example, never execute it."""
+    try:
+        parts = shlex.split(value.strip())
+    except ValueError:
+        raise ValueError("Copy your assigned HTTPS URL from ngrok.") from None
+    if len(parts) == 1:
+        return start.ngrok_origin(parts[0])
+    if parts[:2] == ["ngrok", "http"]:
+        args = parts[2:]
+        origin = None
+        port = None
+        while args:
+            item = args.pop(0)
+            if item.startswith("--url=") and origin is None:
+                origin = item[len("--url="):]
+            elif item == "--url" and origin is None and args:
+                origin = args.pop(0)
+            elif re.fullmatch(r"[0-9]{1,5}", item) and port is None:
+                port = int(item)
+            else:
+                break
+        else:
+            if origin and port is not None and 1 <= port <= 65535:
+                return start.ngrok_origin(origin)
+    raise ValueError("Paste the assigned HTTPS URL or the ngrok http command containing --url.")
+
+
+def configure_ngrok(ngrok, *, fresh):
+    say("Step 1 of 2: Connect your free ngrok account.")
+    say("Sign in or create an account, copy the Authtoken or its full setup command, then return here.")
+    if fresh:
+        say("Already configured ngrok? Type SKIP and press Enter to keep your existing credentials.")
+    while True:
+        raw = guided_input("Paste Authtoken (hidden)", TOKEN_PAGE, hidden=True)
+        if fresh and raw.lower() == "skip":
+            say("Keeping existing ngrok credentials.")
+            return
+        try:
+            token = extract_authtoken(raw)
+        except ValueError:
+            say("That does not look like an Authtoken. Copy it again from the official page.")
+            continue
+        finally:
+            del raw
+        try:
+            result = subprocess.run([str(ngrok), "config", "add-authtoken", token],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    check=False)
+        finally:
+            del token
+        if result.returncode == 0:
+            say("Authtoken saved locally.")
+            return
+        say("ngrok could not save the token. Check your token and try again (Ctrl+C cancels setup).")
+
+
+def choose_domain(origin):
+    say("Step 2 of 2: Copy your free, assigned ngrok domain.")
+    say("On Share Localhost, copy the HTTPS URL shown in the ngrok command.")
+    say("You can also paste the entire ngrok http command if it includes --url.")
+    say("Cannot find it? Open " + DOMAINS_FALLBACK)
+    say("Do not run the ngrok command or click Start an endpoint. FreeMCP handles that.")
+    while True:
+        value = guided_input("Paste your ngrok domain", DOMAIN_PAGE, default=origin)
+        try:
+            return extract_domain(value)
+        except ValueError:
+            say("That is not an assigned ngrok HTTPS domain. Please copy it again.")
 
 
 def check(argv):
@@ -221,20 +380,11 @@ def main():
             origin=next(iter(existing))
             say("Reusing existing ngrok tunnel: "+origin)
         else:
-            say("An authenticated ngrok account is required. You can paste the token or the complete setup command.")
-            if ask("Configure or replace ngrok authtoken?"):
-                open_setup_page(TOKEN_PAGE)
-                token=extract_authtoken(getpass.getpass("ngrok authtoken or setup command (hidden): "))
-                try:
-                    result=subprocess.run([str(ngrok),"config","add-authtoken",token],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
-                    if result.returncode:
-                        raise RuntimeError("ngrok configuration failed; check locally.")
-                finally:
-                    del token
             if not origin:
-                open_setup_page(DOMAIN_PAGE)
-            say("Copy your assigned development domain (hostname or HTTPS URL). Do not start an endpoint manually.")
-            origin=input("Assigned HTTPS hostname"+(" ["+origin+"]" if origin else "")+": ").strip() or origin
+                configure_ngrok(ngrok, fresh=True)
+            elif ask("Replace your saved ngrok Authtoken?"):
+                configure_ngrok(ngrok, fresh=False)
+            origin=choose_domain(origin)
         origin=start.ngrok_origin(origin)
         minutes=config.get("minutes",60)
         start.duration_arguments(minutes)
