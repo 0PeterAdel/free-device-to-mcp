@@ -115,6 +115,7 @@ class RegistryTests(unittest.TestCase):
         server.pair_used=False;server.pair_hash=m.digest('fixture-pair')
         server.deadline=time.monotonic()+60;server.audit_lock=threading.Lock()
         server.audit=deque();server.audit_seq=0;server.completed=0
+        server.jobs_lock=threading.Lock()
         thread=threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.05},daemon=True)
         thread.start();self.addCleanup(thread.join,2);self.addCleanup(server.shutdown)
         def req(method,path,body=None):
