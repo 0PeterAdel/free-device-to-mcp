@@ -437,6 +437,9 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(json.loads(raw)["job"]["id"],sid)
         self.assertEqual(json.loads(raw)["job"]["output"],"eDP-1")
         self.assertEqual(json.loads(raw)["job"]["max_bytes"],10*1024*1024)
+        self.assertFalse(json.loads(local("/screen-claim",{"id":"not-this-job"})[1])["active"])
+        self.assertEqual(local("/screen-claim",{"id":sid},"bad-nonce")[0],403)
+        self.assertTrue(json.loads(local("/screen-claim",{"id":sid})[1])["active"])
         image=base64.b64encode(b'\xff\xd8\xffsynthetic-jpeg\xff\xd9').decode()
         self.assertEqual(local("/screen-result",{"id":sid,"data":image})[0],204)
         r=call("screenshot_status",{"workspace_id":"default","id":sid})
@@ -444,6 +447,14 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertTrue(call("screenshot_status",{"workspace_id":"other","id":sid})["isError"])
         self.assertEqual(local("/screen-revoke",{})[0],204)
         self.assertTrue(call("screenshot_status",{"workspace_id":"default","id":sid})["isError"])
+        self.assertFalse(json.loads(local("/screen-claim",{"id":sid})[1])["active"])
+        self.assertEqual(local("/screen-grant",{**permission,"region":True})[0],409)
+        self.assertEqual(local("/screen-grant",{**permission,"output":None,"region":True})[0],204)
+        region_id=result("request_screenshot",req)["id"]
+        self.assertTrue(json.loads(local("/screen-claim",{})[1])["job"]["region"])
+        self.assertTrue(json.loads(local("/screen-claim",{"id":region_id})[1])["active"])
+        self.assertEqual(local("/screen-revoke",{})[0],204)
+        self.assertEqual(local("/screen-result",{"id":region_id,"data":image})[0],409)
         self.assertEqual(result("list_file_scopes",{})["scopes"],[])
         if supported():
             with tempfile.TemporaryDirectory() as tmp:
