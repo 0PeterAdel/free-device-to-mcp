@@ -3,7 +3,7 @@
 <p align="center"><strong>Your AI assistant. Your computer. Real execution.</strong></p>
 
 <p align="center">
-  An open-source, self-hosted Model Context Protocol (MCP) bridge that connects ChatGPT to your own computer — run terminal commands, inspect project files, request screenshots and manage long-running jobs with local approval.
+  An open-source, self-hosted Model Context Protocol (MCP) bridge that connects ChatGPT, Claude and Gemini to your own computer — run terminal commands, inspect project files, request screenshots and manage long-running jobs with local approval.
 </p>
 
 <p align="center">
@@ -22,11 +22,11 @@
   <a href="https://github.com/0PeterAdel/free-device-to-mcp/issues">Contribute</a>
 </p>
 
-## Connect in minutes
+## FreeMCP in action
 
-![FreeMCP: animated ChatGPT connection walkthrough](docs/images/chatgpt-setup.gif)
+<!-- freemcp-promo-media -->
 
-Copy the Server URL from the FreeMCP app, add the custom MCP server in ChatGPT, and complete local OAuth pairing. [Follow the quick start](#quick-start--linux) or [read the connection guide](docs/clients.md).
+See real local workflows across ChatGPT, Claude and Gemini. Copy the Server URL from FreeMCP, add the custom MCP server in your compatible assistant, and complete local OAuth pairing. [Follow the quick start](#quick-start--linux) or [read the connection guide](docs/clients.md).
 
 <p align="center">
   <img src="docs/screenshots/dashboard.png" width="47%" alt="FreeMCP Glass Dark dashboard showing local command access, device permissions, connected provider and terminal activity">
@@ -68,6 +68,8 @@ git clone https://github.com/0PeterAdel/free-device-to-mcp.git
 cd free-device-to-mcp
 ./setup
 ```
+
+<!-- freemcp-installation-media -->
 
 Accept the missing dependency prompts. For a new installation, FreeMCP guides you through two steps. If you have not started typing after 5 seconds, the official ngrok page opens automatically. Type `o` and press Enter to open it immediately or reopen it.
 
@@ -164,8 +166,8 @@ The local dashboard is not the public MCP endpoint. General terminal execution i
 | Linux (Debian / Ubuntu) | Setup target; automated runtime tests pass. Real clean-install validation pending. |
 | Windows, macOS | Portable runtime tests in CI; native desktop installers and end-to-end support pending. |
 | ChatGPT | Custom OAuth connection, diagnostics and asynchronous command workflow verified on maintainer's account. Newer file/image tools require live validation. |
-| Gemini Web | Experimental OAuth callback and UI support; real-provider pairing and execution not verified; eligibility restrictions apply. |
-| Claude Web | Maintainer-reported real Web pairing; tool execution and reconnect validation pending. |
+| Gemini Web | Experimental; real Web pairing, discovery of 20 tools and a GPU temperature diagnostic verified on the maintainer's Linux device. Broader compatibility remains unverified; eligibility restrictions apply. |
+| Claude Web | Experimental; real Web pairing and a local file-organization workflow verified on the maintainer's Linux device. Broader tool coverage and reconnect validation pending. |
 | Other MCP clients | Not yet supported by the current OAuth callback policy. |
 | Free client tiers | ChatGPT Free and Claude Free are not verified. Eligibility and usage limits vary by provider. |
 
