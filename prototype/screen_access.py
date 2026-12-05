@@ -1,9 +1,10 @@
 """On-demand, user-granted single screenshots (no continuous capture).
 
-The bridge only queues requests and returns JPEG content. A running native
-Wayland desktop helper captures a frame under an explicit, volatile grant.
+The bridge only queues requests and returns JPEG content. A running local
+platform helper captures a frame under an explicit, volatile grant.
 """
 import base64
+import hashlib
 import json
 import secrets
 import time
@@ -32,6 +33,7 @@ class ScreenAccess:
         self.job=None
         self.helper_until=0
         self.helper_backend=None
+        self.helper_id=None
 
     def _expire(self):
         now=self.clock()
@@ -56,7 +58,7 @@ class ScreenAccess:
         if region and not caps['region'] or output is not None and not caps['named_output']:
             raise ValueError('This screen helper does not support the requested scope')
         self.grant={'id':secrets.token_hex(12),'principal':principal,'workspace_id':workspace,
-                    'expires':min(deadline,float('inf') if minutes is None else self.clock()+minutes*60),'count':0,'last':None,'max_bytes':max_bytes,'output':output,'region':region,'backend':self.helper_backend}
+                    'expires':min(deadline,float('inf') if minutes is None else self.clock()+minutes*60),'count':0,'last':None,'max_bytes':max_bytes,'output':output,'region':region,'backend':self.helper_backend,'helper_id':self.helper_id}
         self.job=None
 
     def revoke(self):
@@ -106,31 +108,33 @@ class ScreenAccess:
         j['status']='queued' if decision=='select' else 'failed'
         j['expires']=min(g['expires'],self.clock()+REQUEST_TTL)
 
-    def claim(self,principal,backend='wayland'):
+    def claim(self,principal,backend='wayland',helper_id=None):
         """Local native helper heartbeat and atomic single claim."""
         if not isinstance(backend,str) or backend not in BACKENDS:raise ValueError('Unsupported screen backend')
+        if helper_id is not None and (not isinstance(helper_id,str) or not re.fullmatch(r'[0-9a-f]{32}',helper_id)):
+            raise ValueError('Invalid local helper identity')
         self._expire()
-        if self.clock()<self.helper_until and self.helper_backend!=backend:return None
-        self.helper_backend=backend;self.helper_until=self.clock()+HELPER_TTL
+        if self.clock()<self.helper_until and (self.helper_backend,self.helper_id)!=(backend,helper_id):return None
+        self.helper_backend=backend;self.helper_id=helper_id;self.helper_until=self.clock()+HELPER_TTL
         if not self.grant or self.grant['principal']!=principal:
             return None
         if not self.job or self.job['status']!='queued': return None
         self.job['status']='capturing'
         return {'id':self.job['id'],'reason':self.job['reason'],'max_bytes':self.grant['max_bytes'],'output':self.grant['output'],'region':self.grant['region'],'backend':self.grant['backend']}
 
-    def keepalive(self,principal,sid):
+    def keepalive(self,principal,sid,helper_id=None):
         """Extend only the already claimed live job, never claim another one."""
         self._expire()
         g=self.grant;j=self.job
-        if not g or g['principal']!=principal or not j or j['id']!=sid or j['grant_id']!=g['id'] or j['status']!='capturing':
+        if not g or g['principal']!=principal or g['helper_id']!=helper_id or not j or j['id']!=sid or j['grant_id']!=g['id'] or j['status']!='capturing':
             return False
         self.helper_until=self.clock()+HELPER_TTL
         return True
 
-    def complete(self,principal,sid,encoded=None):
+    def complete(self,principal,sid,encoded=None,helper_id=None):
         self._expire()
         g=self.grant;j=self.job
-        if not g or g['principal']!=principal or not j or j['id']!=sid or j['grant_id']!=g['id'] or j['status']!='capturing':
+        if not g or g['principal']!=principal or g['helper_id']!=helper_id or not j or j['id']!=sid or j['grant_id']!=g['id'] or j['status']!='capturing':
             raise ValueError('Screenshot request unavailable or revoked')
         if encoded is None:
             j['status']='failed';return
@@ -140,14 +144,24 @@ class ScreenAccess:
         except (ValueError,UnicodeError): raise ValueError('Invalid screenshot encoding')
         if not 4<=len(raw)<=g['max_bytes'] or not raw.startswith(b'\xff\xd8\xff') or not raw.endswith(b'\xff\xd9'):
             raise ValueError('Invalid JPEG screenshot')
-        j.update(status='success',data=encoded,expires=min(g['expires'],self.clock()+120))
+        j.update(status='success',data=encoded,size=len(raw),sha256=hashlib.sha256(raw).hexdigest(),expires=min(g['expires'],self.clock()+120))
+
+    def release_helper(self,helper_id):
+        """Only the current local helper may release its lease."""
+        self._expire()
+        if helper_id is None or helper_id!=self.helper_id:return False
+        self.revoke()
+        self.helper_until=0;self.helper_backend=None;self.helper_id=None
+        return True
 
     def result(self,principal,workspace,sid):
         self._expire()
         g=self.grant;j=self.job
         if not g or g['principal']!=principal or g['workspace_id']!=workspace or not j or j['id']!=sid or j['grant_id']!=g['id']:
             raise ValueError('Screenshot unavailable, expired or not authorized')
-        result=[{'type':'text','text':json.dumps({'id':sid,'status':j['status']})}]
+        metadata={'id':sid,'status':j['status']}
+        if j['status']=='success':metadata.update(size=j['size'],sha256=j['sha256'],mimeType='image/jpeg')
+        result=[{'type':'text','text':json.dumps(metadata)}]
         if j['status']=='success':
             result.append({'type':'image','mimeType':'image/jpeg','data':j['data']})
         return result
