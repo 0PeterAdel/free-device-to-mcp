@@ -145,7 +145,7 @@ class ScreenTests(unittest.TestCase):
             calls.append((path,body))
             if path=='/screen-helper':return {'nonce':'fixture'}
             if path=='/screen-claim':
-                if body=={}:return {'job':{'id':'fixture-id','region':True,'max_bytes':5*1024*1024}}
+                if 'backend' in body:return {'job':{'id':'fixture-id','region':True,'max_bytes':5*1024*1024}}
                 self.assertEqual(body,{'id':'fixture-id'})
                 return {'active':True}
             self.assertEqual(body,{'id':'fixture-id','data':self.image})
@@ -165,7 +165,7 @@ class ScreenTests(unittest.TestCase):
                 def request(method,path,body=None,nonce=None):
                     if path=='/screen-helper':return {'nonce':'fixture'}
                     if path=='/screen-claim':
-                        if body=={}:return {'job':{'id':'fixture-id','region':True}}
+                        if 'backend' in body:return {'job':{'id':'fixture-id','region':True}}
                         return {'active':not revoked}
                     self.assertEqual(body,{'id':'fixture-id','data':None})
                     return {}
@@ -181,3 +181,22 @@ class ScreenTests(unittest.TestCase):
         self.assertTrue(native_screen.valid_geometry('-1920,0 1920x1080'))
         for bad in (None,'--help','0,0 0x1','0,0 1x99999','1,2 3x4\n','1,2 3x4;foo','1,2 3x4 extra'):
             self.assertFalse(native_screen.valid_geometry(bad))
+
+    def test_backend_modes_never_silently_expand_scope(self):
+        for mode in ('windows','macos','x11','wayland-display'):
+            with self.subTest(mode=mode):
+                screen=ScreenAccess(lambda:self.now)
+                screen.claim(self.client,mode)
+                state=screen.state(local=True)
+                self.assertEqual(state['backend'],mode)
+                self.assertFalse(state['capture_modes']['region'])
+                with self.assertRaises(ValueError):
+                    screen.allow(self.client,self.workspace,10,1000,region=True)
+                if mode!='wayland-display':
+                    with self.assertRaises(ValueError):
+                        screen.allow(self.client,self.workspace,10,1000,output='eDP-1')
+                screen.allow(self.client,self.workspace,10,1000)
+                sid=screen.request(self.client,self.workspace,'One display')['id']
+                self.assertIsNone(screen.claim(self.client,'wayland'))
+                self.assertEqual(screen.claim(self.client,mode)['backend'],mode)
+                self.assertTrue(screen.keepalive(self.client,sid))
