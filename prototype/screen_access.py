@@ -17,6 +17,7 @@ MAX_CAPTURES=6
 MIN_INTERVAL=10
 HELPER_TTL=8
 REQUEST_TTL=30
+SELECTION_TTL=120
 BACKENDS={'wayland':{'region':True,'named_output':True,'scope':'all displays or named display'},
           'wayland-display':{'region':False,'named_output':True,'scope':'all displays or named display'},
           'windows':{'region':False,'named_output':False,'scope':'primary display'},
@@ -85,14 +86,25 @@ class ScreenAccess:
         if now>=self.helper_until: raise ValueError('Native screen helper is unavailable')
         if not isinstance(reason,str) or not 1<=len(reason.strip())<=300 or any(ord(c)<32 for c in reason):
             raise ValueError('Provide a short screenshot reason')
-        if self.job and self.job['status'] in ('queued','capturing'):
+        if self.job and self.job['status'] in ('awaiting selection','queued','capturing'):
             raise ValueError('A screenshot is already pending; poll its ID')
         if g['count']>=MAX_CAPTURES: raise ValueError('Screen grant capture limit reached')
         if g['last'] is not None and now-g['last']<MIN_INTERVAL: raise ValueError('Screen request rate limited')
         g['count']+=1;g['last']=now
+        status='awaiting selection' if g['region'] else 'queued'
         self.job={'id':secrets.token_hex(12),'grant_id':g['id'],'reason':reason.strip(),
-                  'status':'queued','expires':min(g['expires'],now+REQUEST_TTL)}
-        return {'id':self.job['id'],'status':'queued','message':'Poll screenshot_status; do not resubmit.'}
+                  'status':status,'expires':min(g['expires'],now+(SELECTION_TTL if g['region'] else REQUEST_TTL))}
+        return {'id':self.job['id'],'status':status,'message':'Local owner must choose Select region in Screen settings; no picker opens automatically. Poll screenshot_status; do not resubmit.' if g['region'] else 'Poll screenshot_status; do not resubmit.'}
+
+    def select_region(self,principal,sid,decision):
+        """Only called by the explicit local dashboard action for this job."""
+        self._expire()
+        g=self.grant;j=self.job
+        if not g or g['principal']!=principal or not g['region'] or not j or j['id']!=sid or j['grant_id']!=g['id'] or j['status']!='awaiting selection':
+            raise ValueError('Region request unavailable or revoked')
+        if decision not in ('select','decline'):raise ValueError('Invalid selection decision')
+        j['status']='queued' if decision=='select' else 'failed'
+        j['expires']=min(g['expires'],self.clock()+REQUEST_TTL)
 
     def claim(self,principal,backend='wayland'):
         """Local native helper heartbeat and atomic single claim."""
