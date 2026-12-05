@@ -117,7 +117,9 @@ class ScreenTests(unittest.TestCase):
             self.s.allow(self.client,self.workspace,10,1000,output='eDP-1',region=True)
         self.s.allow(self.client,self.workspace,10,1000,region=True)
         sid=self.request()
+        self.assertIsNone(self.s.claim(self.client))
         self.assertFalse(self.s.keepalive(self.client,sid))
+        self.s.select_region(self.client,sid,'select')
         claim=self.s.claim(self.client)
         self.assertTrue(claim['region'])
         for _ in range(4):
@@ -133,7 +135,7 @@ class ScreenTests(unittest.TestCase):
     def test_region_revoke_during_picker(self):
         self.s.claim(self.client)
         self.s.allow(self.client,self.workspace,10,1000,region=True)
-        sid=self.request();self.s.claim(self.client)
+        sid=self.request();self.s.select_region(self.client,sid,'select');self.s.claim(self.client)
         self.assertTrue(self.s.keepalive(self.client,sid))
         self.s.revoke()
         self.assertFalse(self.s.keepalive(self.client,sid))
@@ -200,3 +202,24 @@ class ScreenTests(unittest.TestCase):
                 self.assertIsNone(screen.claim(self.client,'wayland'))
                 self.assertEqual(screen.claim(self.client,mode)['backend'],mode)
                 self.assertTrue(screen.keepalive(self.client,sid))
+
+    def test_region_waits_for_exact_local_gesture_and_decline(self):
+        self.s.claim(self.client)
+        self.s.allow(self.client,self.workspace,10,1000,region=True)
+        result=self.s.request(self.client,self.workspace,'Inspect selected area')
+        sid=result['id']
+        self.assertEqual(result['status'],'awaiting selection')
+        self.assertIsNone(self.s.claim(self.client))
+        with self.assertRaises(ValueError):self.s.select_region('other',sid,'select')
+        with self.assertRaises(ValueError):self.s.select_region(self.client,'wrong-id','select')
+        with self.assertRaises(ValueError):self.s.request(self.client,self.workspace,'Duplicate')
+        self.s.select_region(self.client,sid,'decline')
+        self.assertIsNone(self.s.claim(self.client))
+        self.assertEqual(json.loads(self.s.result(self.client,self.workspace,sid)[0]['text'])['status'],'failed')
+        for _ in range(2):
+            self.now+=5;self.s.claim(self.client)
+        sid=self.request()
+        for _ in range(25):
+            self.now+=5;self.s.claim(self.client)
+        with self.assertRaises(ValueError):self.s.select_region(self.client,sid,'select')
+        self.assertIsNone(self.s.claim(self.client))
