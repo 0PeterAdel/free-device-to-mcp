@@ -45,7 +45,7 @@ class OAuthSessions:
         self.path=root/(hashlib.sha256(origin.encode()).hexdigest()+'.json')
         self.records={}
         self.startup_access=None
-        if self.win:self.lease=wp.Lease(root,self.path.stem+'.lock')
+        if self.win:self.lease=wp.Lease(root)
         try:self._load()
         except BaseException:
             self.close();raise
@@ -55,6 +55,7 @@ class OAuthSessions:
 
     def _load(self):
         if self.win:
+            wp.cleanup(self.path.parent)
             try:raw=wp.read(self.path,'oauth-sessions',MAX_BYTES)
             except FileNotFoundError:return
         else:
