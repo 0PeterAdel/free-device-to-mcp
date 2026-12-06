@@ -24,14 +24,21 @@ internal static class Program
             MessageBox.Show("Run FreeMCP as a regular user, not Administrator.", "FreeMCP");
             return;
         }
-        if (args.Length != 2 || !Path.IsPathFullyQualified(args[0]) ||
+        if (args.Length is not (2 or 4) || !Path.IsPathFullyQualified(args[0]) ||
             !Path.IsPathFullyQualified(args[1]) || !File.Exists(args[0]) ||
             !File.Exists(Path.Combine(args[1], "start.py")))
         {
             MessageBox.Show("Start the desktop from windows/run.ps1 in the FreeMCP checkout.", "FreeMCP");
             return;
         }
-        using var window = new DesktopWindow(args[0], Path.GetFullPath(args[1]));
+        int? minutes=60;
+        if (args.Length==4)
+        {
+            if (args[3]=="none") minutes=null;
+            else if (int.TryParse(args[3],out int value) && value>=1 && value<=1440) minutes=value;
+            else { MessageBox.Show("Invalid bridge duration.","FreeMCP"); return; }
+        }
+        using var window = new DesktopWindow(args[0], Path.GetFullPath(args[1]),args.Length==4?args[2]:null,minutes);
         Application.Run(window);
     }
 }
@@ -71,6 +78,7 @@ internal sealed class DesktopWindow : Form
         "https://chatgpt.com/plugins", "https://claude.ai/", "https://gemini.google.com/devmode"
     };
     private readonly string python, root;
+    private readonly int? initialDuration;
     private readonly WebView2 view = new() { Dock = DockStyle.Fill, Visible = false };
     private readonly TextBox origin = new() { Dock = DockStyle.Fill, PlaceholderText = "Assigned ngrok URL (blank uses saved setup)" };
     private readonly Button start = new() { Text = "Start", AutoSize = true };
@@ -91,9 +99,9 @@ internal sealed class DesktopWindow : Form
     private string? expectedResource;
     private DateTime startedAt;
 
-    public DesktopWindow(string python, string root)
+    public DesktopWindow(string python, string root,string? initialOrigin=null,int? initialMinutes=60)
     {
-        this.python = python; this.root = root;
+        this.python = python; this.root = root; initialDuration=initialMinutes;
         Text = "Free Device to MCP";
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = SystemFonts.MessageBoxFont;
@@ -107,6 +115,13 @@ internal sealed class DesktopWindow : Form
         var controls = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, WrapContents = true };
         duration.Items.AddRange(["Saved duration", "1 hour", "No expiration"]);
         duration.SelectedIndex=0;
+        if (initialOrigin is not null)
+        {
+            origin.Text=initialOrigin;
+            if (initialMinutes is null) duration.SelectedIndex=2;
+            else if (initialMinutes==60) duration.SelectedIndex=1;
+            else { duration.Items.Add(initialMinutes.Value+" minutes"); duration.SelectedIndex=3; }
+        }
         controls.Controls.AddRange([start, stop, refresh, updates, duration]);
         layout.SizeChanged += (_, _) => status.MaximumSize=new Size(Math.Max(100,layout.ClientSize.Width-24),0);
         var surface = new Panel { Dock = DockStyle.Fill };
@@ -118,7 +133,8 @@ internal sealed class DesktopWindow : Form
         layout.Controls.Add(surface, 0, 3);
         Controls.Add(layout);
         start.Enabled = false;
-        Shown += async (_, _) => { ClampToWorkArea(true); await InitializeBrowserAsync(); };
+        Shown += async (_, _) => { ClampToWorkArea(true); await InitializeBrowserAsync();
+            if (ready && !string.IsNullOrWhiteSpace(initialOrigin)) await StartAsync(); };
         DpiChanged += (_, _) => BeginInvoke(new Action(() => ClampToWorkArea(false)));
         start.Click += async (_, _) => await StartAsync();
         stop.Click += async (_, _) => await StopAsync();
@@ -180,7 +196,7 @@ internal sealed class DesktopWindow : Form
         }
         catch
         {
-            ShowOffline("Microsoft Edge WebView2 Runtime is required. Install it from Microsoft, then reopen FreeMCP.");
+            ShowOffline("Could not initialize Microsoft Edge WebView2. Use py -3 start.py --browser, or install/repair WebView2 from Microsoft.");
         }
     }
 
@@ -238,6 +254,7 @@ internal sealed class DesktopWindow : Form
             if (supplied.Length > 0) { info.ArgumentList.Add("--url"); info.ArgumentList.Add(supplied); }
             if (duration.SelectedIndex==1) { info.ArgumentList.Add("--minutes"); info.ArgumentList.Add("60"); }
             else if (duration.SelectedIndex==2) info.ArgumentList.Add("--no-expiration");
+            else if (duration.SelectedIndex==3 && initialDuration is int custom) { info.ArgumentList.Add("--minutes"); info.ArgumentList.Add(custom.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
             child = Process.Start(info) ?? throw new InvalidOperationException();
             stopSent=false;
             // Drain streams, but never collect or display pairing codes, tokens or command output.

@@ -1,0 +1,8 @@
+# Windows desktop release checklist
+
+1. Review the final native shell and launcher; require green foundation, visual, and package workflows. Run the native shell on actual Windows x64 and ARM64 where applicable, including DPI changes, first launch and owned stop/restart. Do not claim those tests from CI compilation.
+2. Download the three artifacts named `windows-desktop-win-x64`, `windows-desktop-win-arm64`, and `windows-desktop-win-x86` from the reviewed exact commit. Each includes the standalone executable and its size/SHA-256 JSON. Verify the actual files against those records.
+3. In a reviewed source commit, populate `windows/desktop-packages.json` with the matching platform size and SHA-256 values, and set a fresh version tag (never replace an existing pinned release). Keep unsupported or unvalidated platforms absent rather than claiming full support.
+4. Publish a release in the official repository with that exact tag and the matching `FreeMCP.Desktop-<rid>.exe` assets. Never substitute rebuilt bytes after pinning. Do not publish artifacts from arbitrary fork PRs. No release publishing is automatic.
+5. Test `py -3 start.py` from a clean official checkout on a regular-user machine without the .NET SDK: explicit package download, cached launch, missing WebView2, declined download, corrupted cache, `--browser`, `--no-app`, and origin/duration preservation. Do not merge an unverified default-native path.
+6. Keep WebView2 Evergreen security updates enabled. Rebuild and publish new pins for .NET/WebView2 SDK security updates. Code signing, native installer, safe in-app update application and actual ARM64 lifecycle validation are separate release gates.

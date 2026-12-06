@@ -224,3 +224,6 @@ __marimo__/
 
 # Synthetic browser screenshots (CI artifacts)
 visual-results/
+
+package/
+release-assets/

@@ -136,6 +136,7 @@ def main():
     duration.add_argument("--minutes", type=int, help="Initial session duration, 1–1440 minutes")
     duration.add_argument("--no-expiration", action="store_true", help="Keep bridge running until stopped; save preference")
     parser.add_argument("--no-app", action="store_true", help="Do not open dashboard window")
+    parser.add_argument("--browser", action="store_true", help="Use the existing browser dashboard instead of the optional native Windows shell")
     parser.add_argument("--screen-helper", action="store_true", help="Start the optional local display helper with this launcher; does not authorize screenshots")
     parser.add_argument('--desktop-child',action='store_true',help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -146,6 +147,12 @@ def main():
         cfg = load_config()
         minutes = None if args.no_expiration else args.minutes if args.minutes is not None else cfg.get("minutes", 60)
         duration_args = duration_arguments(minutes)
+        if os.name=='nt' and not (args.no_app or args.browser or args.desktop_child or args.screen_helper):
+            from prototype.windows_desktop import launch_native
+            native_origin=args.url or cfg.get('origin')
+            if native_origin:native_origin=ngrok_origin(native_origin)
+            result=launch_native(ROOT,sys.executable,native_origin,minutes)
+            if result is not None:return result
         if stop.is_set():return 0
         existing = read_tunnels()
         found = matching_origins(existing)

@@ -1,0 +1,44 @@
+name: Windows self-contained desktop packages
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [win-x64, win-arm64, win-x86]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish self-contained executable
+        shell: pwsh
+        run: |
+          dotnet publish windows/FreeMCP.Desktop/FreeMCP.Desktop.csproj -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o package
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Get-Item package/FreeMCP.Desktop.exe
+          $dest = "FreeMCP.Desktop-${{ matrix.rid }}.exe"
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          Copy-Item $exe.FullName "release-assets/$dest"
+          if ((Get-ChildItem package -File | Where-Object Extension -eq '.dll').Count -ne 0) { throw 'Expected self-contained single-file output, not loose DLLs' }
+          $asset = Get-Item "release-assets/$dest"
+          $hash = (Get-FileHash $asset.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "PACKAGE ${{ matrix.rid }} $($asset.Length) $hash"
+          @{rid='${{ matrix.rid }}';size=$asset.Length;sha256=$hash} | ConvertTo-Json -Compress | Set-Content "release-assets/${{ matrix.rid }}.json"
+      - name: Run packaged executable geometry self-test
+        if: matrix.rid != 'win-arm64'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path "release-assets/FreeMCP.Desktop-${{ matrix.rid }}.exe") -ArgumentList '--self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-desktop-${{ matrix.rid }}
+          path: release-assets/
+          if-no-files-found: error
