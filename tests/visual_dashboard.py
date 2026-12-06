@@ -66,6 +66,9 @@ async def main():
                     await page.wait_for_function("document.getElementById('auth').textContent==='Connected'")
                     await page.locator('#approvals').wait_for(state='visible')
                     await no_horizontal_overflow(page)
+                    preview=await page.locator('#jobs pre').evaluate("el=>({height:el.clientHeight,scroll:el.scrollHeight,overflow:getComputedStyle(el).overflowY,bottom:el.getBoundingClientRect().bottom,next:el.nextElementSibling.getBoundingClientRect().top})")
+                    assert preview['bottom']<=preview['next']+1,preview
+                    assert preview['scroll']<=preview['height']+1 or preview['overflow'] in ('auto','scroll'),preview
                     for label in ('Approve this command','Reject'):
                         button=page.get_by_role('button',name=label,exact=True)
                         await button.scroll_into_view_if_needed()

@@ -2112,6 +2112,8 @@ button{white-space:normal;overflow-wrap:anywhere;min-height:34px}
 .terminal-bar{flex-wrap:wrap;min-width:0}
 .terminal #events{min-height:100px;max-height:clamp(100px,38vh,460px);max-height:clamp(100px,38dvh,460px)}
 .terminal #events pre.terminal-output,.terminal-command code,#jobs pre{max-width:100%;overflow-wrap:anywhere;word-break:break-word}
+#jobs pre{display:block;min-width:0;white-space:pre-wrap;overflow:auto;overscroll-behavior:contain;max-height:clamp(100px,26vh,220px);max-height:clamp(100px,26dvh,220px);padding:10px;line-height:1.5}
+#jobs article{min-width:0;overflow-wrap:anywhere}
 .terminal-command{min-width:0}
 .terminal-command code{flex:1;min-width:0}
 dialog.tabbed-settings{width:min(540px,calc(100% - 24px));max-width:calc(100% - 24px);height:min(620px,calc(100vh - 24px));height:min(620px,calc(100dvh - 24px));max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);margin:auto;overflow:hidden}
