@@ -52,10 +52,11 @@ def _check_chain(path):
     path=Path(os.path.abspath(path))
     if not path.drive or path.drive.startswith('\\\\'):
         raise ValueError('Private storage requires a local Windows drive')
-    api,_,_,_,file,_=_modules()
+    api,_,_,_,file,types=_modules()
     # DRIVE_FIXED=3, NTFS only (ACL and atomic rename semantics).
-    if file.GetDriveType(path.anchor)!=3 or api.GetVolumeInformation(path.anchor)[4].upper()!='NTFS':
-        raise ValueError('Private storage requires a fixed NTFS volume')
+    try:valid=file.GetDriveType(path.anchor)==3 and api.GetVolumeInformation(path.anchor)[4].upper()=='NTFS'
+    except types.error:raise ValueError('Private storage volume unavailable') from None
+    if not valid:raise ValueError('Private storage requires a fixed NTFS volume')
     for item in reversed((path,*path.parents)):
         info=item.lstat()
         if getattr(info,'st_file_attributes',0)&0x400 or stat.S_ISLNK(info.st_mode):
@@ -68,15 +69,17 @@ def check(path,directory=False):
     info=path.lstat()
     if not (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode) and info.st_nlink==1):
         raise ValueError('Invalid private storage object')
-    _,_,security,_,_,_=_modules()
-    sid=_sid()
-    sd=security.GetNamedSecurityInfo(str(path),security.SE_FILE_OBJECT,
-                                     security.OWNER_SECURITY_INFORMATION|security.DACL_SECURITY_INFORMATION)
+    _,_,security,_,_,types=_modules()
+    try:
+        sid=_sid()
+        sd=security.GetNamedSecurityInfo(str(path),security.SE_FILE_OBJECT,
+                                         security.OWNER_SECURITY_INFORMATION|security.DACL_SECURITY_INFORMATION)
+    except types.error:raise ValueError('Cannot verify Windows private ACL') from None
     dacl=sd.GetSecurityDescriptorDacl()
     if sd.GetSecurityDescriptorOwner()!=sid or dacl is None or dacl.GetAceCount()!=1:
         raise ValueError('Windows private storage must be current-user only')
     header,mask,ace_sid=dacl.GetAce(0)
-    if header[0]!=0 or ace_sid!=sid or mask&0x1f01ff!=0x1f01ff:
+    if header[0]!=0 or ace_sid!=sid or mask&0x1f01ff!=0x1f01ff or header[1]&0x08:
         raise ValueError('Unexpected Windows private storage ACL')
     return path
 
@@ -103,9 +106,9 @@ class Lease:
         self.handle=None
         root=check(root,True)
         path=root/name
-        if path.exists() or path.is_symlink():check(path)
         _,con,_,_,file,types=_modules()
         try:
+            if path.exists() or path.is_symlink():check(path)
             self.handle=file.CreateFile(str(path),con.GENERIC_READ|con.GENERIC_WRITE,0,
                 _attributes(False),con.OPEN_ALWAYS,0x00200000|con.FILE_ATTRIBUTE_NORMAL,None)
             # The same open handle is checked without reopening the locked file.
@@ -116,7 +119,7 @@ class Lease:
             if sd.GetSecurityDescriptorOwner()!=sid or acl is None or acl.GetAceCount()!=1:
                 raise ValueError('Invalid private lock ACL')
             header,mask,ace_sid=acl.GetAce(0)
-            if header[0]!=0 or ace_sid!=sid or mask&0x1f01ff!=0x1f01ff:
+            if header[0]!=0 or ace_sid!=sid or mask&0x1f01ff!=0x1f01ff or header[1]&0x08:
                 raise ValueError('Invalid private lock ACL')
             attrs=file.GetFileInformationByHandle(self.handle)
             if attrs[0]&0x400 or attrs[0]&0x10 or attrs[7]!=1:raise ValueError('Invalid private lock object')
@@ -124,7 +127,7 @@ class Lease:
             self.close();raise ValueError('Private Windows store unavailable or already open') from None
 
     def close(self):
-        if self.handle is not None:self.handle.Close();self.handle=None
+        if getattr(self,'handle',None) is not None:self.handle.Close();self.handle=None
 
     def __del__(self):
         self.close()
@@ -176,5 +179,7 @@ def write(path,purpose,raw,limit,*,exclusive=False):
 
 
 def cleanup(root):
+    import re
     for path in check(root,True).glob('.private-*'):
+        if not re.fullmatch(r'\.private-[0-9a-f]{32}',path.name):raise ValueError('Unexpected private temporary file')
         check(path);path.unlink()
