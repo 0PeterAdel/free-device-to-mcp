@@ -104,7 +104,7 @@ class ProcessRecoveryTests(unittest.TestCase):
                     ids.append(call(port,'list_workspaces',{},'fixture-access-'+letter)['workspaces'][0]['id'])
                 self.assertEqual(len(set(ids)),3)
                 marker=root/'side-effect'
-                argv=[sys.executable,'-c',"import pathlib,sys,time; p=pathlib.Path(sys.argv[1]); p.write_text(p.read_text()+'x' if p.exists() else 'x'); time.sleep(.7); print('z'*20000)",str(marker)]
+                argv=[sys.executable,'-c',"import pathlib,sys,time; p=pathlib.Path(sys.argv[1]); p.write_text(p.read_text()+'x' if p.exists() else 'x'); time.sleep(.7); sys.stdout.write('z'*20000)",str(marker)]
                 args={'argv':argv,'cwd':str(root),'reason':'Synthetic transport recovery','request_id':'recovery-key-01','expected_bridge_instance':first['instance']}
                 # Send a complete HTTP request, then disconnect before reading its reply.
                 raw=json.dumps(payload('request_command',args)).encode()
@@ -126,7 +126,7 @@ class ProcessRecoveryTests(unittest.TestCase):
                     self.assertEqual(call(port,'list_workspaces',{},'fixture-access-'+letter)['workspaces'][0]['id'],ids[i])
                 saved=call(port,'read_saved_job',{'id':jid})
                 self.assertEqual(saved['status'],'success')
-                self.assertEqual(saved['stdout_available_chars'],20001)
+                self.assertEqual(saved['stdout_available_chars'],20000)
                 self.assertTrue(saved['stdout_has_more'])
                 self.assertEqual(call(port,'read_saved_job',{'id':jid,'stdout_offset':8192})['stdout_next_offset'],16384)
                 self.assertIn('archived',call(port,'request_command',{**args,'expected_bridge_instance':second['instance']},error=True))
