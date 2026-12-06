@@ -71,7 +71,7 @@ class ClientRegistry:
                 raise ValueError('OAuth storage directory must be owner-only')
         self.path=root/(hashlib.sha256(origin.encode()).hexdigest()+'.json')
         self.clients={}
-        if self.win:self.lease=wp.Lease(root,self.path.stem+'.lock')
+        if self.win:self.lease=wp.Lease(root)
         try:self._load()
         except BaseException:
             self.close();raise
