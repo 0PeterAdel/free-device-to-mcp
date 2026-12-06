@@ -9,7 +9,7 @@ import hashlib
 import os
 from pathlib import Path
 import stat
-import tempfile
+import secrets
 
 
 def available():
@@ -156,16 +156,23 @@ def write(path,purpose,raw,limit,*,exclusive=False):
     try:encrypted=b'FMCW1\0'+crypt.CryptProtectData(raw,'FreeMCP private state',_entropy(purpose,path.name),None,None,1)
     except types.error:raise ValueError('Cannot encrypt Windows private state') from None
     if len(encrypted)>limit+65536:raise ValueError('Encrypted state exceeds size limit')
-    fd,tmp=tempfile.mkstemp(prefix='.private-',dir=path.parent)
+    _,con,_,_,file,types=_modules()
+    tmp=path.parent/('.private-'+secrets.token_hex(16))
+    handle=None;created=False
     try:
-        with os.fdopen(fd,'wb') as handle:
-            check(Path(tmp))
-            handle.write(encrypted);handle.flush();os.fsync(handle.fileno())
+        handle=file.CreateFile(str(tmp),con.GENERIC_WRITE,0,_attributes(False),con.CREATE_NEW,con.FILE_ATTRIBUTE_NORMAL,None)
+        created=True
+        status,written=file.WriteFile(handle,encrypted)
+        if status or written!=len(encrypted):raise ValueError('Short private state write')
+        file.FlushFileBuffers(handle);handle.Close();handle=None
+        check(tmp)
         if exclusive:os.rename(tmp,path)
         else:os.replace(tmp,path)
         check(path)
+    except types.error:raise ValueError('Cannot write encrypted Windows state') from None
     finally:
-        if os.path.exists(tmp):os.unlink(tmp)
+        if handle is not None:handle.Close()
+        if created and tmp.exists():tmp.unlink()
 
 
 def cleanup(root):
