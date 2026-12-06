@@ -65,6 +65,8 @@ async def main():
                     await page.goto(f'http://127.0.0.1:{server.server_port}/')
                     await page.wait_for_function("document.getElementById('auth').textContent==='Connected'")
                     await page.locator('#approvals').wait_for(state='visible')
+                    assert not await page.locator('.permission-overview').is_visible()
+                    assert await page.locator('#session-settings').is_visible()
                     await no_horizontal_overflow(page)
                     preview=await page.locator('#jobs pre').evaluate("el=>({height:el.clientHeight,scroll:el.scrollHeight,overflow:getComputedStyle(el).overflowY,bottom:el.getBoundingClientRect().bottom,next:el.nextElementSibling.getBoundingClientRect().top})")
                     assert preview['bottom']<=preview['next']+1,preview

@@ -1,4 +1,4 @@
-# Run from a regular-user PowerShell. No installer, elevation or automatic dependency installation.
+# Run from a regular-user PowerShell. Private storage is configured once via windows/setup.ps1.
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $python = (& py -3 -c 'import sys; print(sys.executable)').Trim()

@@ -24,7 +24,8 @@ internal static class Program
             MessageBox.Show("Run FreeMCP as a regular user, not Administrator.", "FreeMCP");
             return 2;
         }
-        if (args.Length is not (2 or 4) || !Path.IsPathFullyQualified(args[0]) ||
+        bool signIn=args.Length==3 && args[2]=="--sign-in";
+        if ((!signIn && args.Length is not (2 or 4)) || !Path.IsPathFullyQualified(args[0]) ||
             !Path.IsPathFullyQualified(args[1]) || !File.Exists(args[0]) ||
             !File.Exists(Path.Combine(args[1], "start.py")))
         {
@@ -38,7 +39,9 @@ internal static class Program
             else if (int.TryParse(args[3],out int value) && value>=1 && value<=1440) minutes=value;
             else { MessageBox.Show("Invalid bridge duration.","FreeMCP"); return 2; }
         }
-        using var window = new DesktopWindow(args[0], Path.GetFullPath(args[1]),args.Length==4?args[2]:null,minutes);
+        using var singleton=new Mutex(true,@"Local\FreeMCP.Desktop",out bool first);
+        if (!first) return 0;
+        using var window = new DesktopWindow(args[0], Path.GetFullPath(args[1]),args.Length==4?args[2]:null,minutes,signIn);
         Application.Run(window);
         return window.UseBrowserFallback?42:0;
     }
@@ -85,7 +88,18 @@ internal sealed class DesktopWindow : Form
     private readonly Button start = new() { Text = "Start", AutoSize = true };
     private readonly Button stop = new() { Text = "Stop", AutoSize = true, Enabled = false };
     private readonly Button refresh = new() { Text = "Refresh", AutoSize = true, Enabled = false };
-    private readonly Button updates = new() { Text = "Check updates", AutoSize = true };
+    private readonly Button updates = new() { Text = "Check for Updates", AutoSize = true };
+    private readonly Button installUpdate = new() { Text = "Update & Restart", AutoSize = true, Enabled = false };
+    private readonly CheckBox startup = new() { Text = "Start at sign-in", AutoSize = true, Enabled = false };
+    private readonly Label updateStatus = new() { Text = "Updates: not checked", AutoSize = true };
+    private readonly Label storageStatus = new() { Text = "Checking private storage…", AutoSize = true };
+    private readonly Button setupStorage = new() { Text = "Install private storage (pywin32)", AutoSize = true, Enabled = false };
+    private bool storageKnown,storageAvailable,storageBusy;
+    private string? updateCurrent,updateTarget;
+    private DateTime lastUpdateCheck=DateTime.MinValue;
+    private bool updating, startupBusy, startupKnown, startupEnabled;
+    private bool updateRequested=true;
+    private bool? previousOnline;
     private readonly ComboBox duration = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 132 };
     private readonly Label status = new() { Text = "Stopped", AutoSize = true, Dock = DockStyle.Fill };
     private readonly Label offline = new() {
@@ -101,7 +115,7 @@ internal sealed class DesktopWindow : Form
     private string? expectedResource;
     private DateTime startedAt;
 
-    public DesktopWindow(string python, string root,string? initialOrigin=null,int? initialMinutes=60)
+    public DesktopWindow(string python, string root,string? initialOrigin=null,int? initialMinutes=60,bool signIn=false)
     {
         this.python = python; this.root = root; initialDuration=initialMinutes;
         Text = "Free Device to MCP";
@@ -124,7 +138,7 @@ internal sealed class DesktopWindow : Form
             else if (initialMinutes==60) duration.SelectedIndex=1;
             else { duration.Items.Add(initialMinutes.Value+" minutes"); duration.SelectedIndex=3; }
         }
-        controls.Controls.AddRange([start, stop, refresh, updates, duration]);
+        controls.Controls.AddRange([start, stop, refresh, updates, installUpdate, startup, duration, updateStatus, storageStatus, setupStorage]);
         layout.SizeChanged += (_, _) => status.MaximumSize=new Size(Math.Max(100,layout.ClientSize.Width-24),0);
         var surface = new Panel { Dock = DockStyle.Fill };
         surface.Controls.Add(view);
@@ -136,13 +150,19 @@ internal sealed class DesktopWindow : Form
         Controls.Add(layout);
         start.Enabled = false;
         Shown += async (_, _) => { ClampToWorkArea(true); await InitializeBrowserAsync();
-            if (ready && !string.IsNullOrWhiteSpace(initialOrigin)) await StartAsync(); };
+            if (ready && (signIn || !string.IsNullOrWhiteSpace(initialOrigin))) await StartAsync();
+            await RefreshStartupAsync(); await RefreshStorageAsync(); await CheckUpdatesAsync(); };
         DpiChanged += (_, _) => BeginInvoke(new Action(() => ClampToWorkArea(false)));
         start.Click += async (_, _) => await StartAsync();
         stop.Click += async (_, _) => await StopAsync();
         refresh.Click += async (_, _) => { await PollAsync(); if (view.Visible) view.Reload(); };
-        updates.Click += async (_, _) => await CheckUpdatesAsync();
-        poll.Tick += async (_, _) => await PollAsync();
+        updates.Click += async (_, _) => { updateRequested=true; await CheckUpdatesAsync(); };
+        installUpdate.Click += async (_, _) => await ApplyUpdateAsync();
+        startup.Click += async (_, _) => await ToggleStartupAsync();
+        setupStorage.Click += async (_, _) => await SetupStorageAsync();
+        poll.Tick += async (_, _) => { await PollAsync(); bool online=child is not null && !child.HasExited;
+            if (previousOnline!=online) { previousOnline=online; updateRequested=true; }
+            if (updateRequested || DateTime.UtcNow-lastUpdateCheck>=TimeSpan.FromDays(7)) await CheckUpdatesAsync(); };
         FormClosing += OnClosing;
     }
 
@@ -303,7 +323,7 @@ internal sealed class DesktopWindow : Form
 
     private async Task PollAsync()
     {
-        if (polling || busy || closing || child is null) return;
+        if (polling || busy || closing || updating || child is null) return;
         polling = true;
         try
         {
@@ -346,12 +366,16 @@ internal sealed class DesktopWindow : Form
 
     private void UpdateButtons()
     {
-        start.Enabled = ready && !busy && !closing && child is null;
-        stop.Enabled = !busy && !closing && child is not null;
-        refresh.Enabled = ready && !busy && !closing && child is not null;
-        origin.Enabled = !busy && !closing && child is null;
+        start.Enabled = ready && !busy && !closing && !updating && !storageBusy && child is null;
+        stop.Enabled = !busy && !closing && !updating && child is not null;
+        refresh.Enabled = ready && !busy && !closing && !updating && child is not null;
+        origin.Enabled = !busy && !closing && !updating && child is null;
         duration.Enabled = origin.Enabled;
-        updates.Enabled = !checkingUpdates && !closing;
+        updates.Enabled = !checkingUpdates && !closing && !updating;
+        installUpdate.Enabled = updates.Enabled && !busy && !storageBusy && updateCurrent is not null && updateTarget is not null;
+        startup.Enabled = startupKnown && !startupBusy && !closing && !updating && !storageBusy;
+        setupStorage.Enabled=storageKnown && !storageAvailable && !storageBusy && !busy && !updating && !closing && child is null;
+        setupStorage.Visible=!storageAvailable;
     }
 
     private async Task<bool> StopAsync()
@@ -386,38 +410,144 @@ internal sealed class DesktopWindow : Form
         finally { busy = false; UpdateButtons(); }
     }
 
+    // Fixed helper entrypoint, no WebView messaging or remote execution.
+    private async Task<JsonElement> LifecycleAsync(params string[] args)
+    {
+        var info=new ProcessStartInfo(python) { WorkingDirectory=root, UseShellExecute=false,
+            CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true };
+        info.ArgumentList.Add(Path.Combine(root,"windows_lifecycle.py"));
+        foreach (string arg in args) info.ArgumentList.Add(arg);
+        using var proc=Process.Start(info) ?? throw new InvalidOperationException("Local lifecycle helper unavailable.");
+        var output=proc.StandardOutput.ReadToEndAsync();
+        var errors=proc.StandardError.ReadToEndAsync();
+        // The helper bounds network subprocesses internally. Do not kill it
+        // midway through a Git transaction or assume a timed-out update failed.
+        await proc.WaitForExitAsync();
+        string result=await output; await errors;
+        using var doc=JsonDocument.Parse(result);
+        if (proc.ExitCode!=0) throw new InvalidOperationException(
+            doc.RootElement.TryGetProperty("error",out var error)?error.GetString():"Local lifecycle action failed.");
+        return doc.RootElement.Clone();
+    }
+
+    private async Task RefreshStorageAsync()
+    {
+        try { var state=await LifecycleAsync("storage");
+            storageAvailable=state.GetProperty("available").GetBoolean();storageKnown=true;
+            storageStatus.Text=storageAvailable?"Private account storage ready":"Install pywin32 once to remember accounts and Full Access (stop bridge first).";
+        } catch { storageKnown=false; storageStatus.Text="Private storage status unavailable"; }
+        finally { UpdateButtons(); }
+    }
+
+    private async Task SetupStorageAsync()
+    {
+        if (storageBusy || child is not null || busy || updating || closing) return;
+        storageBusy=true;UpdateButtons();storageStatus.Text="Installing private storage from PyPI…";
+        try { await LifecycleAsync("install-storage"); }
+        catch (Exception ex) { MessageBox.Show(this,ex.Message,"FreeMCP private storage"); }
+        finally { storageBusy=false; await RefreshStorageAsync(); await RefreshStartupAsync(); }
+    }
+
+    private async Task RefreshStartupAsync()
+    {
+        startupBusy=true; UpdateButtons();
+        try { var state=await LifecycleAsync("startup-status",Environment.ProcessPath!);
+            startupEnabled=state.GetProperty("enabled").GetBoolean(); startup.Checked=startupEnabled; startupKnown=true; startup.Text="Start at sign-in";
+        } catch { startupKnown=false; startup.Checked=false; startup.Text="Startup unavailable"; }
+        finally { startupBusy=false; UpdateButtons(); }
+    }
+
+    private async Task ToggleStartupAsync()
+    {
+        if (!startupKnown || startupBusy || updating || closing) return;
+        bool desired=startup.Checked;
+        startupBusy=true; UpdateButtons();
+        try { var state=await LifecycleAsync(desired?"startup-enable":"startup-disable",Environment.ProcessPath!);
+            startupEnabled=state.GetProperty("enabled").GetBoolean();
+        } catch (Exception ex) { MessageBox.Show(this,ex.Message,"FreeMCP startup"); }
+        finally { startup.Checked=startupEnabled; startupBusy=false; UpdateButtons(); }
+    }
+
     private async Task CheckUpdatesAsync()
     {
-        if (checkingUpdates || closing) return;
-        checkingUpdates=true; UpdateButtons();
+        if (checkingUpdates || updating || busy || closing) return;
+        checkingUpdates=true; updateRequested=false; lastUpdateCheck=DateTime.UtcNow;
+        updateCurrent=updateTarget=null; updateStatus.Text="Checking updates…"; UpdateButtons();
         try
         {
-            // Reuse official-origin clean-main check; never apply an update from this preview.
-            var info=new ProcessStartInfo(python) { WorkingDirectory=root, UseShellExecute=false,
-                CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true };
-            info.ArgumentList.Add("-c");
-            info.ArgumentList.Add("import stable_update as u; print(u.check('.') ['status'])");
-            using var check=Process.Start(info) ?? throw new InvalidOperationException();
-            var output=check.StandardOutput.ReadToEndAsync();
-            var errors=check.StandardError.ReadToEndAsync();
-            using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(35));
-            try { await check.WaitForExitAsync(limit.Token); }
-            catch (OperationCanceledException) { if (!check.HasExited) check.Kill(entireProcessTree:true); throw; }
-            string result=(await output).Trim(); await errors;
-            string message=check.ExitCode==0 && result=="current" ? "FreeMCP is up to date." :
-                check.ExitCode==0 && result=="available" ? "An update is available. Stop FreeMCP, close this window, then run git pull --ff-only origin main and reopen windows/run.ps1." :
-                "Could not verify the stable update. A clean official main checkout and Git are required.";
-            if (!IsDisposed && !closing) MessageBox.Show(this,message,"FreeMCP updates");
+            var result=await LifecycleAsync("check");
+            bool available=result.GetProperty("status").GetString()=="available";
+            if (available) { updateCurrent=result.GetProperty("current").GetString(); updateTarget=result.GetProperty("target").GetString(); }
+            updateStatus.Text=available?"Update available · "+updateTarget![..7]:"Up to date";
         }
-        catch { if (!IsDisposed && !closing) MessageBox.Show(this,"Update check unavailable. No files were changed.","FreeMCP updates"); }
+        catch (Exception ex) { updateStatus.Text="Update check unavailable · "+ex.Message; }
         finally { checkingUpdates=false; if (!IsDisposed) UpdateButtons(); }
+    }
+
+    private async Task<bool> RestartAndVerifyAsync()
+    {
+        await StartAsync();
+        var deadline=DateTime.UtcNow.AddSeconds(40);
+        while (DateTime.UtcNow<deadline && child is not null && !child.HasExited)
+        {
+            if (await DashboardHealthyAsync()) return true;
+            await Task.Delay(350);
+        }
+        return false;
+    }
+
+    private async Task ApplyUpdateAsync()
+    {
+        if (updating || checkingUpdates || busy || closing || storageBusy || updateCurrent is null || updateTarget is null) return;
+        string current=updateCurrent,target=updateTarget;
+        bool online=child is not null && !child.HasExited;
+        string owner=Guid.NewGuid().ToString("N");
+        bool reserved=false, stopped=false, moved=false;
+        updating=true; UpdateButtons(); updateStatus.Text="Preparing verified update…";
+        try
+        {
+            await LifecycleAsync("prepare",current,target);
+            if (online)
+            {
+                if (!await DashboardHealthyAsync()) throw new InvalidOperationException("Owned bridge is not healthy.");
+                await LifecycleAsync("reserve",owner); reserved=true;
+                if (!await StopAsync()) throw new InvalidOperationException("Owned bridge did not stop; update aborted.");
+                stopped=true;
+            }
+            await LifecycleAsync("apply",current,target); moved=true;
+            if (online && !await RestartAndVerifyAsync()) throw new InvalidOperationException("Updated bridge failed its health check.");
+            updateStatus.Text="Updated · "+target[..7]+" · dashboard restarted";
+            updateCurrent=updateTarget=null;
+        }
+        catch (Exception ex)
+        {
+            string message=ex.Message;
+            try
+            {
+                if (moved)
+                {
+                    if (!await StopAsync()) throw new InvalidOperationException("Updated launcher is still running; rollback refused.");
+                    await LifecycleAsync("rollback",current,target);
+                }
+                if (online && stopped)
+                {
+                    var state=await LifecycleAsync("verify",current);
+                    if (!state.GetProperty("matches").GetBoolean()) throw new InvalidOperationException("Previous checkout not verified.");
+                    if (!await RestartAndVerifyAsync()) throw new InvalidOperationException("Previous bridge did not restart.");
+                }
+                else if (reserved && !stopSent) await LifecycleAsync("release",owner);
+                updateStatus.Text="Update not applied · "+message;
+            }
+            catch { updateStatus.Text="Update recovery requires local attention; no forced reset or unrelated process termination."; }
+        }
+        finally { updating=false; updateRequested=true; UpdateButtons(); }
     }
 
     private async void OnClosing(object? sender, FormClosingEventArgs e)
     {
         if (allowClose) return;
         e.Cancel = true;
-        if (closing || busy || checkingUpdates) return;
+        if (closing || busy || checkingUpdates || updating || startupBusy || storageBusy) return;
         closing = true; UpdateButtons();
         if (!await StopAsync()) { closing = false; UpdateButtons(); return; }
         poll.Stop(); http.Dispose(); allowClose = true;
