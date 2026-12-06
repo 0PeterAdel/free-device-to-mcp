@@ -2217,7 +2217,7 @@ footer{margin-top:auto;padding-top:12px}
  .layout{flex:1 0 auto;grid-template-columns:minmax(285px,1fr) minmax(0,1.6fr)}
  .layout .activity-panel{align-self:stretch;display:flex;flex-direction:column}
  .activity-panel .terminal{flex:1;display:flex;flex-direction:column}
- .terminal #events{flex:1;min-height:180px;max-height:none}
+ .terminal #events{flex:1;min-height:180px;max-height:clamp(180px,65vh,650px)}
 }
 @media(min-width:920px) and (max-height:550px){
  .terminal #events{min-height:120px;max-height:55vh}
