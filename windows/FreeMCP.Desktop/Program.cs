@@ -93,7 +93,7 @@ internal sealed class DesktopWindow : Form
     private readonly CheckBox startup = new() { Text = "Start at sign-in", AutoSize = true, Enabled = false };
     private readonly Label updateStatus = new() { Text = "Updates: not checked", AutoSize = true };
     private readonly Label storageStatus = new() { Text = "Checking private storage…", AutoSize = true };
-    private readonly Button setupStorage = new() { Text = "Install private storage (pywin32)", AutoSize = true, Enabled = false };
+    private readonly Button setupStorage = new() { Text = "Recheck private storage", AutoSize = true, Enabled = false };
     private bool storageKnown,storageAvailable,storageBusy;
     private string? updateCurrent,updateTarget;
     private DateTime lastUpdateCheck=DateTime.MinValue;
@@ -436,7 +436,7 @@ internal sealed class DesktopWindow : Form
     {
         try { var state=await LifecycleAsync("storage");
             storageAvailable=state.GetProperty("available").GetBoolean();storageKnown=true;
-            storageStatus.Text=storageAvailable?"Private account storage ready":"Install pywin32 once to remember accounts and Full Access (stop bridge first).";
+            storageStatus.Text=storageAvailable?"Private account storage ready":"Native private storage unavailable. Check Windows account and local NTFS storage.";
         } catch { storageKnown=false; storageStatus.Text="Private storage status unavailable"; }
         finally { UpdateButtons(); }
     }
@@ -444,7 +444,7 @@ internal sealed class DesktopWindow : Form
     private async Task SetupStorageAsync()
     {
         if (storageBusy || child is not null || busy || updating || closing) return;
-        storageBusy=true;UpdateButtons();storageStatus.Text="Installing private storage from PyPI…";
+        storageBusy=true;UpdateButtons();storageStatus.Text="Checking native private storage…";
         try { await LifecycleAsync("install-storage"); }
         catch (Exception ex) { MessageBox.Show(this,ex.Message,"FreeMCP private storage"); }
         finally { storageBusy=false; await RefreshStorageAsync(); await RefreshStartupAsync(); }

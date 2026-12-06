@@ -45,7 +45,7 @@ The 30-second live test passed on Linux; the provider's reported Session termina
 
 ## Optional private job history
 
-On supported POSIX systems and Windows with the optional pywin32 backend, the owner can opt in to an owner-only local archive. It stores up to 128 results for seven days. POSIX output is not encrypted; Windows output is encrypted using current-user DPAPI. Output may contain sensitive information. Disable and purge from the local dashboard if you no longer need it.
+On supported POSIX systems and Windows with native private storage, the owner can opt in to an owner-only local archive. It stores up to 128 results for seven days. POSIX output is not encrypted; Windows output is encrypted using current-user DPAPI. Output may contain sensitive information. Disable and purge from the local dashboard if you no longer need it.
 
 | Tool | Purpose |
 | --- | --- |

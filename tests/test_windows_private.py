@@ -17,8 +17,7 @@ from prototype.job_archive import JobArchive, RETENTION_SECONDS
 @unittest.skipUnless(os.name=='nt','Native Windows API tests')
 class WindowsPrivateTests(unittest.TestCase):
     def setUp(self):
-        # CI must install pywin32: a missing dependency is a test failure on Windows.
-        self.assertTrue(wp.available(),'Install pywin32 to run native storage tests')
+        self.assertTrue(wp.available(),'Native Windows APIs required')
         self.tmp=tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name)
@@ -85,15 +84,22 @@ class WindowsPrivateTests(unittest.TestCase):
         a.write_bytes(before[:8])
         with self.assertRaises(ValueError):wp.read(a,'purpose',100)
         self.assertEqual(a.read_bytes(),before[:8])
-        # Additional ACE is rejected, not fixed by weakening the ACL.
-        import win32security
-        sd=win32security.GetNamedSecurityInfo(str(a),win32security.SE_FILE_OBJECT,
-                                              win32security.DACL_SECURITY_INFORMATION)
-        acl=sd.GetSecurityDescriptorDacl()
-        acl.AddAccessAllowedAce(2,0x120089,win32security.ConvertStringSidToSid('S-1-1-0'))
-        win32security.SetNamedSecurityInfo(str(a),win32security.SE_FILE_OBJECT,
-                                          win32security.DACL_SECURITY_INFORMATION,None,None,acl,None)
+        # Additional ACE is rejected without using pywin32 or weakening the ACL.
+        result=subprocess.run(['icacls.exe',str(a),'/grant','*S-1-1-0:(R)'],capture_output=True,timeout=10)
+        self.assertEqual(result.returncode,0,result.stderr)
         with self.assertRaises(ValueError):wp.check(a)
+
+    def test_existing_pywin32_envelope_interoperability(self):
+        # Optional test-only dependency; core suite also runs without it.
+        try:import win32crypt
+        except ImportError:self.skipTest('Legacy interoperability test only')
+        root=wp.directory(self.root/'compat');path=root/'state'
+        old=b'legacy synthetic fixture'
+        wp.write(path,'fixture',b'new synthetic fixture',100)
+        blob=path.read_bytes()
+        self.assertEqual(win32crypt.CryptUnprotectData(blob[6:],wp._entropy('fixture',path.name),None,None,1)[1],b'new synthetic fixture')
+        path.write_bytes(b'FMCW1\0'+win32crypt.CryptProtectData(old,'FreeMCP private state',wp._entropy('fixture',path.name),None,None,1))
+        self.assertEqual(wp.read(path,'fixture',100),old)
 
     def test_hardlink_and_junction_rejected(self):
         root=wp.directory(self.root/'state')

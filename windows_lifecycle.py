@@ -18,7 +18,6 @@ import stable_update as u
 
 ROOT=Path(__file__).resolve().parent
 STARTUP_NAME="FreeMCP Desktop.lnk"
-PYWIN32_REQUIREMENT="pywin32==312"
 
 def startup_command(exe,python,root):
     paths=[Path(p) for p in (exe,python,root)]
@@ -83,27 +82,66 @@ def startup_shortcut(folder,shell,expected,action):
     elif action=="disable" and present:path.unlink()
     return {"enabled":action=="enable" or (action=="status" and present)}
 
+# Fixed Windows PowerShell / WScript.Shell adapter. User-controlled paths are
+# JSON on stdin, never interpolated into the command or evaluated as script.
+_SHORTCUT_SCRIPT=r"""
+$ErrorActionPreference='Stop'
+[Console]::InputEncoding=[Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$r=[Console]::In.ReadToEnd() | ConvertFrom-Json
+if ($r.action -eq 'folder') {
+    @{folder=[Environment]::GetFolderPath('Startup')} | ConvertTo-Json -Compress
+} else {
+    $shell=New-Object -ComObject WScript.Shell
+    $link=$shell.CreateShortcut([string]$r.path)
+    if ($r.action -eq 'write') {
+        $link.TargetPath=[string]$r.target
+        $link.Arguments=[string]$r.arguments
+        $link.WorkingDirectory=[string]$r.directory
+        $link.Description='FreeMCP local desktop at Windows sign-in'
+        $link.Save()
+    } elseif ($r.action -ne 'read') { throw 'Invalid shortcut action' }
+    @{target=$link.TargetPath; arguments=$link.Arguments; directory=$link.WorkingDirectory} | ConvertTo-Json -Compress
+}
+"""
+
+def shortcut_action(action,**values):
+    system=os.environ.get('SystemRoot','')
+    exe=Path(system)/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
+    if not exe.is_absolute() or not exe.is_file():raise u.UpdateError('Windows PowerShell is unavailable')
+    result=subprocess.run([str(exe),'-NoLogo','-NoProfile','-NonInteractive','-Command',_SHORTCUT_SCRIPT],
+        input=json.dumps({'action':action,**values}).encode('ascii'),stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+        timeout=20,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),check=False)
+    if result.returncode:raise u.UpdateError('Windows shortcut operation failed')
+    try:return json.loads(result.stdout.decode('utf-8-sig'))
+    except (ValueError,UnicodeError):raise u.UpdateError('Invalid Windows shortcut result') from None
+
+class Shortcut:
+    def __init__(self,path):
+        self.path=path
+        data=shortcut_action('read',path=path)
+        self.TargetPath=data['target'];self.Arguments=data['arguments'];self.WorkingDirectory=data['directory']
+    def Save(self):
+        shortcut_action('write',path=self.path,target=self.TargetPath,arguments=self.Arguments,directory=self.WorkingDirectory)
+
+class ShortcutShell:
+    def CreateShortcut(self,path):return Shortcut(path)
+
 def startup(exe,action):
-    from win32com.shell import shell as win_shell,shellcon
-    import win32com.client
     expected=startup_command(exe,sys.executable,ROOT)
     if action=="enable":
         import start
         origin=start.load_config().get("origin")
         if not origin:raise u.UpdateError("Start and configure FreeMCP before enabling sign-in startup.")
         start.ngrok_origin(origin)
-    folder=Path(win_shell.SHGetFolderPath(0,shellcon.CSIDL_STARTUP,None,0))
-    return startup_shortcut(folder,win32com.client.Dispatch("WScript.Shell"),expected,action)
+    folder=Path(shortcut_action('folder')['folder'])
+    if not folder.is_absolute() or not folder.is_dir():raise u.UpdateError('Windows Startup folder unavailable')
+    return startup_shortcut(folder,ShortcutShell(),expected,action)
 
 def install_storage():
+    """Compatibility entrypoint for older desktop executables: never install."""
     from prototype.windows_private import available
-    if available():return {"available":True}
-    args=[sys.executable,"-m","pip","--isolated","install","--only-binary=:all:","--index-url","https://pypi.org/simple",PYWIN32_REQUIREMENT]
-    if sys.prefix==sys.base_prefix:args.insert(5,"--user")
-    result=u._run(args,ROOT,180)
-    if result.returncode:raise u.UpdateError("Private storage dependency installation failed.")
-    probe=u._run([sys.executable,"-c","from prototype.windows_private import available; raise SystemExit(0 if available() else 1)"],ROOT,15)
-    if probe.returncode:raise u.UpdateError("Private storage remains unavailable.")
+    if not available():raise u.UpdateError('Native private storage unavailable; no plaintext fallback')
     return {"available":True}
 
 def ports_idle():
@@ -171,7 +209,7 @@ def main():
         elif a.action=="install-storage" and not a.values:r=install_storage()
         else:raise u.UpdateError("Invalid local desktop action.")
         print(json.dumps(r));return 0
-    except (u.UpdateError,OSError,ValueError,KeyError,ImportError) as exc:
+    except (u.UpdateError,OSError,ValueError,KeyError,ImportError,subprocess.SubprocessError) as exc:
         print(json.dumps({"error":str(exc)[:300]}));return 1
 
 if __name__=="__main__":raise SystemExit(main())

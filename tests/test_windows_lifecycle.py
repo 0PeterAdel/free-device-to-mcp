@@ -47,7 +47,6 @@ class WindowsLifecycleTests(unittest.TestCase):
 
     @unittest.skipUnless(__import__("os").name=="nt","Native Windows shortcut test")
     def test_native_shortcut_round_trip_in_disposable_folder(self):
-        import win32com.client
         import shutil,sys
         with tempfile.TemporaryDirectory() as d:
             root=Path(d).resolve();folder=root/"Startup";folder.mkdir()
@@ -55,7 +54,7 @@ class WindowsLifecycleTests(unittest.TestCase):
             python=Path(sys.executable).resolve()
             (root/"start.py").touch()
             expected=w.startup_command(exe,python,root)
-            shell=win32com.client.Dispatch("WScript.Shell")
+            shell=w.ShortcutShell()
             self.assertFalse(w.startup_shortcut(folder,shell,expected,"status")["enabled"])
             self.assertTrue(w.startup_shortcut(folder,shell,expected,"enable")["enabled"])
             self.assertTrue(w.startup_shortcut(folder,shell,expected,"status")["enabled"])
@@ -70,13 +69,10 @@ class WindowsLifecycleTests(unittest.TestCase):
             self.assertTrue(w.install_storage()["available"])
             run.assert_not_called()
 
-    def test_storage_dependency_is_fixed_and_verified(self):
-        with patch("prototype.windows_private.available",return_value=False),patch.object(u,"_run",side_effect=[SimpleNamespace(returncode=0),SimpleNamespace(returncode=1)]) as run:
+    def test_unavailable_native_storage_never_installs(self):
+        with patch("prototype.windows_private.available",return_value=False),patch.object(u,"_run") as run:
             with self.assertRaises(u.UpdateError):w.install_storage()
-            args=run.call_args_list[0].args[0]
-            self.assertIn("pywin32==312",args)
-            self.assertIn("--only-binary=:all:",args)
-            self.assertIn("https://pypi.org/simple",args)
+            run.assert_not_called()
 
 @unittest.skipUnless(__import__("shutil").which("git"),"Git fixture")
 class WindowsSourceUpdateIntegration(unittest.TestCase):
