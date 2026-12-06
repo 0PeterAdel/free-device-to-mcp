@@ -51,7 +51,9 @@ class WindowsPrivateTests(unittest.TestCase):
             store.replace(self.cid,self.session)
             before=store.path.read_bytes()
             self.assertNotIn(self.session['refresh'].encode(),before)
-            with self.assertRaises(ValueError):store.set_startup_access({self.cid},60)
+            store.set_startup_access({self.cid},30)
+            self.assertTrue(store.startup_access['expires_at']>time.time())
+            before=store.path.read_bytes()
             with patch('prototype.windows_private.os.replace',side_effect=OSError('fixture')):
                 with self.assertRaises(OSError):store.replace(self.cid,{**self.session,'refresh':'3'*64})
             self.assertEqual(store.path.read_bytes(),before)
@@ -61,8 +63,10 @@ class WindowsPrivateTests(unittest.TestCase):
         store=OAuthSessions(self.origin,root)
         try:
             self.assertEqual(store.records[self.cid]['refresh'],'3'*64)
-            self.assertIsNone(store.startup_access)
+            self.assertEqual(store.startup_access['clients'],[self.cid])
+            self.assertEqual(store.startup_access['minutes'],30)
             store.replace(self.cid)
+            self.assertIsNone(store.startup_access)
         finally:store.close()
         store=OAuthSessions(self.origin,root)
         try:self.assertEqual(store.records,{})
