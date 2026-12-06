@@ -19,10 +19,11 @@ from prototype import free_device_to_mcp as m
 
 
 class FakeTunnelConnection:
-    def __init__(self, connect_error=None, request_error=None, response_error=None, payload=b'{"tunnels": []}', status=200):
+    def __init__(self, connect_error=None, request_error=None, response_error=None, read_error=None, payload=b'{"tunnels": []}', status=200):
         self.connect_error=connect_error
         self.request_error=request_error
         self.response_error=response_error
+        self.read_error=read_error
         self.payload=payload
         self.status=status
         self.closed=False
@@ -38,8 +39,11 @@ class FakeTunnelConnection:
     def getresponse(self):
         if self.response_error is not None:
             raise self.response_error
-        payload=self.payload
-        return SimpleNamespace(status=self.status, read=lambda size: payload)
+        def read(size):
+            if self.read_error is not None:
+                raise self.read_error
+            return self.payload
+        return SimpleNamespace(status=self.status, read=read)
 
     def close(self):
         self.closed=True
@@ -89,10 +93,13 @@ class LauncherTests(unittest.TestCase):
             start.read_tunnels(platform='posix',connection_factory=factory)
 
     def test_established_connection_timeout_aborts_without_second_agent(self):
-        for error in (TimeoutError('timed out'),ConnectionResetError('reset')):
-            with self.subTest(error=type(error).__name__):
+        cases=(('response_error',TimeoutError('timed out')),
+               ('response_error',ConnectionResetError('reset')),
+               ('read_error',TimeoutError('read timed out')))
+        for stage,error in cases:
+            with self.subTest(stage=stage,error=type(error).__name__):
                 def factory(*args,**kwargs):
-                    return FakeTunnelConnection(response_error=error)
+                    return FakeTunnelConnection(**{stage:error})
                 with mock.patch.object(start.http.client,'HTTPConnection',factory), \
                      mock.patch.object(start,'load_config',return_value={}), \
                      mock.patch.object(start,'ngrok_binary') as binary, \
