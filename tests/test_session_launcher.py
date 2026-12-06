@@ -1,11 +1,14 @@
 import http.client
 from http.server import HTTPServer
 import json
+from pathlib import Path
+import tempfile
 import threading
 import time
 from types import SimpleNamespace
 from collections import deque
 import unittest
+from unittest import mock
 
 import start
 from prototype import free_device_to_mcp as m
@@ -24,6 +27,42 @@ class LauncherTests(unittest.TestCase):
         for addr in ("http://127.0.0.1:8770","http://0.0.0.0:8769","http://example.com:8769"):
             self.assertEqual(start.matching_origins([{**good,"config":{"addr":addr}}]),set())
         self.assertEqual(start.matching_origins([{"public_url":"https://unrelated.com","config":good["config"]}]),set())
+
+    def test_missing_local_agent_is_not_a_launch_failure(self):
+        # Windows can raise TimeoutError (or another OSError) for an unused
+        # loopback port instead of ConnectionRefusedError.
+        for error in (ConnectionRefusedError(), TimeoutError(), OSError()):
+            with self.subTest(error=type(error).__name__):
+                with mock.patch.object(start.http.client, 'HTTPConnection') as connection:
+                    connection.return_value.request.side_effect=error
+                    self.assertIsNone(start.read_tunnels())
+                connection.return_value.close.assert_called_once_with()
+
+    def test_config_path_keeps_linux_state_and_uses_appdata_on_windows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home=Path(directory)
+            legacy=home/'.config'/'free-device-to-mcp'/'launcher.json'
+            self.assertEqual(start.config_path(platform='posix',environ={},home=home),legacy)
+            native=home/'Roaming'/'free-device-to-mcp'/'launcher.json'
+            self.assertEqual(start.config_path(platform='nt',environ={'APPDATA':str(home/'Roaming')},home=home),native)
+            legacy.parent.mkdir(parents=True);legacy.write_text('{}',encoding='utf-8')
+            self.assertEqual(start.config_path(platform='nt',environ={'APPDATA':str(home/'Roaming')},home=home),legacy)
+            native.parent.mkdir(parents=True);native.write_text('{}',encoding='utf-8')
+            self.assertEqual(start.config_path(platform='nt',environ={'APPDATA':str(home/'Roaming')},home=home),native)
+
+    def test_ngrok_discovery_checks_windows_locations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home=Path(directory)
+            target=home/'ngrok'/'ngrok.exe'
+            target.parent.mkdir();target.write_text('',encoding='utf-8')
+            self.assertEqual(start.ngrok_binary(platform='nt',environ={},home=home,which=lambda name:None),str(target))
+            choco=home/'chocolatey'/'bin'/'ngrok.exe'
+            choco.parent.mkdir(parents=True);choco.write_text('',encoding='utf-8')
+            self.assertEqual(start.ngrok_binary(platform='nt',environ={'ChocolateyInstall':str(home/'chocolatey')},home=home/'other',which=lambda name:None),str(choco))
+            posix=home/'.local'/'bin'/'ngrok'
+            posix.parent.mkdir(parents=True);posix.write_text('',encoding='utf-8')
+            self.assertEqual(start.ngrok_binary(platform='posix',environ={},home=home,which=lambda name:None),str(posix))
+            self.assertEqual(start.ngrok_binary(platform='nt',environ={},home=home,which=lambda name:'C:/bin/ngrok.exe'),'C:/bin/ngrok.exe')
 
 class SessionTests(unittest.TestCase):
     def setUp(self):
