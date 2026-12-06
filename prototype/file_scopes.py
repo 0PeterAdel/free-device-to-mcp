@@ -12,6 +12,8 @@ import mimetypes
 import base64
 import json
 import hashlib
+from pathlib import Path
+import re
 
 MIB=1024*1024
 MAX_FILE_BYTES=100*MIB
@@ -24,7 +26,7 @@ MAX_MINUTES=1440
 
 
 def supported():
-    return os.name=='posix' and hasattr(os,'O_NOFOLLOW') and os.open in os.supports_dir_fd and os.scandir in os.supports_fd
+    return os.name=='nt' or (os.name=='posix' and hasattr(os,'O_NOFOLLOW') and os.open in os.supports_dir_fd and os.scandir in os.supports_fd)
 
 
 def _parts(path,absolute=False):
@@ -62,6 +64,31 @@ def _absolute_directory(path):
         os.close(fd);raise
 
 
+def windows_path(path,directory):
+    """Explicit full local-file grant; ordinary Windows ACLs apply."""
+    if os.name!='nt' or not isinstance(path,str) or not 3<=len(path)<=2048 or any(ord(c)<32 for c in path):
+        raise ValueError('Use an absolute Windows drive path')
+    path=path.replace('/','\\')
+    if not re.match(r'^[A-Za-z]:\\',path) or ':' in path[2:] or any(c in path for c in '<>|?*"'):
+        raise ValueError('Use an ordinary local drive path, not a device or network path')
+    if any(re.fullmatch(r'(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\..*)?',p.rstrip(' .'),re.I) for p in path[3:].split('\\')):
+        raise ValueError('Device paths are unavailable')
+    resolved=Path(path).resolve(strict=True)
+    import ctypes
+    if not re.fullmatch(r'[A-Za-z]:\\',resolved.anchor) or ctypes.windll.kernel32.GetDriveTypeW(resolved.anchor)!=3:
+        raise ValueError('Only local fixed disks are available')
+    info=resolved.stat()
+    if not (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)):
+        raise ValueError('Choose an ordinary directory or regular file')
+    return resolved
+
+def _read_parts(grant,path):
+    return [path] if grant.get('windows_full') else _parts(path)
+
+def _regular(info,grant):
+    return stat.S_ISREG(info.st_mode) and (grant.get('windows_full') or info.st_nlink==1)
+
+
 class FileScopes:
     def __init__(self,clock=None):
         self.clock=clock or time.monotonic
@@ -80,17 +107,24 @@ class FileScopes:
         if type(max_bytes) is not int or not MIB<=max_bytes<=MAX_FILE_BYTES: raise ValueError('File limit must be 1–100 MiB')
         self._prune()
         if len(self.grants)>=MAX_SCOPES: raise ValueError('Scope limit reached')
-        fd=_absolute_directory(path)
-        try: info=os.fstat(fd)
-        finally: os.close(fd)
+        windows_full=os.name=='nt'
+        if windows_full:
+            if path!='*':raise ValueError('Windows preview: explicitly select all local project files (*)')
+            device=inode=None
+        else:
+            fd=_absolute_directory(path)
+            try: info=os.fstat(fd)
+            finally: os.close(fd)
+            device,inode=info.st_dev,info.st_ino
         sid=secrets.token_hex(12)
-        self.grants[sid]={'id':sid,'principal':principal,'workspace_id':workspace,'path':path,
-                          'device':info.st_dev,'inode':info.st_ino,'max_bytes':max_bytes,'expires':min(deadline,float('inf') if minutes is None else self.clock()+60*minutes)}
+        self.grants[sid]={'id':sid,'principal':principal,'workspace_id':workspace,'path':path,'windows_full':windows_full,
+                          'device':device,'inode':inode,'max_bytes':max_bytes,'expires':min(deadline,float('inf') if minutes is None else self.clock()+60*minutes)}
         return sid
 
     def list(self,principal=None,local=False):
         self._prune()
-        return [{'id':g['id'],'workspace_id':g['workspace_id'],'root':g['path'] if local else g['path'].rsplit('/',1)[-1],
+        return [{'id':g['id'],'workspace_id':g['workspace_id'],'root':'All local fixed disks' if g.get('windows_full') else g['path'] if local else g['path'].rsplit('/',1)[-1],
+                 'windows_full':bool(g.get('windows_full')),
                  'max_bytes':g['max_bytes'],'remaining_seconds':None if g['expires']==float('inf') else max(0,int(g['expires']-self.clock()))}
                 for g in self.grants.values() if local or principal is not None and g['principal']==principal]
 
@@ -107,6 +141,14 @@ class FileScopes:
         return g
 
     def _open(self,g,parts,directory):
+        if g.get('windows_full'):
+            if directory:raise ValueError('Use Windows directory listing')
+            path=windows_path(parts[0],False)
+            fd=os.open(path,os.O_RDONLY|os.O_BINARY)
+            try:
+                if not _regular(os.fstat(fd),g):raise ValueError('Not a regular file')
+                return fd
+            except BaseException:os.close(fd);raise
         fd=_absolute_directory(g['path'])
         try:
             root=os.fstat(fd)
@@ -129,8 +171,30 @@ class FileScopes:
         except BaseException:
             os.close(fd);raise
 
-    def entries(self,principal,workspace,sid,path='.'):
+    def entries(self,principal,workspace,sid,path='.',offset=0):
         g=self._get(principal,workspace,sid)
+        if type(offset) is not int or not 0<=offset<=100000:raise ValueError('Invalid directory offset')
+        if g.get('windows_full'):
+            if path=='.':
+                import ctypes
+                mask=ctypes.windll.kernel32.GetLogicalDrives()
+                roots=[chr(65+i)+':\\' for i in range(26) if mask&(1<<i) and ctypes.windll.kernel32.GetDriveTypeW(chr(65+i)+':\\')==3]
+                self._get(principal,workspace,sid)
+                return {'path':'.','entries':[{'name':p,'kind':'directory','size':None,'readable_by_tool':False} for p in roots],'truncated':False,'next_offset':None}
+            directory=windows_path(path,True);rows=[];next_offset=None
+            with os.scandir(directory) as entries:
+                for i,entry in enumerate(entries):
+                    if i<offset:continue
+                    if i>=offset+MAX_ENTRIES:next_offset=i;break
+                    try:info=entry.stat(follow_symlinks=False)
+                    except OSError:continue
+                    if stat.S_ISDIR(info.st_mode):kind='directory'
+                    elif stat.S_ISREG(info.st_mode):kind='file'
+                    else:continue
+                    rows.append({'name':entry.name,'kind':kind,'size':info.st_size if kind=='file' else None,'readable_by_tool':kind=='file' and info.st_size<=g['max_bytes']})
+            self._get(principal,workspace,sid)
+            return {'path':path,'entries':rows,'truncated':next_offset is not None,'next_offset':next_offset}
+        if offset:raise ValueError('Pagination is currently available for Windows full-disk grants only')
         fd=self._open(g,_parts(path),True)
         try:
             rows=[]; scanned=0; truncated=False
@@ -154,11 +218,11 @@ class FileScopes:
 
     def read(self,principal,workspace,sid,path):
         g=self._get(principal,workspace,sid)
-        parts=_parts(path)
+        parts=_read_parts(g,path)
         fd=self._open(g,parts,False)
         with os.fdopen(fd,'rb') as handle:
             info=os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_size>g['max_bytes']:
+            if not _regular(info,g) or info.st_size>g['max_bytes']:
                 raise ValueError('Only bounded regular files without hard links are supported')
             if info.st_size>INLINE_FILE_BYTES:
                 self._get(principal,workspace,sid)
@@ -192,10 +256,10 @@ class FileScopes:
             raise ValueError('Invalid byte offset')
         if offset and (not isinstance(version,str) or len(version)!=64):
             raise ValueError('Continue using the version returned by the first chunk')
-        fd=self._open(g,_parts(path),False)
+        fd=self._open(g,_read_parts(g,path),False)
         with os.fdopen(fd,'rb') as handle:
             info=os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_size>g['max_bytes'] or offset>info.st_size:
+            if not _regular(info,g) or info.st_size>g['max_bytes'] or offset>info.st_size:
                 raise ValueError('File exceeds granted limit or offset is invalid')
             current=self._version(info)
             if version is not None and version!=current: raise ValueError('File changed; restart at offset zero')
