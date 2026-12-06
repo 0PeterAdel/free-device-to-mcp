@@ -42,12 +42,12 @@ Real Web pairing, discovery of 20 tools and a GPU temperature diagnostic were de
 
 ## Reconnect
 
-- **Remember this connection:** on POSIX and on Windows with the optional private storage backend, valid remembered authorization can resume after bridge restart; refresh-capable clients can renew within the authorization window.
+- **Remember this connection:** on POSIX and on Windows with native private storage, valid remembered authorization can resume after bridge restart; refresh-capable clients can renew within the authorization window.
 - **Disconnect:** revoke a provider locally. Expired authorization, a changed hostname, or a replacement registration requires pairing again.
 - **Command access:** a new pairing starts in **Need Review**. Selecting Full Access saves the last explicit local choice only when every linked provider is remembered. Stop/Start restores that choice for the exact remembered identities and origin without another approval, keeping its original timed deadline. An expired deadline prevents restoration; an unremembered or changed provider, fresh pairing without Full Access consent, disconnect, revocation, Need Review or a changed session duration clears the saved choice.
 - **Not restored:** remembering an account alone does not restore command access. Temporary file/screen permissions and interrupted jobs never resume after a restart.
 
-Real reboot and provider refresh/revocation validation remains open in [#59](https://github.com/0PeterAdel/free-device-to-mcp/issues/59). Windows private storage is available only with the optional backend described in the [installation guide](installation.md#windows).
+Real reboot and provider refresh/revocation validation remains open in [#59](https://github.com/0PeterAdel/free-device-to-mcp/issues/59). Windows private storage uses built-in APIs; see the [installation guide](installation.md#windows).
 
 ## Troubleshooting
 
