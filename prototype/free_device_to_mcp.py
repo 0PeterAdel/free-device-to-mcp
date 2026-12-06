@@ -1420,7 +1420,14 @@ DASHBOARD_CSS += r"""
 .access-panel{margin-bottom:16px}#first-access{padding:10px;border:1px solid var(--line);border-radius:8px;margin:8px 0}#first-access .access-choice{display:flex;align-items:center;gap:8px;padding:6px 0}#first-access input[type=radio]{width:auto;min-height:0;margin:0;accent-color:var(--focus)}#first-access[hidden],#access-mode-controls[hidden]{display:none}.access-options{display:grid;grid-template-columns:1fr 1fr;gap:8px}.access-options button{font-size:15px;font-weight:600}.access-options button[aria-pressed='true']{outline:2px solid var(--focus);outline-offset:2px}.access-options #full-mode[aria-pressed='true']{color:var(--danger);border-color:var(--danger);outline-color:var(--danger)}
 """
 DASHBOARD_JS += r"""
-const previousRender=render;render=function(){previousRender();const full=data.access_mode==='full';txt('access-status',full?'Full Access':'Need Review');el('review-mode').setAttribute('aria-pressed',String(!full));el('full-mode').setAttribute('aria-pressed',String(full));el('full-mode').disabled=!data.connected||full;el('review-mode').disabled=!full&&!data.startup_access;txt('access-detail',full?'Automatic execution enabled for new commands · '+(data.access_remaining===null?'No expiration.':Math.floor(data.access_remaining/60)+'m '+data.access_remaining%60+'s left.')+' Returning to review does not stop a command already running.':'New commands require local approval. Existing pending requests remain pending.');};
+function accessTimeLabel(state){
+ const remaining=state.access_remaining;
+ if(remaining===null)return 'No timer; subject to authorization.';
+ const seconds=Math.max(0,Math.floor(remaining)),days=Math.floor(seconds/86400),hours=Math.floor(seconds%86400/3600),minutes=Math.floor(seconds%3600/60);
+ const label=days?days+'d '+hours+'h':hours?hours+'h '+minutes+'m':minutes?minutes+'m '+seconds%60+'s':seconds+'s';
+ return state.access_duration===null?'No timer · authorization/session limit: '+label+' left.':label+' left.';
+}
+const previousRender=render;render=function(){previousRender();const full=data.access_mode==='full';txt('access-status',full?'Full Access':'Need Review');el('review-mode').setAttribute('aria-pressed',String(!full));el('full-mode').setAttribute('aria-pressed',String(full));el('full-mode').disabled=!data.connected||full;el('review-mode').disabled=!full&&!data.startup_access;txt('access-detail',full?'Automatic execution enabled for new commands · '+accessTimeLabel(data)+' Returning to review does not stop a command already running.':'New commands require local approval. Existing pending requests remain pending.');};
 let fullPreference=null;
 try{const saved=JSON.parse(localStorage.getItem('fdmcp-full-duration')||'null');if(saved===null||Number.isInteger(saved)&&saved>=1&&saved<=1440)fullPreference=saved;}catch(_){}
 const durationLabel=n=>n===null?'No expiration':n+' minutes';
@@ -2189,6 +2196,34 @@ dialog.tabbed-settings .settings-content{height:100%;min-width:0;min-height:0;pa
 }
 @media(forced-colors:active){
  button[aria-pressed=true],button[aria-selected=true]{outline:2px solid Highlight;outline-offset:-2px}
+}
+"""
+
+# Keep the canvas on the root rather than a fixed body layer: embedded WebKit
+# may otherwise expose its backing color below the last composited panel.
+DASHBOARD_CSS += r"""
+html{background:var(--glass-bg,var(--canvas));min-height:100%;background-attachment:scroll}
+body{background:transparent;display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}
+main{margin:0 auto;flex:1 0 auto;display:flex;flex-direction:column}
+footer{margin-top:auto;padding-top:12px}
+.layout{margin-bottom:12px}
+.access-options button[aria-pressed='true']:disabled{opacity:1;cursor:default}
+.access-options button[aria-pressed='true']{outline:none;border:2px solid var(--focus);box-shadow:inset 0 0 0 1px var(--focus)}
+.access-options #full-mode[aria-pressed='true']{color:var(--danger);border-color:var(--danger);box-shadow:inset 0 0 0 1px var(--danger)}
+#forget-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr));gap:6px}
+#forget-controls button{width:100%;min-height:34px;font-size:11px}
+@media(min-width:920px){
+ main{max-width:1320px;padding-top:16px}
+ .layout{flex:1 0 auto;grid-template-columns:minmax(285px,1fr) minmax(0,1.6fr)}
+ .layout .activity-panel{align-self:stretch;display:flex;flex-direction:column}
+ .activity-panel .terminal{flex:1;display:flex;flex-direction:column}
+ .terminal #events{flex:1;min-height:180px;max-height:none}
+}
+@media(min-width:920px) and (max-height:550px){
+ .terminal #events{min-height:120px;max-height:55vh}
+}
+@media(forced-colors:active){
+ .access-options button[aria-pressed='true']{outline:2px solid Highlight;outline-offset:-2px;box-shadow:none}
 }
 """
 
