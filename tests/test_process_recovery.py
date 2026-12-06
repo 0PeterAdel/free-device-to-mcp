@@ -18,11 +18,13 @@ import json,os,secrets,sys,threading,time
 from pathlib import Path
 from collections import deque
 from http.server import HTTPServer
+from socketserver import TCPServer
 from prototype import free_device_to_mcp as m
 from prototype.client_registry import ClientRegistry
 from prototype.oauth_sessions import OAuthSessions
 from prototype.job_archive import JobArchive
 root=Path(sys.argv[1]);phase=sys.argv[2];base='https://fixture.ngrok-free.dev'
+print('fixture: storage setup',flush=True)
 registry=ClientRegistry(base,root/'registry')
 store=OAuthSessions(base,root/'sessions')
 if phase=='initial':
@@ -34,7 +36,14 @@ if phase=='initial':
     archive=JobArchive(base+'/mcp',root/'history');archive.enable()
 else:
     archive=JobArchive.open_if_enabled(base+'/mcp',root/'history')
-server=HTTPServer(('127.0.0.1',0),m.Handler)
+print('fixture: storage ready',flush=True)
+class LoopbackServer(HTTPServer):
+    def server_bind(self):
+        # Avoid platform reverse-DNS/hostname lookup on an isolated IP fixture.
+        TCPServer.server_bind(self)
+        self.server_name='127.0.0.1';self.server_port=self.server_address[1]
+server=LoopbackServer(('127.0.0.1',0),m.Handler)
+print('fixture: bound',flush=True)
 server.base=base;server.resource=base+'/mcp';server.deadline=time.monotonic()+90
 server.clients=registry.clients.copy();server.client_registry=registry;server.oauth_sessions=store
 server.tokens={};server.refresh={};server.paired_providers={};server.workspace_owners={}
@@ -43,6 +52,7 @@ server.jobs_lock=threading.Lock();server.auth_lock=threading.RLock();server.audi
 server.audit=deque();server.audit_seq=0;server.completed=0;server.full_until=0
 server.bridge_instance=secrets.token_hex(12);server.history_error=False
 m.restore_oauth_sessions(server)
+print('fixture: restored',flush=True)
 if phase=='initial':server.full_until=time.monotonic()+60
 # Fixture-only local control: revocation is performed in the server process.
 class Handler(m.Handler):
@@ -63,6 +73,7 @@ class ProcessRecoveryTests(unittest.TestCase):
     def test_transport_disconnect_process_restart_and_provider_isolation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);process=None
+            log=root/'fixture.log'
             def stop():
                 nonlocal process
                 if process is not None:
@@ -72,13 +83,14 @@ class ProcessRecoveryTests(unittest.TestCase):
             def start(phase):
                 nonlocal process
                 (root/'ready').unlink(missing_ok=True)
-                process=subprocess.Popen([sys.executable,'-c',FIXTURE,str(root),phase],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-                deadline=time.monotonic()+25
+                with log.open('wb') as handle:
+                    process=subprocess.Popen([sys.executable,'-c',FIXTURE,str(root),phase],stdout=handle,stderr=subprocess.STDOUT)
+                deadline=time.monotonic()+60
                 while time.monotonic()<deadline:
-                    if process.poll() is not None:self.fail('Isolated bridge fixture exited')
+                    if process.poll() is not None:self.fail('Isolated bridge fixture exited: '+log.read_text(errors='replace')[-2000:])
                     if (root/'ready').exists():return json.loads((root/'ready').read_text())
                     time.sleep(.05)
-                self.fail('Isolated bridge did not become ready')
+                self.fail('Isolated bridge did not become ready: '+log.read_text(errors='replace')[-2000:])
             def request(port,path,data=None,token='fixture-access-a',form=False):
                 conn=http.client.HTTPConnection('127.0.0.1',port,timeout=10)
                 headers={'Content-Type':'application/x-www-form-urlencoded' if form else 'application/json'}
