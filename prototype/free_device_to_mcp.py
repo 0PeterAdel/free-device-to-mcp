@@ -298,12 +298,20 @@ def pairing_available(s,provider,cid):
                    for req,exp in list(s.codes.values()))
 
 
+def private_storage_supported():
+    try:
+        from .windows_private import supported
+    except ImportError:
+        from windows_private import supported
+    return supported()
+
+
 def capabilities(s,principal=None):
     return {'workflow':WORKFLOW_INSTRUCTIONS,'bridge_instance':getattr(s,'bridge_instance',None),'access_mode':'full' if full_access_active(s) else 'review',
             'workspace_limit':MAX_WORKSPACES,'queue_limit':MAX_QUEUE,'execution_parallelism':1,
             'default_timeout_seconds':DEFAULT_JOB_TIMEOUT,'max_timeout_seconds':MAX_JOB_TIMEOUT,
             'history_limit':MAX_JOBS,'output_bytes_per_stream':OUTPUT_LIMIT,'output_page_chars':OUTPUT_PAGE,
-            'restart_recovery':getattr(s,'job_archive',None) is not None,'history_supported':os.name=='posix','history_retention_seconds':RETENTION_SECONDS,'history_error':bool(getattr(s,'history_error',False)),'file_exchange':'local individual shares and read-only project scopes','scoped_file_access':file_scopes_supported(),'scoped_file_max_bytes':MAX_FILE_BYTES,'file_chunk_bytes':CHUNK_BYTES,'screen_max_bytes':MAX_SCREEN_BYTES,'screenshots':'local temporary grant with a supported local helper, or user-selected PNG/JPEG','screen_access':screen_state(s,principal),'automatic_chat_identity':False,'automatic_provider_workspace':hasattr(s,'paired_providers'),'provider_workspace':default_workspace(s,principal) if principal and hasattr(s,'paired_providers') else None,'share_limit_bytes':SHARE_LIMIT,'share_inline_bytes':SHARE_INLINE_LIMIT,'share_chunk_bytes':CHUNK_BYTES,'share_ttl_seconds':SHARE_TTL,'provider_attachment_import':False,
+            'restart_recovery':getattr(s,'job_archive',None) is not None,'history_supported':private_storage_supported(),'history_retention_seconds':RETENTION_SECONDS,'history_error':bool(getattr(s,'history_error',False)),'file_exchange':'local individual shares and read-only project scopes','scoped_file_access':file_scopes_supported(),'scoped_file_max_bytes':MAX_FILE_BYTES,'file_chunk_bytes':CHUNK_BYTES,'screen_max_bytes':MAX_SCREEN_BYTES,'screenshots':'local temporary grant with a supported local helper, or user-selected PNG/JPEG','screen_access':screen_state(s,principal),'automatic_chat_identity':False,'automatic_provider_workspace':hasattr(s,'paired_providers'),'provider_workspace':default_workspace(s,principal) if principal and hasattr(s,'paired_providers') else None,'share_limit_bytes':SHARE_LIMIT,'share_inline_bytes':SHARE_INLINE_LIMIT,'share_chunk_bytes':CHUNK_BYTES,'share_ttl_seconds':SHARE_TTL,'provider_attachment_import':False,
             'tools':[t['name'] for t in TOOLS]}
 
 
@@ -322,7 +330,7 @@ def history_update_locked(s,j,strict=False):
 
 
 def configure_history(s,enable):
-    if os.name!='posix': raise ValueError('Private history not supported on this OS')
+    if not private_storage_supported(): raise ValueError('Private history not supported on this OS')
     with s.jobs_lock:
         archive=getattr(s,'job_archive',None)
         if enable:
@@ -1726,7 +1734,7 @@ class Dashboard(BaseHTTPRequestHandler):
             with s.jobs_lock:
                 jobs=[{k:(v[:2048] if k in ('stdout','stderr') else v) for k,v in j.items() if k!='expires'} for j in s.jobs.values() if j['status'] in ('queued','running','cancelling') or (j['status']=='awaiting approval' and j['expires']>now)]
             with s.jobs_lock: scopes=file_scopes(s).list(local=True)
-            data=json.dumps({'screen_access':screen_state(s,local=True),'file_scopes':scopes,'file_scopes_supported':file_scopes_supported(),'startup_access':startup_access_enabled(s),'startup_access_available':bool(getattr(s,'oauth_sessions',None) is not None and getattr(s,'paired_providers',{}) and set(s.paired_providers.values())==set(s.oauth_sessions.records) and all(principal_is_active(s,cid) for cid in s.paired_providers.values())),'access_mode':'full' if full_access_active(s) else 'review','access_remaining':full_access_remaining(s,now),'access_duration':getattr(s,'access_duration',None),'session_duration':getattr(s,'session_duration',None if s.deadline==float('inf') else max(1,int((s.deadline-now+59)//60))),'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'connected_provider':active_provider(s),'connected_providers':connected_providers(s),'remembered_providers':remembered_providers(s),'paired_providers':list(getattr(s,'paired_providers',{})),'remember_supported':getattr(s,'oauth_sessions',None) is not None,'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events,'shares':shared_files(s,local=True),'workspaces':list_workspaces(s)['workspaces'],'history_enabled':getattr(s,'job_archive',None) is not None,'history_supported':os.name=='posix','history_error':bool(getattr(s,'history_error',False))}); typ='application/json'
+            data=json.dumps({'screen_access':screen_state(s,local=True),'file_scopes':scopes,'file_scopes_supported':file_scopes_supported(),'startup_access':startup_access_enabled(s),'startup_access_available':bool(os.name=='posix' and getattr(s,'oauth_sessions',None) is not None and getattr(s,'paired_providers',{}) and set(s.paired_providers.values())==set(s.oauth_sessions.records) and all(principal_is_active(s,cid) for cid in s.paired_providers.values())),'access_mode':'full' if full_access_active(s) else 'review','access_remaining':full_access_remaining(s,now),'access_duration':getattr(s,'access_duration',None),'session_duration':getattr(s,'session_duration',None if s.deadline==float('inf') else max(1,int((s.deadline-now+59)//60))),'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'connected_provider':active_provider(s),'connected_providers':connected_providers(s),'remembered_providers':remembered_providers(s),'paired_providers':list(getattr(s,'paired_providers',{})),'remember_supported':getattr(s,'oauth_sessions',None) is not None,'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events,'shares':shared_files(s,local=True),'workspaces':list_workspaces(s)['workspaces'],'history_enabled':getattr(s,'job_archive',None) is not None,'history_supported':private_storage_supported(),'history_error':bool(getattr(s,'history_error',False))}); typ='application/json'
         else: self.send_error(404); return
         raw=data.encode(); self.send_response(200); self.send_header('Content-Type',typ); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer'); self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"); self.end_headers(); self.wfile.write(raw)
 
@@ -2046,9 +2054,9 @@ if __name__=='__main__':
     except ValueError as e: p.error(str(e))
     if not 1024<=a.port<=65535 or not 1024<=a.dashboard_port<=65535 or a.port==a.dashboard_port: raise SystemExit('Choose distinct unprivileged ports.')
     registry=None
-    if os.name=='posix':
+    if private_storage_supported():
         try: registry=ClientRegistry(base)
-        except (OSError,ValueError) as e: raise SystemExit('Cannot load private OAuth registration store: '+str(e))
+        except (OSError,ValueError): raise SystemExit('Cannot load private OAuth registration store; resolve local storage error before starting.')
     pair=secrets.token_hex(16)
     with HTTPServer(('127.0.0.1',a.port),Handler) as s, HTTPServer(('127.0.0.1',a.dashboard_port),Dashboard) as ui:
         s.base=base; s.resource=base+'/mcp'; s.pair_hash=digest(pair); s.local_pair=pair; s.pair_used=False; s.paired_providers={}; s.workspace_owners={}; s.clients=registry.clients.copy() if registry is not None else {}; s.client_registry=registry; s.pending={}; s.codes={}; s.tokens={}; s.refresh={}; s.timeout=.5; s.deadline=float('inf') if a.no_expiration else time.monotonic()+a.minutes*60; s.audit=deque(maxlen=200); s.audit_lock=threading.Lock(); s.audit_seq=0; s.completed=0; ui.mcp=s; s.jobs={}; s.jobs_lock=threading.Lock(); s.ui_nonce=secret(); s.full_until=0; s.access_duration=None; s.session_duration=None if a.no_expiration else a.minutes
@@ -2089,6 +2097,8 @@ if __name__=='__main__':
             ui.shutdown(); worker.join(timeout=2)
             with s.jobs_lock:
                 if s.job_archive is not None: s.job_archive.close();s.job_archive=None
+            if s.oauth_sessions is not None:s.oauth_sessions.close()
+            if registry is not None:registry.close()
 
 
 # Provider activity tabs use the same glass theme as the rest of the dashboard.
