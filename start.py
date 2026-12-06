@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import time
+import threading
 
 from prototype.free_device_to_mcp import public_origin
 
@@ -107,6 +108,21 @@ def screen_helper_arguments(enabled):
     return [sys.executable,str(ROOT/'portable_screen.py')] if enabled else None
 
 
+def desktop_stop_event(stream):
+    """An explicitly started native parent owns the pipe. EOF stops its child.
+
+    This is not an HTTP/MCP endpoint; no remote message is accepted.
+    """
+    event=threading.Event()
+    def watch():
+        try:
+            for line in stream:
+                if line.strip()=='stop':break
+        finally:event.set()
+    threading.Thread(target=watch,daemon=True).start()
+    return event
+
+
 def main():
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         raise SystemExit("Run as a regular user, not root.")
@@ -121,12 +137,16 @@ def main():
     duration.add_argument("--no-expiration", action="store_true", help="Keep bridge running until stopped; save preference")
     parser.add_argument("--no-app", action="store_true", help="Do not open dashboard window")
     parser.add_argument("--screen-helper", action="store_true", help="Start the optional local display helper with this launcher; does not authorize screenshots")
+    parser.add_argument('--desktop-child',action='store_true',help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.desktop_child and not args.no_app:parser.error('--desktop-child requires --no-app')
+    stop=desktop_stop_event(sys.stdin) if args.desktop_child else threading.Event()
     tunnel = bridge = screen = None
     try:
         cfg = load_config()
         minutes = None if args.no_expiration else args.minutes if args.minutes is not None else cfg.get("minutes", 60)
         duration_args = duration_arguments(minutes)
+        if stop.is_set():return 0
         existing = read_tunnels()
         found = matching_origins(existing)
         origin = args.url or cfg.get("origin")
@@ -137,6 +157,7 @@ def main():
                 raise ValueError("Specify --url on first launch.")
             origin = input("Your assigned ngrok HTTPS URL: ").strip()
         origin = ngrok_origin(origin)
+        if stop.is_set():return 0
         if existing is not None:
             if origin not in found:
                 raise RuntimeError("Existing ngrok agent does not forward that hostname to 127.0.0.1:8769. Check your existing tunnel; it will not be stopped or changed.")
@@ -148,13 +169,15 @@ def main():
             tunnel = subprocess.Popen([binary, "http", "http://127.0.0.1:8769", "--url="+origin, "--inspect=false", "--log=stdout"], stdin=subprocess.DEVNULL)
             deadline = time.monotonic()+30
             while time.monotonic()<deadline:
+                if stop.is_set():return 0
                 if tunnel.poll() is not None:
                     raise RuntimeError("ngrok exited; check its local authentication and hostname.")
                 if origin in matching_origins(read_tunnels()):
                     break
-                time.sleep(.5)
+                if stop.wait(.5):return 0
             else:
                 raise RuntimeError("Could not verify ngrok forwarding on local port 4040.")
+        if stop.is_set():return 0
         save_config(origin, minutes)
         argv = [sys.executable, str(ROOT/"prototype/free_device_to_mcp.py"), "--tunnel-mode", "stable", "--public-url", origin, "--port", str(PORT), "--dashboard-port", str(DASHBOARD)] + duration_args
         if not args.no_app:
@@ -167,14 +190,14 @@ def main():
             # helper or infer a screenshot grant from starting the process.
             try:screen=subprocess.Popen(helper_argv,cwd=ROOT,stdin=subprocess.DEVNULL)
             except OSError:print('Optional screen helper unavailable; bridge remains running.',file=sys.stderr)
-        while bridge.poll() is None:
+        while bridge.poll() is None and not stop.is_set():
             if screen is not None and screen.poll() is not None:
                 print('Optional screen helper stopped; screen grants expire. Bridge remains running.',flush=True)
                 screen=None
             if tunnel is not None and tunnel.poll() is not None:
                 raise RuntimeError("Owned tunnel stopped; shutting down bridge.")
-            time.sleep(.5)
-        return bridge.returncode
+            stop.wait(.5)
+        return 0 if stop.is_set() else bridge.returncode
     except KeyboardInterrupt:
         return 0
     except (OSError, ValueError, RuntimeError, KeyError) as exc:
