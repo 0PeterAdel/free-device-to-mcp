@@ -49,3 +49,5 @@ The updated result was retrieved from the existing in-memory job without resubmi
 - Independent security certification and production-grade process isolation.
 
 These are experimental observations, not a production reliability guarantee. Use sanitized, synthetic data for subsequent tests.
+
+Windows private persistence preview (#59/#60): tests use actual Windows DPAPI, explicit current-user ACL, exclusive file leases, atomic replace and restart recovery on hosted Windows runners with synthetic credentials. This is not actual end-user reboot, third-party account or ngrok validation. No Windows persisted Full Access. See the PR's final CI evidence and #59 for the outstanding release gate.
