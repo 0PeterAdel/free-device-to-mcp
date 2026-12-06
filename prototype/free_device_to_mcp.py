@@ -1540,6 +1540,89 @@ DASHBOARD_CSS += r"""
 @media(pointer:coarse){.desktop-service-controls button{min-height:44px}}
 """
 
+# Final shared layout rules. Keep security controls in the ordinary document flow;
+# never hide controls or globally shrink the page to fit a small window.
+DASHBOARD_CSS += r"""
+:root{--page-gutter:clamp(10px,2.5vw,18px);--panel-gap:10px}
+html{min-width:0;scrollbar-gutter:stable}
+body{font-family:system-ui,"Segoe UI",sans-serif;min-width:0;min-height:100vh;min-height:100dvh}
+header{padding:12px var(--page-gutter);gap:8px;align-items:center}
+header .brand{min-width:0;flex:1 1 200px}
+.brand>div{min-width:0;overflow-wrap:anywhere}
+.logo,.provider-icon,.terminal-dots{flex-shrink:0}
+.header-controls{min-width:0;max-width:100%;justify-content:flex-end;gap:6px}
+.header-controls>*{min-width:0;max-width:100%}
+.desktop-service-controls{flex:0 1 auto;flex-wrap:wrap;max-width:100%;min-width:0}
+.desktop-service-status{white-space:normal;overflow-wrap:anywhere}
+main{width:100%;max-width:760px;padding:12px var(--page-gutter);min-width:0}
+.layout{grid-template-columns:minmax(0,1fr);gap:var(--panel-gap)}
+.stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.stats article,.panel,.settings-section,.settings-tab-panel,.terminal,.terminal-entry{min-width:0}
+.stats small,.stats h2,.tag,.pill,.field,.note,.details,label,footer,.permission-row,.provider-status{overflow-wrap:anywhere}
+.stats small{display:block;line-height:1.35}
+button,select,input{max-width:100%;min-width:0}
+button{white-space:normal;overflow-wrap:anywhere;min-height:34px}
+.access-options{grid-template-columns:repeat(2,minmax(0,1fr))}
+.access-options button{min-height:44px}
+.copy{gap:6px;align-items:center}
+.copy code{flex:1 1 140px;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.copy button{flex:0 1 auto}
+#forget-controls{display:flex;flex-wrap:wrap;gap:5px}
+.provider{min-width:0;flex-wrap:wrap;gap:6px;padding-block:6px}
+.provider strong{flex:1 1 68px}
+.provider-status{flex:0 1 auto;min-width:0;max-width:100%}
+.permission-row{flex-wrap:wrap}
+.permission-row>span:first-child{flex:1 1 90px}
+.filters select{flex:1 1 130px;min-width:0}
+.terminal-bar{flex-wrap:wrap;min-width:0}
+.terminal #events{min-height:100px;max-height:clamp(100px,38vh,460px);max-height:clamp(100px,38dvh,460px)}
+.terminal #events pre.terminal-output,.terminal-command code,#jobs pre{max-width:100%;overflow-wrap:anywhere;word-break:break-word}
+.terminal-command{min-width:0}
+.terminal-command code{flex:1;min-width:0}
+dialog.tabbed-settings{width:min(540px,calc(100% - 24px));max-width:calc(100% - 24px);height:min(620px,calc(100vh - 24px));height:min(620px,calc(100dvh - 24px));max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);margin:auto;overflow:hidden}
+dialog.tabbed-settings .settings-content{height:100%;min-width:0;min-height:0;padding:clamp(10px,2vw,16px);gap:8px}
+.settings-heading{min-width:0}.settings-heading>div{min-width:0;overflow-wrap:anywhere}
+.settings-heading button{flex:none;min-width:36px;min-height:36px}
+.settings-tabs{grid-template-columns:repeat(auto-fit,minmax(min(82px,100%),1fr));gap:4px;min-width:0}
+.settings-tabs button{white-space:normal;overflow-wrap:anywhere;min-height:36px;font-size:12px;padding:6px 4px}
+.settings-tab-body{flex:1 1 auto;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;padding:2px 5px 8px 3px;scrollbar-gutter:stable}
+.settings-tab-panel input:not([type=checkbox]):not([type=radio]),.settings-tab-panel select,.glass-select{width:100%;min-width:0}
+.settings-switch{flex-wrap:wrap}
+.settings-switch input{flex:none}
+.settings-section>button{max-width:100%}
+.settings-tab-body article{min-width:0;overflow-wrap:anywhere}
+:focus-visible{scroll-margin-block:8px}
+@media(min-width:920px){
+ main{max-width:1120px}
+ .layout{grid-template-columns:minmax(270px,1fr) minmax(0,1.55fr);align-items:start}
+ .layout .permission-overview{grid-column:1;grid-row:1}
+ .layout .providers{grid-column:1;grid-row:2}
+ .layout .activity-panel{grid-column:2;grid-row:1 / span 2;align-self:stretch}
+ .terminal #events{max-height:clamp(180px,55vh,650px)}
+}
+@media(max-width:500px){
+ header .header-controls{flex:1 1 100%;justify-content:space-between}
+ .stats{gap:5px}
+ .stats article{padding:7px}
+ .stats h2{font-size:14px}
+}
+@media(max-width:340px){
+ .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .stats article:last-child{grid-column:1/-1}
+ .provider-status{flex:1 1 100%;padding-left:30px}
+ .access-options{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-height:400px){
+ dialog.tabbed-settings .settings-content{gap:5px;padding:8px}
+ .settings-heading h2{font-size:17px}
+ .settings-tabs button{min-height:30px;padding:4px}
+}
+@media(forced-colors:active){
+ button[aria-pressed=true],button[aria-selected=true]{outline:2px solid Highlight;outline-offset:-2px}
+}
+"""
+
+
 def open_dashboard(port, app=False):
     url=f'http://127.0.0.1:{port}/'
     if app:
@@ -1554,7 +1637,11 @@ def open_dashboard(port, app=False):
         for candidate in candidates:
             if candidate and os.path.isfile(candidate):
                 try:
-                    subprocess.Popen([candidate,'--app='+url,'--window-size=620,760'],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                    argv=[candidate,'--app='+url]
+                    # Windows browser fallback lets the window manager restore/clamp
+                    # geometry instead of forcing a potentially oversized fixed window.
+                    if os.name!='nt':argv.append('--window-size=620,760')
+                    subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                     return 'Chromium app window requested'
                 except OSError: continue
         print('Chromium app mode unavailable; opening default browser instead.',flush=True)
