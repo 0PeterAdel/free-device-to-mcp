@@ -82,7 +82,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.state.full_until,0)
         self.assertEqual(self.state.tokens['test']['exp'],exp)
         self.assertEqual(self.post(30),204)
-        self.assertLessEqual(self.state.deadline-time.monotonic(),1800)
+        self.assertLessEqual(self.state.deadline-time.monotonic(),1800.001) # Floating-point clock rounding
 
     def test_unlimited_state_is_json_null(self):
         self.state.deadline=float('inf')

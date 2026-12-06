@@ -2132,7 +2132,7 @@ dialog.tabbed-settings .settings-content{height:100%;min-width:0;min-height:0;pa
  .layout{grid-template-columns:minmax(270px,1fr) minmax(0,1.55fr);align-items:start}
  .layout .permission-overview{grid-column:1;grid-row:1}
  .layout .providers{grid-column:1;grid-row:2}
- .layout .activity-panel{grid-column:2;grid-row:1 / span 2;align-self:stretch}
+ .layout .activity-panel{grid-column:2;grid-row:1 / span 2;align-self:start}
  .terminal #events{max-height:clamp(180px,55vh,650px)}
 }
 @media(max-width:500px){
@@ -2141,6 +2141,7 @@ dialog.tabbed-settings .settings-content{height:100%;min-width:0;min-height:0;pa
  .stats article{padding:7px}
  .stats h2{font-size:14px}
 }
+@media(max-width:420px){.settings-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:340px){
  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
  .stats article:last-child{grid-column:1/-1}

@@ -147,6 +147,9 @@ internal sealed class DesktopWindow : Form
             var core = view.CoreWebView2;
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.IsWebMessageEnabled = false;
+            // Keep dashboard's explicit local approval dialogs visible.
+            core.Settings.AreDefaultScriptDialogsEnabled = true;
+            core.Settings.IsZoomControlEnabled = true;
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false;

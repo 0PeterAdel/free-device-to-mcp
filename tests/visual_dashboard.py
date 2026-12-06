@@ -24,7 +24,8 @@ def fixture():
         audit=deque([{'id':1,'time':m.stamp(),'provider':'chatgpt','kind':'execution','tool':'request_command',
             'status':'success','command':['fixture','C:/'+('VeryLongFolderName'*20)],
             'stdout':'Long unbroken output: '+('x'*700)+'\nCompleted synthetic task.','exit_code':0,'duration_ms':15}]),
-        completed=123,tokens={cid:{'exp':now+600,'client_id':cid} for cid in ids},jobs={},
+        completed=123,tokens={cid:{'exp':now+600,'client_id':cid} for cid in ids},
+        jobs={'a'*24:{'id':'a'*24,'status':'awaiting approval','expires':now+3600,'reason':'Synthetic pending command review','argv':['fixture.exe','C:/'+('LongFolderName'*28)],'cwd':'C:/fixture','workspace_id':'default','timeout_seconds':60,'created':m.stamp()}},
         ui_nonce='synthetic-only',resource='https://'+('very-long-fixture-host-'*2)+'demo.ngrok-free.dev/mcp',
         pair_used=False,local_pair='fixture-only',full_until=0,clients=clients,
         paired_providers=dict(zip(['chatgpt','claude','gemini'],ids)),workspace_owners={},workspaces={})
@@ -63,9 +64,17 @@ async def main():
                     print('CHECK',name,flush=True)
                     await page.goto(f'http://127.0.0.1:{server.server_port}/')
                     await page.wait_for_function("document.getElementById('auth').textContent==='Connected'")
+                    await page.locator('#approvals').wait_for(state='visible')
+                    await no_horizontal_overflow(page)
+                    for label in ('Approve this command','Reject'):
+                        button=page.get_by_role('button',name=label,exact=True)
+                        await button.scroll_into_view_if_needed()
+                        await contained(page,'#jobs button'+(':first-of-type' if label.startswith('Approve') else ':last-of-type'))
+                    await page.evaluate('window.scrollTo(0,0)')
+                    await page.screenshot(path=OUT/f'{name}-home.png',full_page=True)
                     await page.locator('#connect-more').click()
                     await no_horizontal_overflow(page)
-                    await page.screenshot(path=OUT/f'{name}-home.png',full_page=True)
+                    await page.screenshot(path=OUT/f'{name}-connect.png',full_page=True)
                     await page.locator('#session-settings').click()
                     dialog=page.locator('#session-editor')
                     await dialog.wait_for(state='visible')
