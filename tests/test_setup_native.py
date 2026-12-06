@@ -321,10 +321,11 @@ class SetupTests(unittest.TestCase):
         expected={
             'general':('theme','desktop-startup-slot','history-toggle'),
             'access':('full-choice','session-choice'),
-            'files':('scope-root','scope-grant','file-duration-pref','file-size-pref','save-device-limits','share-input','scope-list'),
+            'files':('scope-workspace','scope-title','scope-description','scope-grant','file-duration-pref','file-size-pref','save-device-limits','share-input','scope-list'),
             'screen':('screen-output','screen-region','screen-session','screen-consent-summary','screen-select','screen-decline','screen-grant','screen-revoke','screen-duration-pref','screen-size-pref','save-screen-limits'),
             'workspaces':('workspace-list',)
         }
+        self.assertNotIn('scope-root',page.nodes)
         for tab,controls in expected.items():
             button=page.nodes['tab-'+tab][0]
             panel=page.nodes['settings-'+tab][0]
