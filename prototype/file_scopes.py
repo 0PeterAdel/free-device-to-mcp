@@ -1,7 +1,7 @@
 """Locally granted, read-only project files (POSIX scopes / Windows full-file preview).
 
 Directory grants are volatile and bound to an OAuth client and logical workspace.
-POSIX rejects hidden entries, symlinks and absolute remote paths. Windows has an explicit broad local-file grant, not a containment boundary; linked/reparse paths are rejected. No writes or special devices. This is not a sandbox for general commands.
+Explicit full-file grants accept ordinary absolute paths on all supported OSes. Legacy POSIX folder grants retain their original containment and hidden-entry restrictions. Linked/reparse paths are rejected (except fixed macOS system aliases). No writes or special devices. This is not a sandbox for general commands.
 """
 import os
 import stat
@@ -13,6 +13,7 @@ import json
 import hashlib
 from pathlib import Path
 import re
+import sys
 
 MIB=1024*1024
 MAX_FILE_BYTES=100*MIB
@@ -90,11 +91,49 @@ def windows_path(path,directory):
     return resolved
 
 def _read_parts(grant,path):
-    return [path] if grant.get('windows_full') else _parts(path)
+    return [path] if grant.get('full_access') else _parts(path)
 
 def _regular(info,grant):
-    return stat.S_ISREG(info.st_mode) and (grant.get('windows_full') or info.st_nlink==1)
+    return stat.S_ISREG(info.st_mode) and (grant.get('full_access') or info.st_nlink==1)
 
+
+def _posix_full_parts(path):
+    if path=='.':path='/'
+    if not isinstance(path,str) or not path.startswith('/') or len(path)>2048 or any(ord(c)<32 for c in path):
+        raise ValueError('Use an absolute POSIX path')
+    parts=path.split('/')[1:]
+    if any(x in ('.','..') or len(x)>255 for x in parts):
+        raise ValueError('Traversal components unavailable')
+    parts=[p for p in parts if p]
+    # The fixed macOS aliases are checked before substituting the canonical
+    # paths. General symlink traversal remains disabled.
+    if sys.platform=='darwin' and parts and parts[0] in ('tmp','var','etc'):
+        alias='/'+parts[0]
+        if os.path.islink(alias) and os.readlink(alias) in ('private/'+parts[0],'/private/'+parts[0]):
+            parts=['private',*parts]
+    if parts and (parts[0]=='dev' or sys.platform.startswith('linux') and parts[0] in ('proc','sys')):
+        raise ValueError('Virtual system and device paths unavailable')
+    return parts
+
+def _posix_full_open(path,directory):
+    parts=_posix_full_parts(path)
+    if not parts and not directory:raise ValueError('Choose a regular file')
+    fd=os.open('/',_directory_flags())
+    try:
+        for i,component in enumerate(parts):
+            last=i==len(parts)-1
+            is_dir=directory or not last
+            before=os.stat(component,dir_fd=fd,follow_symlinks=False)
+            if not (stat.S_ISDIR(before.st_mode) if is_dir else stat.S_ISREG(before.st_mode)):
+                raise ValueError('Choose an ordinary directory or regular file, not a link or device')
+            child=os.open(component,_directory_flags() if is_dir else os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
+            os.close(fd);fd=child
+            info=os.fstat(fd)
+            if (info.st_dev,info.st_ino)!=(before.st_dev,before.st_ino) or not (stat.S_ISDIR(info.st_mode) if is_dir else stat.S_ISREG(info.st_mode)):
+                raise ValueError('Entry changed while opening')
+        return fd
+    except BaseException:
+        os.close(fd);raise
 
 class FileScopes:
     def __init__(self,clock=None):
@@ -114,23 +153,26 @@ class FileScopes:
         if type(max_bytes) is not int or not MIB<=max_bytes<=MAX_FILE_BYTES: raise ValueError('File limit must be 1–100 MiB')
         self._prune()
         if len(self.grants)>=MAX_SCOPES: raise ValueError('Scope limit reached')
-        windows_full=os.name=='nt'
-        if windows_full:
-            if path!='*':raise ValueError('Windows preview: explicitly select all local project files (*)')
+        full_access=path=='*'
+        windows_full=os.name=='nt' and full_access
+        if full_access:
             device=inode=None
+        elif os.name=='nt':
+            raise ValueError('Choose full local file access (*)')
         else:
             fd=_absolute_directory(path)
             try: info=os.fstat(fd)
             finally: os.close(fd)
             device,inode=info.st_dev,info.st_ino
         sid=secrets.token_hex(12)
-        self.grants[sid]={'id':sid,'principal':principal,'workspace_id':workspace,'path':path,'windows_full':windows_full,
+        self.grants[sid]={'id':sid,'principal':principal,'workspace_id':workspace,'path':path,'windows_full':windows_full,'full_access':full_access,
                           'device':device,'inode':inode,'max_bytes':max_bytes,'expires':min(deadline,float('inf') if minutes is None else self.clock()+60*minutes)}
         return sid
 
     def list(self,principal=None,local=False):
         self._prune()
-        return [{'id':g['id'],'workspace_id':g['workspace_id'],'root':'All local fixed disks' if g.get('windows_full') else g['path'] if local else g['path'].rsplit('/',1)[-1],
+        return [{'id':g['id'],'workspace_id':g['workspace_id'],'root':('All local fixed disks' if g.get('windows_full') else 'All readable filesystem paths') if g.get('full_access') else g['path'] if local else g['path'].rsplit('/',1)[-1],
+                 'full_access':bool(g.get('full_access')),
                  'windows_full':bool(g.get('windows_full')),
                  'max_bytes':g['max_bytes'],'remaining_seconds':None if g['expires']==float('inf') else max(0,int(g['expires']-self.clock()))}
                 for g in self.grants.values() if local or principal is not None and g['principal']==principal]
@@ -156,6 +198,7 @@ class FileScopes:
                 if not _regular(os.fstat(fd),g):raise ValueError('Not a regular file')
                 return fd
             except BaseException:os.close(fd);raise
+        if g.get('full_access'):return _posix_full_open(parts[0],directory)
         fd=_absolute_directory(g['path'])
         try:
             root=os.fstat(fd)
@@ -201,7 +244,26 @@ class FileScopes:
                     rows.append({'name':entry.name,'kind':kind,'size':info.st_size if kind=='file' else None,'readable_by_tool':kind=='file' and info.st_size<=g['max_bytes']})
             self._get(principal,workspace,sid)
             return {'path':path,'entries':rows,'truncated':next_offset is not None,'next_offset':next_offset}
-        if offset:raise ValueError('Pagination is currently available for Windows full-disk grants only')
+        if g.get('full_access'):
+            fd=self._open(g,[path],True)
+            try:
+                rows=[];next_offset=None
+                with os.scandir(fd) as entries:
+                    for i,entry in enumerate(entries):
+                        if i<offset:continue
+                        if i>=offset+MAX_ENTRIES:next_offset=i;break
+                        if any(ord(c)<32 for c in entry.name):continue
+                        if path in ('.','/') and (entry.name=='dev' or sys.platform.startswith('linux') and entry.name in ('proc','sys')):continue
+                        try:info=entry.stat(follow_symlinks=False)
+                        except OSError:continue
+                        if stat.S_ISDIR(info.st_mode):kind='directory'
+                        elif stat.S_ISREG(info.st_mode):kind='file'
+                        else:continue
+                        rows.append({'name':entry.name,'kind':kind,'size':info.st_size if kind=='file' else None,'readable_by_tool':kind=='file' and info.st_size<=g['max_bytes']})
+                self._get(principal,workspace,sid)
+                return {'path':path,'entries':rows,'truncated':next_offset is not None,'next_offset':next_offset}
+            finally:os.close(fd)
+        if offset:raise ValueError('Pagination is available for full-file grants only')
         fd=self._open(g,_parts(path),True)
         try:
             rows=[]; scanned=0; truncated=False
@@ -230,7 +292,7 @@ class FileScopes:
         with os.fdopen(fd,'rb') as handle:
             info=os.fstat(handle.fileno())
             if not _regular(info,g) or info.st_size>g['max_bytes']:
-                raise ValueError('Only bounded regular files without hard links are supported')
+                raise ValueError('Only bounded regular files allowed by the grant are supported')
             if info.st_size>INLINE_FILE_BYTES:
                 self._get(principal,workspace,sid)
                 return [{'type':'text','text':json.dumps({'path':path,'size':info.st_size,'chunked':True,'chunk_bytes':CHUNK_BYTES,'message':'Use read_workspace_file_chunk with offset 0, then next_offset and version. The provider must assemble binary chunks if supported.'})}]

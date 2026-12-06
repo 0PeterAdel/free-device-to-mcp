@@ -87,6 +87,10 @@ async def main():
                     for tab in TABS:
                         await page.locator('#tab-'+tab).click()
                         await page.locator('#settings-'+tab).wait_for(state='visible')
+                        if tab=='files':
+                            assert await page.locator('#scope-root').count()==0
+                            assert await page.locator('#scope-grant').inner_text()=='Allow full file access'
+                            assert await page.locator('#scope-title').inner_text()=='Full local file access'
                         await contained(page,'#session-editor')
                         await contained(page,'#cancel-session')
                         await page.screenshot(path=OUT/f'{name}-{tab}.png')

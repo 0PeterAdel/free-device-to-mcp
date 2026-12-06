@@ -115,3 +115,10 @@ class DashboardTests(unittest.TestCase):
         for id in ('settings-files','settings-screen','home-file-status','home-screen-status'):
             self.assertIn(id,markup.ids)
         self.assertIn('.layout>.permission-overview[hidden]{display:none!important}',self.get('/style.css'))
+
+    def test_full_file_settings_no_folder_field(self):
+        markup=Markup();markup.feed(self.get('/'))
+        self.assertNotIn('scope-root',markup.ids)
+        self.assertIn('scope-workspace',markup.ids)
+        self.assertIn('Allow full file access',self.get('/'))
+        self.assertIn("confirm:'Grant full file access'",self.get('/app.js'))
