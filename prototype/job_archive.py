@@ -1,4 +1,4 @@
-"""Opt-in POSIX job result archive. No credentials, command replay or remote writes.
+"""Opt-in private job result archive. No credentials, command replay or remote writes.
 
 The caller must obtain local consent and pass the verified OAuth client ID.
 Records are scoped to the exact resource and client. A private directory and
@@ -11,6 +11,10 @@ from pathlib import Path
 import re
 import stat
 import tempfile
+try:
+    from . import windows_private as wp
+except ImportError:
+    import windows_private as wp
 import time
 
 MAX_RECORDS=128
@@ -54,14 +58,22 @@ def _record_valid(record):
 class JobArchive:
     """Local-only opt-in archive, with bounded retention and no replay API."""
     def __init__(self,resource,root=None,clock=None):
-        if os.name!='posix':
-            raise ValueError('Private POSIX storage required; Windows archive is not supported')
-        import fcntl
+        if not wp.supported():raise ValueError('Private storage unavailable')
+        self.win=os.name=='nt'
         if not isinstance(resource,str) or not resource.startswith('https://') or not resource.endswith('/mcp'):
             raise ValueError('Exact HTTPS MCP resource required')
         self.clock=clock or time.time
         self.records={}
         self.lock=None
+        if self.win:
+            base=wp.directory(Path(root)) if root is not None else wp.default_root('job-history')
+            self.root=wp.directory(base/hashlib.sha256(resource.encode()).hexdigest())
+            self.resource=resource
+            self.lock=wp.Lease(self.root)
+            try:self._load()
+            except BaseException:self.close();raise
+            return
+        import fcntl
         base=Path(root) if root is not None else Path.home()/'.config/free-device-to-mcp/job-history'
         base.mkdir(mode=0o700,parents=True,exist_ok=True)
         if not _private(base.lstat(),stat.S_ISDIR):
@@ -82,7 +94,16 @@ class JobArchive:
 
     @classmethod
     def open_if_enabled(cls,resource,root=None,clock=None):
-        if os.name!='posix': return None
+        if not wp.supported():return None
+        if os.name=='nt':
+            base=Path(root) if root is not None else wp.default_root('job-history')
+            folder=base/hashlib.sha256(resource.encode()).hexdigest()
+            try:
+                wp.check(base,True);wp.check(folder,True)
+                marker=wp.read(folder/'.enabled','job-history:'+resource,16)
+            except FileNotFoundError:return None
+            if marker!=b'enabled\n':raise ValueError('Invalid local history preference')
+            return cls(resource,root,clock)
         base=Path(root) if root is not None else Path.home()/'.config/free-device-to-mcp/job-history'
         folder=base/hashlib.sha256(resource.encode()).hexdigest()
         try:
@@ -97,6 +118,8 @@ class JobArchive:
 
     def enable(self):
         self._check_open()
+        if self.win:
+            wp.write(self.root/'.enabled','job-history:'+self.resource,b'enabled\n',16,exclusive=True);return
         fd=os.open(self.root/'.enabled',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
         with os.fdopen(fd,'wb') as marker:
             marker.write(b'enabled\n');marker.flush();os.fsync(marker.fileno())
@@ -104,6 +127,7 @@ class JobArchive:
     def disable(self):
         self._check_open()
         # Disable retrieval first; deletion errors must be reported locally.
+        if self.win and (self.root/'.enabled').exists():wp.check(self.root/'.enabled')
         (self.root/'.enabled').unlink(missing_ok=True)
         self.purge()
 
@@ -118,12 +142,16 @@ class JobArchive:
     def __exit__(self,*_): self.close()
     def close(self):
         if self.lock is not None:
-            os.close(self.lock); self.lock=None
+            if self.win:self.lock.close()
+            else:os.close(self.lock)
+            self.lock=None
 
     def _check_open(self):
         if self.lock is None: raise ValueError('Archive is closed')
 
     def _cleanup_temps(self):
+        if self.win:
+            wp.cleanup(self.root);return
         # Only our own abandoned atomic-write files, while holding the archive lock.
         for path in self.root.glob('.job-*'):
             if not re.fullmatch(r'\.job-[A-Za-z0-9_-]+',path.name) or not _private(path.lstat(),stat.S_ISREG):
@@ -136,10 +164,12 @@ class JobArchive:
         if len(paths)>MAX_RECORDS: raise ValueError('Archive record limit exceeded')
         for path in paths:
             if not _id(path.stem): raise ValueError('Invalid archive record name')
-            fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-            with os.fdopen(fd,'rb') as handle:
-                if not _private(os.fstat(handle.fileno()),stat.S_ISREG): raise ValueError('Archive record must be owner-only')
-                raw=handle.read(MAX_RECORD_BYTES+1)
+            if self.win:raw=wp.read(path,'job-history:'+self.resource,MAX_RECORD_BYTES)
+            else:
+                fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+                with os.fdopen(fd,'rb') as handle:
+                    if not _private(os.fstat(handle.fileno()),stat.S_ISREG): raise ValueError('Archive record must be owner-only')
+                    raw=handle.read(MAX_RECORD_BYTES+1)
             if len(raw)>MAX_RECORD_BYTES: raise ValueError('Archive record too large')
             envelope=json.loads(raw)
             if not isinstance(envelope,dict) or set(envelope)!={'resource','record'} or envelope['resource']!=self.resource:
@@ -160,6 +190,8 @@ class JobArchive:
         self._check_open()
         raw=json.dumps({'resource':self.resource,'record':record},ensure_ascii=False,separators=(',',':')).encode('utf-8')
         if len(raw)>MAX_RECORD_BYTES: raise ValueError('Archive record too large')
+        if self.win:
+            wp.write(self.root/(record['id']+'.json'),'job-history:'+self.resource,raw,MAX_RECORD_BYTES);return
         fd,tmp=tempfile.mkstemp(prefix='.job-',dir=self.root)
         try:
             with os.fdopen(fd,'wb') as handle:
@@ -169,7 +201,9 @@ class JobArchive:
             if os.path.exists(tmp): os.unlink(tmp)
 
     def _delete(self,jid):
-        (self.root/(jid+'.json')).unlink(missing_ok=True)
+        target=self.root/(jid+'.json')
+        if self.win and (target.exists() or target.is_symlink()):wp.check(target)
+        target.unlink(missing_ok=True)
         self.records.pop(jid,None)
 
     def prune(self):
