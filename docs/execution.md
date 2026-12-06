@@ -45,13 +45,13 @@ The 30-second live test passed on Linux; the provider's reported Session termina
 
 ## Optional private job history
 
-On supported POSIX systems, the owner can opt in to an owner-only local archive. It stores up to 128 results for seven days (not encrypted). Output may contain sensitive information. Disable and purge from the local dashboard if you no longer need it.
+On supported POSIX systems and Windows with the optional pywin32 backend, the owner can opt in to an owner-only local archive. It stores up to 128 results for seven days. POSIX output is not encrypted; Windows output is encrypted using current-user DPAPI. Output may contain sensitive information. Disable and purge from the local dashboard if you no longer need it.
 
 | Tool | Purpose |
 | --- | --- |
 | list_saved_jobs | Find retained results for the authenticated client by request ID, historical workspace or offset |
 | read_saved_job | Read retained output by exact job ID with character-based pagination |
 
-The archive keeps partial-output checkpoints every five seconds while a job runs. After abrupt process exit, the last saved active record becomes interrupted, with incomplete output; no job is automatically replayed. Failed archive writes block new submissions until the storage problem is resolved. Only the same authorized OAuth client can retrieve its records. Windows native private storage is pending (#60).
+The archive keeps partial-output checkpoints every five seconds while a job runs. After abrupt process exit, the last saved active record becomes interrupted, with incomplete output; no job is automatically replayed. Failed archive writes block new submissions until the storage problem is resolved. Only the same authorized OAuth client can retrieve its records. Windows native persistence is an experimental implementation; live Windows reboot and provider validation remain tracked in #59/#60.
 
 The integrated CI suite includes real local lost-response recovery, keyed deduplication, separate-process archive recovery, and bounded storage tests. Actual provider reconnect, OS reboot, long-running tasks and cancellation remain release gates (#59).
