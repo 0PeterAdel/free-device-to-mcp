@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Synthetic browser screenshots (CI artifacts)
+visual-results/
+
+package/
+release-assets/
