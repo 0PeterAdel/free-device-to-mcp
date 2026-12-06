@@ -14,7 +14,60 @@ import threading
 from prototype.free_device_to_mcp import public_origin
 
 ROOT = Path(__file__).resolve().parent
-CONFIG = Path.home() / ".config" / "free-device-to-mcp" / "launcher.json"
+
+
+def config_path(platform=None, environ=None, home=None):
+    """Keep Linux/macOS state under ~/.config and use %APPDATA% on Windows.
+
+    A previous Windows preview stored launcher.json under ~/.config. Keep using
+    that legacy file when it is the only one present; otherwise use the native
+    per-user application data directory.
+    """
+    platform = os.name if platform is None else platform
+    environ = os.environ if environ is None else environ
+    home = Path.home() if home is None else Path(home)
+    legacy = home / ".config" / "free-device-to-mcp" / "launcher.json"
+    if platform != "nt":
+        return legacy
+    appdata = environ.get("APPDATA")
+    if not appdata:
+        return legacy
+    native = Path(appdata) / "free-device-to-mcp" / "launcher.json"
+    return legacy if legacy.exists() and not native.exists() else native
+
+
+def ngrok_binary(platform=None, environ=None, home=None, which=None):
+    """Find ngrok on PATH plus common Windows install locations."""
+    platform = os.name if platform is None else platform
+    environ = os.environ if environ is None else environ
+    home = Path.home() if home is None else Path(home)
+    which = shutil.which if which is None else which
+    found = which("ngrok")
+    if found:
+        return found
+    if platform == "nt":
+        roots = [home / "ngrok", home / "scoop" / "shims",
+                 home / "AppData" / "Local" / "ngrok"]
+        for key in ("LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"):
+            value = environ.get(key)
+            if value:
+                roots.append(Path(value) / "ngrok")
+        chocolatey = environ.get("ChocolateyInstall")
+        if chocolatey:
+            roots.append(Path(chocolatey) / "bin")
+        system_drive = environ.get("SystemDrive")
+        if system_drive:
+            roots.append(Path(system_drive + "\\") / "ngrok")
+        candidates = [root / "ngrok.exe" for root in roots]
+    else:
+        candidates = [home / ".local" / "bin" / "ngrok"]
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+CONFIG = config_path()
 PORT = 8769
 DASHBOARD = 8770
 
@@ -30,9 +83,62 @@ def ngrok_origin(value):
     return origin
 
 
-def read_tunnels():
+NGROK_API_HOST = "127.0.0.1"
+NGROK_API_PORT = 4040
+NGROK_API_TIMEOUT = 2
+NGROK_CONNECT_ATTEMPTS = 2
+
+
+def windows_initial_connect_timeout(exc):
+    """True for the Windows initial connect failure seen on an unused port."""
+    return isinstance(exc, TimeoutError) or getattr(exc, "winerror", None) in (10060, 10061)
+
+
+def connect_tunnels_api(platform=None, connection_factory=None):
+    """Connect to an existing ngrok agent, or return None when none is listening.
+
+    Only a refused connection (or a persistent Windows initial-connect timeout,
+    where no TCP handshake completes) proves that no local agent accepted the
+    connection. Once connected, an inspection failure belongs to that agent and
+    must never make the launcher start a second tunnel.
+    """
+    platform = os.name if platform is None else platform
+    factory = http.client.HTTPConnection if connection_factory is None else connection_factory
+    for attempt in range(NGROK_CONNECT_ATTEMPTS):
+        conn = factory(NGROK_API_HOST, NGROK_API_PORT, timeout=NGROK_API_TIMEOUT)
+        try:
+            conn.connect()
+            return conn
+        except ConnectionRefusedError:
+            conn.close()
+            return None
+        except OSError as exc:
+            conn.close()
+            # Windows can report an initial connect timeout instead of a refusal
+            # for an unused loopback port. Retry once; a running agent completes
+            # the TCP handshake, so a persistent connect timeout means no agent.
+            if platform == "nt" and windows_initial_connect_timeout(exc):
+                if attempt + 1 < NGROK_CONNECT_ATTEMPTS:
+                    continue
+                return None
+            raise RuntimeError(
+                "The local ngrok inspection API is unreachable. Stop or check the "
+                "existing agent, then retry; it was not started or changed by this launcher."
+            ) from exc
+        except http.client.HTTPException as exc:
+            conn.close()
+            raise RuntimeError(
+                "The local ngrok inspection API is unreachable. Stop or check the "
+                "existing agent, then retry; it was not started or changed by this launcher."
+            ) from exc
+    return None
+
+
+def read_tunnels(platform=None, connection_factory=None):
     """Read the local ngrok v3 inspection API; never follow redirects or proxies."""
-    conn = http.client.HTTPConnection("127.0.0.1", 4040, timeout=2)
+    conn = connect_tunnels_api(platform, connection_factory)
+    if conn is None:
+        return None
     try:
         conn.request("GET", "/api/tunnels")
         response = conn.getresponse()
@@ -41,12 +147,19 @@ def read_tunnels():
         payload = response.read(1048577)
         if len(payload) > 1048576:
             raise RuntimeError("Unexpectedly large ngrok API response.")
-        tunnels = json.loads(payload)["tunnels"]
+        try:
+            tunnels = json.loads(payload)["tunnels"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError("Existing local ngrok API returned invalid tunnel data.") from exc
         if not isinstance(tunnels, list):
             raise RuntimeError("Invalid ngrok tunnel list.")
         return tunnels
-    except ConnectionRefusedError:
-        return None
+    except (OSError, http.client.HTTPException) as exc:
+        raise RuntimeError(
+            "The local ngrok inspection API accepted a connection but did not return "
+            "tunnel data. Stop or restart the existing agent, then retry; this launcher "
+            "will not start a second tunnel."
+        ) from exc
     finally:
         conn.close()
 
@@ -170,7 +283,7 @@ def main():
                 raise RuntimeError("Existing ngrok agent does not forward that hostname to 127.0.0.1:8769. Check your existing tunnel; it will not be stopped or changed.")
             print("Reusing existing ngrok tunnel:", origin, flush=True)
         else:
-            binary = shutil.which("ngrok") or (str(Path.home()/".local/bin/ngrok") if (Path.home()/".local/bin/ngrok").is_file() else None)
+            binary = ngrok_binary()
             if not binary:
                 raise RuntimeError("Install and authenticate ngrok first using its official setup instructions.")
             tunnel = subprocess.Popen([binary, "http", "http://127.0.0.1:8769", "--url="+origin, "--inspect=false", "--log=stdout"], stdin=subprocess.DEVNULL)
