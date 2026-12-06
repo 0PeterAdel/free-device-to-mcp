@@ -9,7 +9,7 @@ import hashlib
 from prototype.file_scopes import FileScopes, supported, MAX_FILE_BYTES, CHUNK_BYTES
 
 
-@unittest.skipUnless(supported(),'POSIX descriptor-based file scopes')
+@unittest.skipUnless(os.name=='posix' and supported(),'POSIX descriptor-based file scopes')
 class ScopeTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()

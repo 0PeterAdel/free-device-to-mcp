@@ -21,5 +21,15 @@ try {
     }
     & $python -c 'import sys; from prototype.windows_private import available; sys.exit(0 if available() else 1)'
     if ($LASTEXITCODE -ne 0) { throw 'Private storage is unavailable.' }
+    & $python -c 'import PIL'
+    if ($LASTEXITCODE -ne 0) {
+        $answer = Read-Host 'Install Pillow for local screen capture from PyPI? [y/N]'
+        if ($answer -match '^(y|yes) Existing accounts and saved Full Access are preserved; first-time pairing still requires local consent.'
+} finally { Pop-Location }
+) {
+            & $python -m pip --isolated install --user --only-binary=:all: --index-url https://pypi.org/simple Pillow
+            if ($LASTEXITCODE -ne 0) { throw 'Screen capture dependency installation failed.' }
+        }
+    }
     Write-Host 'Private storage is ready. Existing accounts and saved Full Access are preserved; first-time pairing still requires local consent.'
 } finally { Pop-Location }
