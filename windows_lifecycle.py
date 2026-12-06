@@ -10,13 +10,15 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
+import tempfile
 import subprocess
 import sys
 import stable_update as u
 
 ROOT=Path(__file__).resolve().parent
-RUN_KEY=r"Software\Microsoft\Windows\CurrentVersion\Run"
-RUN_NAME="FreeMCP.Desktop"
+STARTUP_NAME="FreeMCP Desktop.lnk"
+PYWIN32_REQUIREMENT="pywin32==312"
 
 def startup_command(exe,python,root):
     paths=[Path(p) for p in (exe,python,root)]
@@ -25,34 +27,61 @@ def startup_command(exe,python,root):
     exe,python,root=paths
     if not re.fullmatch(r"FreeMCP\.Desktop(?:-win-(?:x64|x86|arm64))?\.exe",exe.name,re.I) or not exe.is_file() or not python.is_file() or not (root/"start.py").is_file():
         raise u.UpdateError("Native startup executable is unavailable.")
-    # Run values are limited to 260 characters. Quote the executable even
-    # when its path has no spaces; never invoke cmd or a shell.
-    command=subprocess.list2cmdline([str(exe),str(python),str(root),"--sign-in"])
-    if len(command)>260:raise u.UpdateError("Install path is too long for Windows sign-in startup.")
-    return command
+    return str(exe),subprocess.list2cmdline([str(python),str(root),"--sign-in"]),str(root)
+
+def _same_path(a,b):
+    return os.path.normcase(os.path.abspath(a))==os.path.normcase(os.path.abspath(b))
+
+def _check_shortcut(path,shell,expected):
+    info=path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or getattr(info,"st_file_attributes",0)&0x400:
+        raise u.UpdateError("Unexpected startup shortcut object.")
+    link=shell.CreateShortcut(str(path))
+    if not (_same_path(link.TargetPath,expected[0]) and link.Arguments==expected[1] and _same_path(link.WorkingDirectory,expected[2])):
+        raise u.UpdateError("An existing startup shortcut belongs to another installation; it was not changed.")
+
+def startup_shortcut(folder,shell,expected,action):
+    """Manage only the exact shortcut created for this installation."""
+    folder=Path(folder)
+    path=folder/STARTUP_NAME
+    present=path.exists() or path.is_symlink()
+    if present:_check_shortcut(path,shell,expected)
+    if action=="enable" and not present:
+        # Stage outside the final name; Windows rename fails if the destination
+        # appeared concurrently. The Startup folder is current-user only in scope.
+        with tempfile.TemporaryDirectory(prefix="freemcp-startup-",dir=folder.parent) as temp:
+            staged=Path(temp)/STARTUP_NAME
+            link=shell.CreateShortcut(str(staged))
+            link.TargetPath,link.Arguments,link.WorkingDirectory=expected
+            link.Description="FreeMCP local desktop at Windows sign-in"
+            link.Save()
+            _check_shortcut(staged,shell,expected)
+            os.rename(staged,path)
+    elif action=="disable" and present:path.unlink()
+    return {"enabled":action=="enable" or (action=="status" and present)}
 
 def startup(exe,action):
-    import winreg
-    command=startup_command(exe,sys.executable,ROOT)
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,RUN_KEY,0,winreg.KEY_QUERY_VALUE) as key:
-            try:value,kind=winreg.QueryValueEx(key,RUN_NAME)
-            except FileNotFoundError:value,kind=None,None
-    except FileNotFoundError:value,kind=None,None
-    if value is not None and (kind!=winreg.REG_SZ or value!=command):
-        raise u.UpdateError("An existing startup entry belongs to another installation; it was not changed.")
+    from win32com.shell import shell as win_shell,shellcon
+    import win32com.client
+    expected=startup_command(exe,sys.executable,ROOT)
     if action=="enable":
-        # Only register a configured installation; never infer access consent.
         import start
-        if not start.load_config().get("origin"):raise u.UpdateError("Start and configure FreeMCP before enabling sign-in startup.")
-        start.ngrok_origin(start.load_config()["origin"])
-        if value is None:
-            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER,RUN_KEY,0,winreg.KEY_SET_VALUE) as key:
-                winreg.SetValueEx(key,RUN_NAME,0,winreg.REG_SZ,command)
-    elif action=="disable" and value is not None:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,RUN_KEY,0,winreg.KEY_SET_VALUE) as key:
-            winreg.DeleteValue(key,RUN_NAME)
-    return {"enabled":action=="enable" or (action=="status" and value is not None)}
+        origin=start.load_config().get("origin")
+        if not origin:raise u.UpdateError("Start and configure FreeMCP before enabling sign-in startup.")
+        start.ngrok_origin(origin)
+    folder=Path(win_shell.SHGetFolderPath(0,shellcon.CSIDL_STARTUP,None,0))
+    return startup_shortcut(folder,win32com.client.Dispatch("WScript.Shell"),expected,action)
+
+def install_storage():
+    from prototype.windows_private import available
+    if available():return {"available":True}
+    args=[sys.executable,"-m","pip","--isolated","install","--only-binary=:all:","--index-url","https://pypi.org/simple",PYWIN32_REQUIREMENT]
+    if sys.prefix==sys.base_prefix:args.insert(5,"--user")
+    result=u._run(args,ROOT,180)
+    if result.returncode:raise u.UpdateError("Private storage dependency installation failed.")
+    probe=u._run([sys.executable,"-c","from prototype.windows_private import available; raise SystemExit(0 if available() else 1)"],ROOT,15)
+    if probe.returncode:raise u.UpdateError("Private storage remains unavailable.")
+    return {"available":True}
 
 def ports_idle():
     for port in (8769,8770):
@@ -92,6 +121,9 @@ def apply(root,current,target):
         moved=True
         if u.checkout(root)!=target:raise u.UpdateError("Updated checkout changed.")
         u.validate_source(root)
+        helper=Path(root)/"windows_lifecycle.py"
+        try:compile(helper.read_bytes(),str(helper),"exec")
+        except (OSError,SyntaxError) as exc:raise u.UpdateError("Windows lifecycle helper failed validation.") from exc
         return {"status":"updated"}
     except u.UpdateError as exc:
         if moved:rollback(root,current,target)
@@ -99,7 +131,7 @@ def apply(root,current,target):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("action",choices=["check","prepare","apply","rollback","verify","reserve","release","startup-status","startup-enable","startup-disable","storage"])
+    p.add_argument("action",choices=["check","prepare","apply","rollback","verify","reserve","release","startup-status","startup-enable","startup-disable","storage","install-storage"])
     p.add_argument("values",nargs="*")
     a=p.parse_args()
     try:
@@ -113,9 +145,10 @@ def main():
         elif a.action=="storage" and not a.values:
             from prototype.windows_private import available
             r={"available":available()}
+        elif a.action=="install-storage" and not a.values:r=install_storage()
         else:raise u.UpdateError("Invalid local desktop action.")
         print(json.dumps(r));return 0
-    except (u.UpdateError,OSError,ValueError,KeyError) as exc:
+    except (u.UpdateError,OSError,ValueError,KeyError,ImportError) as exc:
         print(json.dumps({"error":str(exc)[:300]}));return 1
 
 if __name__=="__main__":raise SystemExit(main())

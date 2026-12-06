@@ -93,6 +93,8 @@ internal sealed class DesktopWindow : Form
     private readonly CheckBox startup = new() { Text = "Start at sign-in", AutoSize = true, Enabled = false };
     private readonly Label updateStatus = new() { Text = "Updates: not checked", AutoSize = true };
     private readonly Label storageStatus = new() { Text = "Checking private storage…", AutoSize = true };
+    private readonly Button setupStorage = new() { Text = "Install private storage (pywin32)", AutoSize = true, Enabled = false };
+    private bool storageKnown,storageAvailable,storageBusy;
     private string? updateCurrent,updateTarget;
     private DateTime lastUpdateCheck=DateTime.MinValue;
     private bool updating, startupBusy, startupKnown, startupEnabled;
@@ -136,7 +138,7 @@ internal sealed class DesktopWindow : Form
             else if (initialMinutes==60) duration.SelectedIndex=1;
             else { duration.Items.Add(initialMinutes.Value+" minutes"); duration.SelectedIndex=3; }
         }
-        controls.Controls.AddRange([start, stop, refresh, updates, installUpdate, startup, duration, updateStatus, storageStatus]);
+        controls.Controls.AddRange([start, stop, refresh, updates, installUpdate, startup, duration, updateStatus, storageStatus, setupStorage]);
         layout.SizeChanged += (_, _) => status.MaximumSize=new Size(Math.Max(100,layout.ClientSize.Width-24),0);
         var surface = new Panel { Dock = DockStyle.Fill };
         surface.Controls.Add(view);
@@ -157,6 +159,7 @@ internal sealed class DesktopWindow : Form
         updates.Click += async (_, _) => { updateRequested=true; await CheckUpdatesAsync(); };
         installUpdate.Click += async (_, _) => await ApplyUpdateAsync();
         startup.Click += async (_, _) => await ToggleStartupAsync();
+        setupStorage.Click += async (_, _) => await SetupStorageAsync();
         poll.Tick += async (_, _) => { await PollAsync(); bool online=child is not null && !child.HasExited;
             if (previousOnline!=online) { previousOnline=online; updateRequested=true; }
             if (updateRequested || DateTime.UtcNow-lastUpdateCheck>=TimeSpan.FromDays(7)) await CheckUpdatesAsync(); };
@@ -363,14 +366,16 @@ internal sealed class DesktopWindow : Form
 
     private void UpdateButtons()
     {
-        start.Enabled = ready && !busy && !closing && !updating && child is null;
+        start.Enabled = ready && !busy && !closing && !updating && !storageBusy && child is null;
         stop.Enabled = !busy && !closing && !updating && child is not null;
         refresh.Enabled = ready && !busy && !closing && !updating && child is not null;
         origin.Enabled = !busy && !closing && !updating && child is null;
         duration.Enabled = origin.Enabled;
         updates.Enabled = !checkingUpdates && !closing && !updating;
-        installUpdate.Enabled = updates.Enabled && !busy && updateCurrent is not null && updateTarget is not null;
-        startup.Enabled = startupKnown && !startupBusy && !closing && !updating;
+        installUpdate.Enabled = updates.Enabled && !busy && !storageBusy && updateCurrent is not null && updateTarget is not null;
+        startup.Enabled = startupKnown && !startupBusy && !closing && !updating && !storageBusy;
+        setupStorage.Enabled=storageKnown && !storageAvailable && !storageBusy && !busy && !updating && !closing && child is null;
+        setupStorage.Visible=!storageAvailable;
     }
 
     private async Task<bool> StopAsync()
@@ -428,15 +433,26 @@ internal sealed class DesktopWindow : Form
     private async Task RefreshStorageAsync()
     {
         try { var state=await LifecycleAsync("storage");
-            storageStatus.Text=state.GetProperty("available").GetBoolean()?"Private account storage ready":"Private storage unavailable · run windows/setup.ps1";
-        } catch { storageStatus.Text="Private storage status unavailable"; }
+            storageAvailable=state.GetProperty("available").GetBoolean();storageKnown=true;
+            storageStatus.Text=storageAvailable?"Private account storage ready":"Install pywin32 once to remember accounts and Full Access (stop bridge first).";
+        } catch { storageKnown=false; storageStatus.Text="Private storage status unavailable"; }
+        finally { UpdateButtons(); }
+    }
+
+    private async Task SetupStorageAsync()
+    {
+        if (storageBusy || child is not null || busy || updating || closing) return;
+        storageBusy=true;UpdateButtons();storageStatus.Text="Installing private storage from PyPI…";
+        try { await LifecycleAsync("install-storage"); }
+        catch (Exception ex) { MessageBox.Show(this,ex.Message,"FreeMCP private storage"); }
+        finally { storageBusy=false; await RefreshStorageAsync(); await RefreshStartupAsync(); }
     }
 
     private async Task RefreshStartupAsync()
     {
         startupBusy=true; UpdateButtons();
         try { var state=await LifecycleAsync("startup-status",Environment.ProcessPath!);
-            startupEnabled=state.GetProperty("enabled").GetBoolean(); startup.Checked=startupEnabled; startupKnown=true;
+            startupEnabled=state.GetProperty("enabled").GetBoolean(); startup.Checked=startupEnabled; startupKnown=true; startup.Text="Start at sign-in";
         } catch { startupKnown=false; startup.Checked=false; startup.Text="Startup unavailable"; }
         finally { startupBusy=false; UpdateButtons(); }
     }
@@ -482,7 +498,7 @@ internal sealed class DesktopWindow : Form
 
     private async Task ApplyUpdateAsync()
     {
-        if (updating || checkingUpdates || busy || closing || updateCurrent is null || updateTarget is null) return;
+        if (updating || checkingUpdates || busy || closing || storageBusy || updateCurrent is null || updateTarget is null) return;
         string current=updateCurrent,target=updateTarget;
         bool online=child is not null && !child.HasExited;
         string owner=Guid.NewGuid().ToString("N");
@@ -531,7 +547,7 @@ internal sealed class DesktopWindow : Form
     {
         if (allowClose) return;
         e.Cancel = true;
-        if (closing || busy || checkingUpdates || updating || startupBusy) return;
+        if (closing || busy || checkingUpdates || updating || startupBusy || storageBusy) return;
         closing = true; UpdateButtons();
         if (!await StopAsync()) { closing = false; UpdateButtons(); return; }
         poll.Stop(); http.Dispose(); allowClose = true;

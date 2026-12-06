@@ -16,7 +16,7 @@ try {
         Write-Host 'FreeMCP uses pywin32 for current-user DPAPI encryption and private ACLs.'
         $answer = Read-Host 'Install pywin32 into this Python environment from PyPI? [y/N]'
         if ($answer -notmatch '^(y|yes)$') { throw 'Private storage setup declined. Portable temporary sessions remain available.' }
-        & $python -m pip install --user --index-url https://pypi.org/simple pywin32
+        & $python (Join-Path $root "windows_lifecycle.py") install-storage
         if ($LASTEXITCODE -ne 0) { throw 'Private storage dependency installation failed.' }
     }
     & $python -c 'import sys; from prototype.windows_private import available; sys.exit(0 if available() else 1)'
