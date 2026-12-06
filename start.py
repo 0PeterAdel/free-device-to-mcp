@@ -102,6 +102,11 @@ def duration_arguments(minutes):
     return ["--minutes", str(minutes)]
 
 
+def screen_helper_arguments(enabled):
+    """Explicit owner opt-in; fixed helper, never a remote command."""
+    return [sys.executable,str(ROOT/'portable_screen.py')] if enabled else None
+
+
 def main():
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         raise SystemExit("Run as a regular user, not root.")
@@ -115,8 +120,9 @@ def main():
     duration.add_argument("--minutes", type=int, help="Initial session duration, 1–1440 minutes")
     duration.add_argument("--no-expiration", action="store_true", help="Keep bridge running until stopped; save preference")
     parser.add_argument("--no-app", action="store_true", help="Do not open dashboard window")
+    parser.add_argument("--screen-helper", action="store_true", help="Start the optional local display helper with this launcher; does not authorize screenshots")
     args = parser.parse_args()
-    tunnel = bridge = None
+    tunnel = bridge = screen = None
     try:
         cfg = load_config()
         minutes = None if args.no_expiration else args.minutes if args.minutes is not None else cfg.get("minutes", 60)
@@ -155,7 +161,16 @@ def main():
             argv.append("--app")
         print("Launching bridge:", origin+"/mcp", flush=True)
         bridge = subprocess.Popen(argv, cwd=ROOT)
+        helper_argv=screen_helper_arguments(args.screen_helper)
+        if helper_argv:
+            # Same terminal; no new application window. Do not restart a failed
+            # helper or infer a screenshot grant from starting the process.
+            try:screen=subprocess.Popen(helper_argv,cwd=ROOT,stdin=subprocess.DEVNULL)
+            except OSError:print('Optional screen helper unavailable; bridge remains running.',file=sys.stderr)
         while bridge.poll() is None:
+            if screen is not None and screen.poll() is not None:
+                print('Optional screen helper stopped; screen grants expire. Bridge remains running.',flush=True)
+                screen=None
             if tunnel is not None and tunnel.poll() is not None:
                 raise RuntimeError("Owned tunnel stopped; shutting down bridge.")
             time.sleep(.5)
@@ -166,6 +181,7 @@ def main():
         print("Launch failed:", exc, file=sys.stderr)
         return 1
     finally:
+        stop_owned(screen)
         stop_owned(bridge)
         stop_owned(tunnel)
 

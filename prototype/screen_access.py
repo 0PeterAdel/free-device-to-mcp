@@ -15,6 +15,7 @@ MAX_SCREEN_BYTES=10*MIB
 DEFAULT_SCREEN_BYTES=5*MIB
 MAX_SCREEN_MINUTES=1440
 MAX_CAPTURES=6
+SESSION_CAPTURES=60
 MIN_INTERVAL=10
 HELPER_TTL=8
 REQUEST_TTL=30
@@ -34,6 +35,7 @@ class ScreenAccess:
         self.helper_until=0
         self.helper_backend=None
         self.helper_id=None
+        self.consent_epoch=0
 
     def _expire(self):
         now=self.clock()
@@ -42,7 +44,7 @@ class ScreenAccess:
         elif self.job and now>=self.job['expires']:
             self.job=None
 
-    def allow(self,principal,workspace,minutes,deadline,max_bytes=DEFAULT_SCREEN_BYTES,output=None,region=False):
+    def allow(self,principal,workspace,minutes,deadline,max_bytes=DEFAULT_SCREEN_BYTES,output=None,region=False,session=False):
         if not isinstance(principal,str) or not principal or not isinstance(workspace,str) or not workspace:
             raise ValueError('Paired client and workspace required')
         if minutes is not None and (type(minutes) is not int or not 1<=minutes<=MAX_SCREEN_MINUTES):
@@ -51,6 +53,8 @@ class ScreenAccess:
         if output is not None and (not isinstance(output,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}',output)): raise ValueError('Invalid display name')
         if type(region) is not bool or region and output is not None:
             raise ValueError('Choose a local region picker or a display, not both')
+        if type(session) is not bool or session and (region or minutes is not None):
+            raise ValueError('Session mode is for non-interactive display grants only')
         self._expire()
         if self.clock()>=self.helper_until:
             raise ValueError('Start a supported local screen helper first')
@@ -58,11 +62,24 @@ class ScreenAccess:
         if region and not caps['region'] or output is not None and not caps['named_output']:
             raise ValueError('This screen helper does not support the requested scope')
         self.grant={'id':secrets.token_hex(12),'principal':principal,'workspace_id':workspace,
-                    'expires':min(deadline,float('inf') if minutes is None else self.clock()+minutes*60),'count':0,'last':None,'max_bytes':max_bytes,'output':output,'region':region,'backend':self.helper_backend,'helper_id':self.helper_id}
+                    'expires':min(deadline,float('inf') if minutes is None else self.clock()+minutes*60),'count':0,'limit':SESSION_CAPTURES if session else MAX_CAPTURES,'session':session,'last':None,'max_bytes':max_bytes,'output':output,'region':region,'backend':self.helper_backend,'helper_id':self.helper_id}
         self.job=None
+        self.consent_epoch+=1
+
+    def pairing_offer(self):
+        """Snapshot exact active helper at authorization-page creation; never replace a grant."""
+        self._expire()
+        if self.grant or self.clock()>=self.helper_until or not self.helper_id:return None
+        return {'helper_id':self.helper_id,'backend':self.helper_backend,
+                'scope':BACKENDS[self.helper_backend]['scope'],'epoch':self.consent_epoch}
+
+    def accept_pairing_offer(self,offer,principal,workspace,deadline):
+        if not isinstance(offer,dict) or self.pairing_offer()!=offer:return False
+        self.allow(principal,workspace,None,deadline,session=True)
+        return True
 
     def revoke(self):
-        self.grant=None;self.job=None
+        self.grant=None;self.job=None;self.consent_epoch+=1
 
     def state(self,principal=None,local=False):
         self._expire()
@@ -75,7 +92,7 @@ class ScreenAccess:
         if g and (local or principal is not None and principal==g['principal']):
             result['grant']={'workspace_id':g['workspace_id'],'remaining_seconds':None if g['expires']==float('inf') else max(0,int(g['expires']-now)),
                              'max_bytes':g['max_bytes'],'output':g['output'],'region':g['region'],'backend':g['backend'],
-                             'remaining_captures':MAX_CAPTURES-g['count']}
+                             'remaining_captures':g['limit']-g['count'],'session':g['session']}
             if self.job:
                 result['job']={k:self.job[k] for k in ('id','status','reason')}
         return result
@@ -90,7 +107,7 @@ class ScreenAccess:
             raise ValueError('Provide a short screenshot reason')
         if self.job and self.job['status'] in ('awaiting selection','queued','capturing'):
             raise ValueError('A screenshot is already pending; poll its ID')
-        if g['count']>=MAX_CAPTURES: raise ValueError('Screen grant capture limit reached')
+        if g['count']>=g['limit']: raise ValueError('Screen grant capture limit reached')
         if g['last'] is not None and now-g['last']<MIN_INTERVAL: raise ValueError('Screen request rate limited')
         g['count']+=1;g['last']=now
         status='awaiting selection' if g['region'] else 'queued'
