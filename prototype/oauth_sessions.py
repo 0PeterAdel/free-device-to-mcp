@@ -6,6 +6,10 @@ from pathlib import Path
 import re
 import stat
 import tempfile
+try:
+    from . import windows_private as wp
+except ImportError:
+    import windows_private as wp
 import time
 
 LIFETIME=30*86400
@@ -27,26 +31,44 @@ def valid_record(cid,r):
 
 class OAuthSessions:
     def __init__(self,origin,root=None):
-        if os.name!='posix':raise ValueError('Private POSIX storage required')
+        if not wp.supported():raise ValueError('Private storage unavailable')
+        self.win=os.name=='nt';self.lease=None
         self.origin=origin
-        root=Path(root) if root is not None else Path.home()/'.config/free-device-to-mcp/oauth-sessions'
-        root.mkdir(mode=0o700,parents=True,exist_ok=True)
-        info=root.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)&0o077:
-            raise ValueError('OAuth session directory must be owner-only')
+        if self.win:
+            root=wp.directory(Path(root)) if root is not None else wp.default_root('oauth-sessions')
+        else:
+            root=Path(root) if root is not None else Path.home()/'.config/free-device-to-mcp/oauth-sessions'
+            root.mkdir(mode=0o700,parents=True,exist_ok=True)
+            info=root.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)&0o077:
+                raise ValueError('OAuth session directory must be owner-only')
         self.path=root/(hashlib.sha256(origin.encode()).hexdigest()+'.json')
         self.records={}
         self.startup_access=None
-        try:fd=os.open(self.path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-        except FileNotFoundError:return
-        with os.fdopen(fd,'rb') as f:
-            info=os.fstat(f.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)&0o077:
-                raise ValueError('OAuth session file must be owner-only')
-            raw=f.read(MAX_BYTES+1)
+        if self.win:self.lease=wp.Lease(root)
+        try:self._load()
+        except BaseException:
+            self.close();raise
+
+    def close(self):
+        if self.lease is not None:self.lease.close();self.lease=None
+
+    def _load(self):
+        if self.win:
+            wp.cleanup(self.path.parent)
+            try:raw=wp.read(self.path,'oauth-sessions',MAX_BYTES)
+            except FileNotFoundError:return
+        else:
+            try:fd=os.open(self.path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            except FileNotFoundError:return
+            with os.fdopen(fd,'rb') as f:
+                info=os.fstat(f.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)&0o077:
+                    raise ValueError('OAuth session file must be owner-only')
+                raw=f.read(MAX_BYTES+1)
         if len(raw)>MAX_BYTES:raise ValueError('OAuth session file too large')
         data=json.loads(raw)
-        if not isinstance(data,dict) or set(data) not in ({'origin','records'},{'origin','records','startup_access'}) or data['origin']!=origin:
+        if not isinstance(data,dict) or set(data) not in ({'origin','records'},{'origin','records','startup_access'}) or data['origin']!=self.origin:
             raise ValueError('OAuth session origin mismatch')
         records=data['records']
         if not isinstance(records,dict) or len(records)>3 or not all(valid_record(k,v) for k,v in records.items()):
@@ -60,7 +82,7 @@ class OAuthSessions:
             clients=policy['clients'];minutes=policy['minutes']
             if not isinstance(clients,list) or not 1<=len(clients)<=3 or not all(isinstance(x,str) and CID.fullmatch(x) for x in clients) or len(set(clients))!=len(clients) or (minutes is not None and (type(minutes) is not int or not 1<=minutes<=1440)):
                 raise ValueError('Invalid startup access policy')
-            if set(clients)==set(self.records):self.startup_access=policy
+            if not self.win and set(clients)==set(self.records):self.startup_access=policy
 
     def replace(self,cid,record=None,*,clear_startup=False):
         """Atomic replacement before issuing new credentials or acknowledging revocation."""
@@ -76,6 +98,7 @@ class OAuthSessions:
     def set_startup_access(self,clients,minutes=None):
         """Save only explicit local opt-in for the exact remembered client set."""
         updated={k:r for k,r in self.records.items() if r['expires']>time.time()}
+        if self.win and clients is not None:raise ValueError('Windows startup command grants are not persisted')
         if clients is None:
             policy=None
         else:
@@ -86,6 +109,10 @@ class OAuthSessions:
 
     def _write(self,updated,policy):
         raw=json.dumps({'origin':self.origin,'records':updated,'startup_access':policy},sort_keys=True).encode()
+        if self.win:
+            if self.lease is None or policy is not None:raise ValueError('Invalid Windows session store state')
+            wp.write(self.path,'oauth-sessions',raw,MAX_BYTES)
+            self.records=updated;self.startup_access=None;return
         fd,tmp=tempfile.mkstemp(prefix='.session-',dir=self.path.parent)
         try:
             with os.fdopen(fd,'wb') as f:

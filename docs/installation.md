@@ -62,7 +62,7 @@ py -3 start.py
 
 When prompted, paste your assigned ngrok HTTPS URL (without /mcp). If the dashboard does not open, visit [http://127.0.0.1:8770](http://127.0.0.1:8770/) on the same computer. Copy the Server URL and follow the [AI connection guide](clients.md).
 
-Windows private OAuth and job-history storage, native packaging, and live provider testing remain pending ([#9](https://github.com/0PeterAdel/free-device-to-mcp/issues/9), [#60](https://github.com/0PeterAdel/free-device-to-mcp/issues/60)).
+For optional private persistence on Windows, install pywin32 into the same Python environment before launch: `py -3 -m pip install pywin32`. This preview uses Windows current-user DPAPI and a private ACL on a fixed local NTFS volume under `%LOCALAPPDATA%/FreeMCP-private-v1`. Without pywin32, connections are temporary and private history is unavailable; no plaintext storage fallback. Do not run as administrator. Windows native packaging and live reboot/provider validation remain pending (#9, #59, #60).
 
 ### macOS
 
@@ -84,7 +84,7 @@ Keep the terminal open while you use FreeMCP. Press Ctrl+C to stop the foregroun
 
 ## Reconnect
 
-On Linux/macOS, remembered provider authorization is stored as owner-only credential digests for the exact stable origin. Choose Remember this connection during pairing. A valid remembered session can resume after a bridge restart, or renew if the client supports refresh; expired or revoked authorization, a changed hostname, or an old connection without remembered authorization needs fresh pairing. Temporary file/screen grants never persist. A separate explicit Settings → Access → Default at startup preference can create a new Full Access grant for the exact remembered providers on restart. New pairing, disconnect, Need Review or changing session duration clears it. Actual device reboot and provider refresh/revocation validation remain tracked in #59; Windows private storage is tracked in #60.
+On Linux/macOS and Windows with the optional private storage backend, remembered provider authorization is stored as owner-only credential digests for the exact stable origin. Windows additionally encrypts private state with current-user DPAPI; raw bearer and refresh credentials are never stored. Choose Remember this connection during pairing. A valid remembered session can resume after a bridge restart, or renew if the client supports refresh; expired or revoked authorization, a changed hostname, or an old connection without remembered authorization needs fresh pairing. Temporary file/screen grants never persist. On Linux/macOS only, a separate explicit Settings → Access → Default at startup preference can create a new Full Access grant for the exact remembered providers on restart. New pairing, disconnect, Need Review or changing session duration clears it. Actual device reboot and provider refresh/revocation validation remain tracked in #59; Windows native validation is tracked in #60. Windows always restarts in Need Review; no screen, file or command grant is restored. If private state fails permission or integrity checks, do not delete it or weaken permissions automatically; the bridge refuses to load it. Resolve locally before retrying.
 
 ## Diagnostics and limitations
 
