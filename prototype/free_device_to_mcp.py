@@ -300,9 +300,9 @@ def pairing_available(s,provider,cid):
 
 def private_storage_supported():
     try:
-        from .windows_private import supported
-    except ImportError:
         from windows_private import supported
+    except ImportError:
+        from prototype.windows_private import supported
     return supported()
 
 
