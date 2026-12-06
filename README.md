@@ -16,7 +16,8 @@
   <a href="#install-freemcp">Install</a> ·
   <a href="#connect-your-ai">Connect your AI</a> ·
   <a href="#try-it">Try it</a> ·
-  <a href="#help--documentation">Help</a>
+  <a href="#help--documentation">Help</a> ·
+  <a href="CONTRIBUTING.md#make-your-first-contribution">Contribute</a>
 </p>
 
 https://github.com/user-attachments/assets/fb1dd241-5273-4ccf-bb85-92ae52699dc8
@@ -109,6 +110,8 @@ FreeMCP is an experimental tool, not a security sandbox. Commands run with your 
 | Understand jobs, history and recovery | [Execution guide](docs/execution.md) |
 | Learn how FreeMCP works | [Architecture](docs/architecture.md) · [Security](SECURITY.md) |
 | Check what is supported | [Validation](docs/validation.md) · [Roadmap](ROADMAP.md) |
+
+**New to open source?** [Make your first contribution](CONTRIBUTING.md#make-your-first-contribution). Small documentation improvements, focused tests and real platform feedback are welcome. No paid AI account is required for documentation or offline tests.
 
 Found a problem or have an idea? [Open an issue](https://github.com/0PeterAdel/free-device-to-mcp/issues). If FreeMCP helps you, consider giving the project a star.
 
