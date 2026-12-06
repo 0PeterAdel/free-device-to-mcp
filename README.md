@@ -28,7 +28,7 @@ Normally, an AI can explain how to organize files or check your computer. With F
 
 - Organize files and folders, check available storage or inspect system performance.
 - Run scripts and project tasks, follow their progress and retrieve results.
-- Read approved project files and request screenshots on supported devices.
+- Read ordinary files across projects with explicit Full File Access and request screenshots on supported devices.
 
 Use the AI you already have. FreeMCP is free and open source, and requires no extra model API key. Your AI provider's plan, custom-connector availability and ngrok limits still apply. ChatGPT Free and Claude Free are not verified.
 
