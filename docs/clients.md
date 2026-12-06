@@ -6,7 +6,7 @@ Install FreeMCP using the [installation guide](installation.md), then start it. 
 
 Open **Connect** and select your assistant. Copy the complete **Server URL** (ending in `/mcp`). Use the same URL and the locally displayed pairing code for each provider; each has its own authorization and workspace.
 
-When authorizing, uncheck **Full Access** to start in **Need Review**. Only authorize the connection if the origin matches your FreeMCP URL. Never share your code or credentials.
+When authorizing, leave **Full Access** unchecked to start in **Need Review**; it is unchecked by default. Selecting it lets every linked provider run commands without per-command review and, when all connections are remembered, saves that choice for Stop/Start. Only authorize the connection if the origin matches your FreeMCP URL. Never share your code or credentials.
 
 ## ChatGPT normal chat — experimental verified flow
 
@@ -42,11 +42,12 @@ Real Web pairing, discovery of 20 tools and a GPU temperature diagnostic were de
 
 ## Reconnect
 
-- **Remember this connection:** on supported POSIX systems, valid remembered authorization can resume after bridge restart; refresh-capable clients can renew within the authorization window.
+- **Remember this connection:** on POSIX and on Windows with the optional private storage backend, valid remembered authorization can resume after bridge restart; refresh-capable clients can renew within the authorization window.
 - **Disconnect:** revoke a provider locally. Expired authorization, a changed hostname, or a replacement registration requires pairing again.
-- **Need Review:** access grants reset when the bridge restarts. Remembering an account alone does not remember Full Access or temporary file/screen permissions. An explicit Settings → Access → Default at startup choice can enable automatic command access only for the exact remembered provider set; Need Review, new pairing, disconnect or changing the session duration clears it.
+- **Command access:** a new pairing starts in **Need Review**. Selecting Full Access saves the last explicit local choice only when every linked provider is remembered. Stop/Start restores that choice for the exact remembered identities and origin without another approval, keeping its original timed deadline. An expired deadline prevents restoration; an unremembered or changed provider, fresh pairing without Full Access consent, disconnect, revocation, Need Review or a changed session duration clears the saved choice.
+- **Not restored:** remembering an account alone does not restore command access. Temporary file/screen permissions and interrupted jobs never resume after a restart.
 
-Real reboot validation remains open in [#59](https://github.com/0PeterAdel/free-device-to-mcp/issues/59); Windows private storage in [#60](https://github.com/0PeterAdel/free-device-to-mcp/issues/60).
+Real reboot and provider refresh/revocation validation remains open in [#59](https://github.com/0PeterAdel/free-device-to-mcp/issues/59). Windows private storage is available only with the optional backend described in the [installation guide](installation.md#windows).
 
 ## Troubleshooting
 
