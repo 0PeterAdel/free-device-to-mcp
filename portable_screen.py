@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Owner-started, foreground console helper for non-interactive display snapshots.
 
-No auto-start, remote launch, app activation, input injection, recording or
-permission escalation. Run in the interactive desktop session as a regular user.
+Owner-started directly or with the local Windows app, never remotely launched.
+No app activation, input injection, recording or permission escalation. Run in the interactive desktop session as a regular user.
 The console remains visible to the owner and logs each individual capture.
 """
 import argparse

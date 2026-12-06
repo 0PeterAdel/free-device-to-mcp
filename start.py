@@ -221,6 +221,12 @@ def screen_helper_arguments(enabled):
     return [sys.executable,str(ROOT/'portable_screen.py')] if enabled else None
 
 
+def default_windows_screen_helper(platform, no_app, desktop_child):
+    # An owner-started interactive Windows app may make the helper available.
+    # The bridge still requires an explicit, volatile screen grant.
+    return platform=='nt' and not no_app and not desktop_child
+
+
 def desktop_stop_event(stream):
     """An explicitly started native parent owns the pipe. EOF stops its child.
 
@@ -304,11 +310,11 @@ def main():
             argv.append("--app")
         print("Launching bridge:", origin+"/mcp", flush=True)
         bridge = subprocess.Popen(argv, cwd=ROOT)
-        helper_argv=screen_helper_arguments(args.screen_helper)
+        helper_argv=screen_helper_arguments(args.screen_helper or default_windows_screen_helper(os.name,args.no_app,args.desktop_child))
         if helper_argv:
             # Same terminal; no new application window. Do not restart a failed
             # helper or infer a screenshot grant from starting the process.
-            try:screen=subprocess.Popen(helper_argv,cwd=ROOT,stdin=subprocess.DEVNULL)
+            try:screen=subprocess.Popen(helper_argv,cwd=ROOT,stdin=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0)
             except OSError:print('Optional screen helper unavailable; bridge remains running.',file=sys.stderr)
         while bridge.poll() is None and not stop.is_set():
             if screen is not None and screen.poll() is not None:

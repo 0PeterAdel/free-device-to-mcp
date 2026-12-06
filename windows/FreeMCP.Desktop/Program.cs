@@ -276,6 +276,8 @@ internal sealed class DesktopWindow : Form
             info.ArgumentList.Add(Path.Combine(root, "start.py"));
             info.ArgumentList.Add("--no-app");
             info.ArgumentList.Add("--desktop-child");
+            // Local native Start also starts the fixed screen helper; no capture grant is implied.
+            info.ArgumentList.Add("--screen-helper");
             if (supplied.Length > 0) { info.ArgumentList.Add("--url"); info.ArgumentList.Add(supplied); }
             if (duration.SelectedIndex==1) { info.ArgumentList.Add("--minutes"); info.ArgumentList.Add("60"); }
             else if (duration.SelectedIndex==2) info.ArgumentList.Add("--no-expiration");

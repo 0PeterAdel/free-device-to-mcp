@@ -492,33 +492,35 @@ class RuntimeSmokeTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 project=Path(tmp).resolve()/"project";project.mkdir()
                 (project/"fixture.txt").write_text("scope marker")
-                grant={"workspace_id":"default","path":str(project),"minutes":5,"confirm":"Grant read access"}
+                grant={"workspace_id":"default","path":"*" if os.name=="nt" else str(project),"minutes":5,"confirm":"Grant read access"}
                 self.assertEqual(local("/grant-file-scope",grant,"bad-nonce")[0],403)
                 self.assertEqual(local("/grant-file-scope",{**grant,"max_bytes":101*1024*1024})[0],409)
                 self.assertEqual(local("/grant-file-scope",{**grant,"minutes":None,"max_bytes":100*1024*1024})[0],204)
                 scope=result("list_file_scopes",{})["scopes"][0]
                 base={"workspace_id":"default","scope_id":scope["id"]}
-                self.assertEqual(result("list_workspace_files",base)["entries"][0]["name"],"fixture.txt")
-                r=call("read_workspace_file",{**base,"path":"fixture.txt"})
+                def file_path(name):return str(project/name) if os.name=="nt" else name
+                listing={**base,"path":str(project)} if os.name=="nt" else base
+                self.assertEqual(result("list_workspace_files",listing)["entries"][0]["name"],"fixture.txt")
+                r=call("read_workspace_file",{**base,"path":file_path("fixture.txt")})
                 self.assertFalse(r["isError"])
                 self.assertEqual(r["content"][1]["resource"]["text"],"scope marker")
                 (project/"large.bin").write_bytes(b'x'*(1024*1024+1))
-                meta=result("read_workspace_file",{**base,"path":"large.bin"})
+                meta=result("read_workspace_file",{**base,"path":file_path("large.bin")})
                 self.assertTrue(meta["chunked"])
-                page=result("read_workspace_file_chunk",{**base,"path":"large.bin"})
+                page=result("read_workspace_file_chunk",{**base,"path":file_path("large.bin")})
                 self.assertEqual(base64.b64decode(page["data"]),b'x'*m.CHUNK_BYTES)
                 self.assertEqual(page["next_offset"],m.CHUNK_BYTES)
-                page2=result("read_workspace_file_chunk",{**base,"path":"large.bin","offset":page["next_offset"],"version":page["version"]})
+                page2=result("read_workspace_file_chunk",{**base,"path":file_path("large.bin"),"offset":page["next_offset"],"version":page["version"]})
                 self.assertEqual(page2["offset"],m.CHUNK_BYTES)
                 self.assertTrue(call("read_workspace_file_chunk",{**base,"path":"../large.bin"})["isError"])
-                self.assertTrue(call("read_workspace_file_chunk",{**base,"path":"large.bin","offset":1})["isError"])
+                self.assertTrue(call("read_workspace_file_chunk",{**base,"path":file_path("large.bin"),"offset":1})["isError"])
                 self.assertTrue(call("read_workspace_file",{**base,"path":"../fixture.txt"})["isError"])
-                self.assertTrue(call("read_workspace_file",{**base,"path":"fixture.txt","workspace_id":"other"})["isError"])
+                self.assertTrue(call("read_workspace_file",{**base,"path":file_path("fixture.txt"),"workspace_id":"other"})["isError"])
                 self.s.tokens[m.digest(token)]["client_id"]="different-client"
-                self.assertTrue(call("read_workspace_file",{**base,"path":"fixture.txt"})["isError"])
+                self.assertTrue(call("read_workspace_file",{**base,"path":file_path("fixture.txt")})["isError"])
                 self.s.tokens[m.digest(token)]["client_id"]="fixture-client"
                 self.assertEqual(local("/revoke-file-scope",{"id":scope["id"]})[0],204)
-                self.assertTrue(call("read_workspace_file",{**base,"path":"fixture.txt"})["isError"])
+                self.assertTrue(call("read_workspace_file",{**base,"path":file_path("fixture.txt")})["isError"])
 
 
 if __name__ == "__main__":
