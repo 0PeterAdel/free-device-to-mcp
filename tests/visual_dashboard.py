@@ -1,0 +1,91 @@
+"""Real browser layout regression: synthetic local dashboard, never a live device."""
+import asyncio
+from collections import deque
+from http.server import HTTPServer
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+from types import SimpleNamespace
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from prototype import free_device_to_mcp as m
+from playwright.async_api import async_playwright
+
+OUT=Path(os.environ.get('FREEMCP_VISUAL_OUT','visual-results'))
+CASES=[(320,400,1),(360,450,1.25),(480,550,1.5),(620,760,1),(640,420,2),(960,700,1.25),(1280,720,1)]
+TABS=['general','access','files','screen','workspaces']
+
+def fixture():
+    ids=['a','b','c']
+    clients={cid:{'redirect_uris':[uri]} for cid,uri in zip(ids,[m.REDIRECT,'https://claude.ai/api/mcp/auth_callback','https://oauth-redirect.googleusercontent.com/r/demo'])}
+    now=time.monotonic()
+    state=SimpleNamespace(deadline=float('inf'),audit_lock=threading.Lock(),jobs_lock=threading.Lock(),
+        audit=deque([{'id':1,'time':m.stamp(),'provider':'chatgpt','kind':'execution','tool':'request_command',
+            'status':'success','command':['fixture','C:/'+('VeryLongFolderName'*20)],
+            'stdout':'Long unbroken output: '+('x'*700)+'\nCompleted synthetic task.','exit_code':0,'duration_ms':15}]),
+        completed=123,tokens={cid:{'exp':now+600,'client_id':cid} for cid in ids},jobs={},
+        ui_nonce='synthetic-only',resource='https://'+('very-long-fixture-host-'*2)+'demo.ngrok-free.dev/mcp',
+        pair_used=False,local_pair='fixture-only',full_until=0,clients=clients,
+        paired_providers=dict(zip(['chatgpt','claude','gemini'],ids)),workspace_owners={},workspaces={})
+    return state
+
+async def contained(page,selector):
+    info=await page.locator(selector).evaluate("""el => {
+        const r=el.getBoundingClientRect();
+        return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,w:innerWidth,h:innerHeight}
+    }""")
+    assert info['left']>=-1 and info['right']<=info['w']+1 and info['top']>=-1 and info['bottom']<=info['h']+1,(selector,info)
+
+async def no_horizontal_overflow(page):
+    bounds=await page.evaluate("({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth})")
+    assert bounds['scroll']<=bounds['width']+1,bounds
+    for selector in ('.terminal #events','.settings-tab-body','.settings-tabs'):
+        box=page.locator(selector)
+        if await box.is_visible():
+            dims=await box.evaluate("el=>({width:el.clientWidth,scroll:el.scrollWidth})")
+            assert dims['scroll']<=dims['width']+2,(selector,dims)
+
+async def main():
+    OUT.mkdir(parents=True,exist_ok=True)
+    server=HTTPServer(('127.0.0.1',0),m.Dashboard);server.mcp=fixture()
+    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    try:
+        async with async_playwright() as p:
+            browser=await p.chromium.launch()
+            for w,h,dpr in CASES:
+                for theme in ('light','dark'):
+                    context=await browser.new_context(viewport={'width':w,'height':h},device_scale_factor=dpr,color_scheme=theme)
+                    page=await context.new_page()
+                    errors=[]
+                    page.on('pageerror',lambda error:errors.append(str(error)))
+                    name=f'{w}x{h}-{dpr}-{theme}'
+                    await page.goto(f'http://127.0.0.1:{server.server_port}/')
+                    await page.wait_for_function("document.getElementById('auth').textContent==='Connected'")
+                    await page.locator('#connect-more').click()
+                    await no_horizontal_overflow(page)
+                    await page.screenshot(path=OUT/f'{name}-home.png',full_page=True)
+                    await page.locator('#session-settings').click()
+                    dialog=page.locator('#session-editor')
+                    await dialog.wait_for(state='visible')
+                    await contained(page,'#session-editor')
+                    for tab in TABS:
+                        await page.locator('#tab-'+tab).click()
+                        await page.locator('#settings-'+tab).wait_for(state='visible')
+                        await contained(page,'#session-editor')
+                        await contained(page,'#cancel-session')
+                        await no_horizontal_overflow(page)
+                        await page.screenshot(path=OUT/f'{name}-{tab}.png')
+                        body=page.locator('.settings-tab-body')
+                        await body.evaluate("el=>el.scrollTop=el.scrollHeight")
+                        await contained(page,'#cancel-session')
+                    await page.keyboard.press('Escape')
+                    await dialog.wait_for(state='hidden')
+                    await page.locator('#session-settings').focus()
+                    assert not errors,errors
+                    print('PASS',name,flush=True)
+                    await context.close()
+            await browser.close()
+    finally:server.shutdown();thread.join(3);server.server_close()
+
+if __name__=='__main__':asyncio.run(main())
