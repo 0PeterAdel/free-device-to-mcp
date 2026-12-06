@@ -85,6 +85,12 @@ When prompted, paste your assigned ngrok HTTPS URL (without /mcp). If the dashbo
 
 For optional private persistence on Windows, install pywin32 into the same Python environment before launch: `py -3 -m pip install pywin32`. This preview uses Windows current-user DPAPI and a private ACL on a fixed local NTFS volume under `%LOCALAPPDATA%/FreeMCP-private-v1`. Without pywin32, connections are temporary and private history is unavailable; no plaintext storage fallback. Do not run as administrator. Windows native packaging and live reboot/provider validation remain pending (#9, #59).
 
+#### Optional native Windows desktop source preview
+
+The regular portable command remains supported. For a standalone Windows window with WebView2, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), then from the checkout run `powershell -File windows/run.ps1` as a regular user. The command builds the source preview (NuGet restore requires network access). Do not start it while another FreeMCP bridge owns ports 8769/8770. Enter the assigned ngrok origin on first start, choose a bridge duration, and use native Start/Stop/Refresh. Close the window to stop the launcher it owns. Existing OAuth/DPAPI files remain unchanged; no screenshot helper is automatically launched. The preview requires a Python launcher and ngrok installed first. If an executable is not found on PATH, use the normal portable troubleshooting steps.
+
+The preview includes per-monitor DPI-aware sizing, local offline state, and a read-only stable update check. Apply updates only after stopping and closing the preview, then `git pull --ff-only origin main` and reopen the script. No automatic update application, sign-in startup, installer, or Windows/macOS service parity is claimed. Actual Windows WebView2 rendering, native DPI transitions and real provider lifecycle need device validation. The Chrome/Edge portable fallback lets the browser/window manager choose its geometry on Windows. All variants use the same responsive HTML dashboard.
+
 ### macOS
 
 Open Terminal as a regular user:

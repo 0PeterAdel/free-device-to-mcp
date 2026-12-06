@@ -43,7 +43,7 @@ async def no_horizontal_overflow(page):
     for selector in ('.terminal #events','.settings-tab-body','.settings-tabs'):
         box=page.locator(selector)
         if await box.is_visible():
-            dims=await box.evaluate("el=>({width:el.clientWidth,scroll:el.scrollWidth})")
+            dims=await box.evaluate("el=>({width:el.clientWidth,scroll:el.scrollWidth,overflow:[...el.querySelectorAll('*')].filter(n=>n.getBoundingClientRect().right>el.getBoundingClientRect().right+1).slice(0,8).map(n=>({tag:n.tagName,id:n.id,cls:n.className}))})")
             assert dims['scroll']<=dims['width']+2,(selector,dims)
 
 async def main():
@@ -60,6 +60,7 @@ async def main():
                     errors=[]
                     page.on('pageerror',lambda error:errors.append(str(error)))
                     name=f'{w}x{h}-{dpr}-{theme}'
+                    print('CHECK',name,flush=True)
                     await page.goto(f'http://127.0.0.1:{server.server_port}/')
                     await page.wait_for_function("document.getElementById('auth').textContent==='Connected'")
                     await page.locator('#connect-more').click()
@@ -74,14 +75,15 @@ async def main():
                         await page.locator('#settings-'+tab).wait_for(state='visible')
                         await contained(page,'#session-editor')
                         await contained(page,'#cancel-session')
-                        await no_horizontal_overflow(page)
                         await page.screenshot(path=OUT/f'{name}-{tab}.png')
+                        print('  tab',tab,flush=True)
+                        await no_horizontal_overflow(page)
                         body=page.locator('.settings-tab-body')
                         await body.evaluate("el=>el.scrollTop=el.scrollHeight")
                         await contained(page,'#cancel-session')
                     await page.keyboard.press('Escape')
                     await dialog.wait_for(state='hidden')
-                    await page.locator('#session-settings').focus()
+                    assert await page.locator('#session-settings').evaluate('el=>el===document.activeElement'), 'Settings focus was not restored'
                     assert not errors,errors
                     print('PASS',name,flush=True)
                     await context.close()

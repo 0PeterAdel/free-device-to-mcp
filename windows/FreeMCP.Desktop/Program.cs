@@ -14,6 +14,7 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--self-test") { WindowGeometry.SelfTest(); return; }
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -35,6 +36,32 @@ internal static class Program
     }
 }
 
+internal static class WindowGeometry
+{
+    internal static Rectangle Fit(Rectangle work, int dpi, Rectangle previous, bool initial)
+    {
+        int Scale(int value) => (int)Math.Round(value * dpi / 96.0);
+        int width = Math.Min(initial ? Scale(620) : Math.Max(1, previous.Width), work.Width);
+        int height = Math.Min(initial ? Scale(760) : Math.Max(1, previous.Height), work.Height);
+        int x = initial ? work.Left + (work.Width - width) / 2 : Math.Clamp(previous.Left, work.Left, work.Right - width);
+        int y = initial ? work.Top + (work.Height - height) / 2 : Math.Clamp(previous.Top, work.Top, work.Bottom - height);
+        return new Rectangle(x, y, width, height);
+    }
+
+    internal static void SelfTest()
+    {
+        foreach (int dpi in new[] {96, 120, 144, 168, 192})
+        foreach (var work in new[] {new Rectangle(0,0,1920,1040),new Rectangle(-1366,0,1366,728),new Rectangle(20,30,800,420)})
+        foreach (bool initial in new[] {true,false})
+        {
+            var result=Fit(work,dpi,new Rectangle(-3000,3000,5000,5000),initial);
+            if (!work.Contains(result) || result.Width<1 || result.Height<1) throw new InvalidOperationException("Window escaped work area");
+        }
+        if (Fit(new Rectangle(0,0,1920,1040),96,Rectangle.Empty,true).Size != new Size(620,760))
+            throw new InvalidOperationException("Default size changed");
+    }
+}
+
 internal sealed class DesktopWindow : Form
 {
     private const string Dashboard = "http://127.0.0.1:8770/";
@@ -49,6 +76,8 @@ internal sealed class DesktopWindow : Form
     private readonly Button start = new() { Text = "Start", AutoSize = true };
     private readonly Button stop = new() { Text = "Stop", AutoSize = true, Enabled = false };
     private readonly Button refresh = new() { Text = "Refresh", AutoSize = true, Enabled = false };
+    private readonly Button updates = new() { Text = "Check updates", AutoSize = true };
+    private readonly ComboBox duration = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 132 };
     private readonly Label status = new() { Text = "Stopped", AutoSize = true, Dock = DockStyle.Fill };
     private readonly Label offline = new() {
         Text = "FreeMCP is offline.\nEnter your assigned ngrok URL on the first launch, then select Start.",
@@ -58,7 +87,7 @@ internal sealed class DesktopWindow : Form
     private readonly HttpClient http = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
     { Timeout = TimeSpan.FromSeconds(2) };
     private Process? child;
-    private bool ready, busy, polling, closing, allowClose, navigating;
+    private bool ready, busy, polling, closing, allowClose, navigating, stopSent, checkingUpdates;
     private string? expectedResource;
     private DateTime startedAt;
 
@@ -76,7 +105,10 @@ internal sealed class DesktopWindow : Form
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var controls = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, WrapContents = true };
-        controls.Controls.AddRange([start, stop, refresh]);
+        duration.Items.AddRange(["Saved duration", "1 hour", "No expiration"]);
+        duration.SelectedIndex=0;
+        controls.Controls.AddRange([start, stop, refresh, updates, duration]);
+        layout.SizeChanged += (_, _) => status.MaximumSize=new Size(Math.Max(100,layout.ClientSize.Width-24),0);
         var surface = new Panel { Dock = DockStyle.Fill };
         surface.Controls.Add(view);
         surface.Controls.Add(offline);
@@ -91,6 +123,7 @@ internal sealed class DesktopWindow : Form
         start.Click += async (_, _) => await StartAsync();
         stop.Click += async (_, _) => await StopAsync();
         refresh.Click += async (_, _) => { await PollAsync(); if (view.Visible) view.Reload(); };
+        updates.Click += async (_, _) => await CheckUpdatesAsync();
         poll.Tick += async (_, _) => await PollAsync();
         FormClosing += OnClosing;
     }
@@ -101,11 +134,7 @@ internal sealed class DesktopWindow : Form
         int Scale(int value) => (int)Math.Round(value * DeviceDpi / 96.0);
         MinimumSize = new Size(Math.Min(Scale(340), area.Width), Math.Min(Scale(360), area.Height));
         if (WindowState != FormWindowState.Normal) return;
-        int width = Math.Min(initial ? Scale(620) : Width, area.Width);
-        int height = Math.Min(initial ? Scale(760) : Height, area.Height);
-        int x = initial ? area.Left + (area.Width - width) / 2 : Math.Clamp(Left, area.Left, area.Right - width);
-        int y = initial ? area.Top + (area.Height - height) / 2 : Math.Clamp(Top, area.Top, area.Bottom - height);
-        SetBounds(x, y, width, height);
+        Bounds = WindowGeometry.Fit(area,DeviceDpi,Bounds,initial);
     }
 
     private async Task InitializeBrowserAsync()
@@ -204,7 +233,10 @@ internal sealed class DesktopWindow : Form
             info.ArgumentList.Add("--no-app");
             info.ArgumentList.Add("--desktop-child");
             if (supplied.Length > 0) { info.ArgumentList.Add("--url"); info.ArgumentList.Add(supplied); }
+            if (duration.SelectedIndex==1) { info.ArgumentList.Add("--minutes"); info.ArgumentList.Add("60"); }
+            else if (duration.SelectedIndex==2) info.ArgumentList.Add("--no-expiration");
             child = Process.Start(info) ?? throw new InvalidOperationException();
+            stopSent=false;
             // Drain streams, but never collect or display pairing codes, tokens or command output.
             child.OutputDataReceived += (_, _) => { };
             child.ErrorDataReceived += (_, _) => { };
@@ -255,6 +287,7 @@ internal sealed class DesktopWindow : Form
             {
                 int exit = owned.ExitCode;
                 owned.Dispose(); child = null;
+                if (ready) view.CoreWebView2.Navigate("about:blank");
                 ShowOffline(exit == 0 ? "Stopped" : "Launcher stopped. Check ngrok authentication, saved URL and the local ports.");
                 return;
             }
@@ -292,6 +325,8 @@ internal sealed class DesktopWindow : Form
         stop.Enabled = !busy && !closing && child is not null;
         refresh.Enabled = ready && !busy && !closing && child is not null;
         origin.Enabled = !busy && !closing && child is null;
+        duration.Enabled = origin.Enabled;
+        updates.Enabled = !checkingUpdates && !closing;
     }
 
     private async Task<bool> StopAsync()
@@ -303,8 +338,14 @@ internal sealed class DesktopWindow : Form
         {
             Process owned = child;
             // A private inherited stdin pipe, not a web/API action or a generic process killer.
-            try { if (!owned.HasExited) { await owned.StandardInput.WriteLineAsync("stop"); owned.StandardInput.Close(); } }
-            catch (IOException) { }
+            if (!stopSent && !owned.HasExited)
+            {
+                stopSent=true;
+                try { await owned.StandardInput.WriteLineAsync("stop"); }
+                catch (IOException) { }
+                catch (InvalidOperationException) { }
+                finally { owned.StandardInput.Close(); }
+            }
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             await owned.WaitForExitAsync(deadline.Token);
             owned.Dispose(); child = null;
@@ -320,11 +361,38 @@ internal sealed class DesktopWindow : Form
         finally { busy = false; UpdateButtons(); }
     }
 
+    private async Task CheckUpdatesAsync()
+    {
+        if (checkingUpdates || closing) return;
+        checkingUpdates=true; UpdateButtons();
+        try
+        {
+            // Reuse official-origin clean-main check; never apply an update from this preview.
+            var info=new ProcessStartInfo(python) { WorkingDirectory=root, UseShellExecute=false,
+                CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true };
+            info.ArgumentList.Add("-c");
+            info.ArgumentList.Add("import stable_update as u; print(u.check('.') ['status'])");
+            using var check=Process.Start(info) ?? throw new InvalidOperationException();
+            var output=check.StandardOutput.ReadToEndAsync();
+            var errors=check.StandardError.ReadToEndAsync();
+            using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(35));
+            try { await check.WaitForExitAsync(limit.Token); }
+            catch (OperationCanceledException) { if (!check.HasExited) check.Kill(entireProcessTree:true); throw; }
+            string result=(await output).Trim(); await errors;
+            string message=check.ExitCode==0 && result=="current" ? "FreeMCP is up to date." :
+                check.ExitCode==0 && result=="available" ? "An update is available. Stop FreeMCP, close this window, then run git pull --ff-only origin main and reopen windows/run.ps1." :
+                "Could not verify the stable update. A clean official main checkout and Git are required.";
+            if (!IsDisposed && !closing) MessageBox.Show(this,message,"FreeMCP updates");
+        }
+        catch { if (!IsDisposed && !closing) MessageBox.Show(this,"Update check unavailable. No files were changed.","FreeMCP updates"); }
+        finally { checkingUpdates=false; if (!IsDisposed) UpdateButtons(); }
+    }
+
     private async void OnClosing(object? sender, FormClosingEventArgs e)
     {
         if (allowClose) return;
         e.Cancel = true;
-        if (closing || busy) return;
+        if (closing || busy || checkingUpdates) return;
         closing = true; UpdateButtons();
         if (!await StopAsync()) { closing = false; UpdateButtons(); return; }
         poll.Stop(); http.Dispose(); allowClose = true;

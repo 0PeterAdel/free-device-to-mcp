@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -36,3 +36,4 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: dotnet build windows/FreeMCP.Desktop/FreeMCP.Desktop.csproj --configuration Release
+      - run: dotnet run --project windows/FreeMCP.Desktop/FreeMCP.Desktop.csproj --configuration Release --no-build -- --self-test
