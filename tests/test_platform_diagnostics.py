@@ -15,6 +15,31 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual(commands['memory'], ['/usr/bin/free', '-m'])
         self.assertEqual(commands['uptime'], ['/usr/bin/uptime', '-p'])
 
+    def test_linux_nvidia_discovery(self):
+        expected_gpu = [
+            '/usr/bin/nvidia-smi',
+            '--query-gpu=name,temperature.gpu,memory.total,memory.used,utilization.gpu,driver_version',
+            '--format=csv,noheader',
+        ]
+        checked = []
+
+        def only_supported_nvidia(path):
+            checked.append(path)
+            return path == '/usr/bin/nvidia-smi'
+
+        only_gpu = build_commands('linux', '/python', only_supported_nvidia)
+        self.assertIn('/usr/bin/nvidia-smi', checked)
+        self.assertEqual(set(only_gpu), {'kernel', 'disk', 'python', 'gpu'})
+        self.assertEqual(only_gpu['gpu'], expected_gpu)
+
+        all_linux = build_commands('linux', '/python', lambda path: True)
+        self.assertEqual(set(all_linux), {'kernel', 'disk', 'python', 'uptime', 'memory', 'gpu'})
+        self.assertEqual(all_linux['gpu'], expected_gpu)
+
+        unsupported_path = build_commands('linux', '/python', lambda path: path == '/usr/local/bin/nvidia-smi')
+        self.assertEqual(set(unsupported_path), {'kernel', 'disk', 'python'})
+        self.assertNotIn('gpu', unsupported_path)
+
     def test_mac_discovery(self):
         commands = build_commands('darwin', '/python', lambda path: True)
         self.assertEqual(commands['memory'], ['/usr/sbin/sysctl', 'hw.memsize'])
@@ -27,6 +52,7 @@ class DiagnosticTests(unittest.TestCase):
         self.assertIn('GlobalMemoryStatusEx', commands['memory'][-1])
         self.assertIn('GetTickCount64', commands['uptime'][-1])
         self.assertEqual(commands['memory'][:3], ['C:/Python/python.exe', '-I', '-c'])
+        self.assertNotIn('gpu', build_commands('win32', 'C:/Python/python.exe', lambda path: True))
 
     def test_unknown_platform_and_fresh_map(self):
         first = build_commands('unknown', '/python', lambda path: True)
