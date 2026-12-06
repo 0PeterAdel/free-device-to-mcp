@@ -107,3 +107,11 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(json.loads(self.get('/state'))['connected'])
         self.state.deadline=time.monotonic()-1
         self.assertFalse(json.loads(self.get('/state'))['connected'])
+
+    def test_home_permissions_hidden_but_settings_remain(self):
+        html=self.get('/')
+        self.assertIn('class="panel permission-overview" aria-label="Device permissions" hidden',html)
+        markup=Markup();markup.feed(html)
+        for id in ('settings-files','settings-screen','home-file-status','home-screen-status'):
+            self.assertIn(id,markup.ids)
+        self.assertIn('.layout>.permission-overview[hidden]{display:none!important}',self.get('/style.css'))
