@@ -13,7 +13,7 @@ Initial Omarchy Linux proof of concept used a temporary Cloudflare tunnel. That 
 
 ## Current runtime evidence — 2026-11-29
 
-A stable ngrok connection and Linux desktop workflow were exercised on the maintainer device. Initial systemd setup exposed an invalid WorkingDirectory directive, fixed in #24. A screenshot showed the native dashboard running. Latest integrated header behavior and full install/uninstall validation remain open.
+A stable ngrok connection and Linux desktop workflow were exercised on the maintainer device. Initial systemd setup exposed an invalid WorkingDirectory directive, fixed in #24. A screenshot showed the native dashboard running. Latest integrated header behavior and full fresh-install validation remain open.
 
 ### Long-command regression
 
@@ -39,6 +39,21 @@ The updated result was retrieved from the existing in-memory job without resubmi
 - Claude Web: actual pairing and a local file-organization workflow.
 - Gemini Web: actual pairing, discovery of 20 tools and a GPU temperature diagnostic. OAuth callback and chunked transport corrections are merged (#55).
 - Merged updater (#53), OAuth lifecycle (#56), transport recovery (#57) and durable history (#58) passed all six integrated OS/Python CI jobs. Tests include Git rollback fixtures, local transport loss and deduplication, credential persistence failures, separate-process archive recovery and Unicode paging. POSIX persistence tests are platform-gated; passing Windows CI does not establish Windows native storage.
+
+## Linux uninstall validation — 2026-12-06
+
+Performed in a disposable Arch-based CachyOS environment (systemd 262.2, Python 3.14.10) with a temporary `HOME`, temporary XDG config/data/runtime directories and an isolated systemd user manager. Synthetic managed artifacts and synthetic retained state were used; no real user data, provider account, tunnel or independent ngrok service was accessed or deleted.
+
+| Check | Result |
+| --- | --- |
+| Managed `freemcp` wrapper, user unit, enable link, desktop entry and icon | Removed |
+| Running synthetic `freemcp.service` | Stopped; its MainPID was no longer present |
+| Independent synthetic `ngrok.service` | Remained active with the same MainPID |
+| `launcher.json`, `oauth-clients/`, `oauth-sessions/`, `job-history/` | Retained byte-for-byte |
+| Installer-downloaded `~/.local/bin/ngrok` and `~/.config/ngrok/ngrok.yml` | Retained byte-for-byte |
+| Unrelated application-menu entry | Retained |
+
+No manual cleanup was required for the managed artifacts. Limits: the service-stop check used a synthetic sleep unit rather than a live bridge; a full fresh `./setup`, GTK/WebKit interaction, a real ngrok download and Debian/Ubuntu were not repeated. See [#90](https://github.com/0PeterAdel/free-device-to-mcp/issues/90).
 
 ## Not yet verified
 

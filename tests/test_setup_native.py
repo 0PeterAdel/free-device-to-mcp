@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from installers.linux import setup_local
+from installers.linux import install_launcher, setup_local
 from prototype import free_device_to_mcp as runtime
 from desktop_app import navigation_target, allowed_action, offline_html, CONTROL_SCRIPT, service_command, startup_state
 
@@ -158,6 +158,54 @@ class SetupTests(unittest.TestCase):
             setup_local.write_managed(path,setup_local.MARK+"\n")
             setup_local.write_managed(path,setup_local.MARK+"\nupdated")
             self.assertIn("updated",path.read_text())
+
+    def test_uninstall_removes_managed_artifacts_and_keeps_user_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            binary=root/".local/bin/freemcp"
+            unit=root/".config/systemd/user/freemcp.service"
+            data=root/".local/share"
+            setup_local.write_managed(binary,"#!/bin/sh\n"+setup_local.MARK+"\nexit 0\n",0o700)
+            setup_local.write_managed(unit,setup_local.MARK+"\n[Unit]\n")
+            install_launcher.install(data,str(binary))
+            retained=root/".config/free-device-to-mcp/launcher.json"
+            retained.parent.mkdir(parents=True)
+            retained.write_text('{"synthetic":true}\n',encoding="utf-8")
+            with patch.object(setup_local,"BIN",binary), \
+                 patch.object(setup_local,"UNIT",unit), \
+                 patch.dict(os.environ,{"XDG_DATA_HOME":str(data)}), \
+                 patch.object(setup_local,"ask",return_value=True), \
+                 patch.object(setup_local,"check") as check, \
+                 patch.object(setup_local.subprocess,"run") as run:
+                self.assertEqual(setup_local.uninstall(),0)
+            run.assert_called_once_with(["systemctl","--user","disable","--now","freemcp.service"],check=False)
+            check.assert_called_once_with(["systemctl","--user","daemon-reload"])
+            self.assertFalse(binary.exists())
+            self.assertFalse(unit.exists())
+            entry,icon=install_launcher.paths(data)
+            self.assertFalse(entry.exists())
+            self.assertFalse(icon.exists())
+            self.assertTrue(retained.exists())
+
+    def test_uninstall_refuses_unmanaged_command_or_unit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            binary=root/".local/bin/freemcp"
+            unit=root/".config/systemd/user/freemcp.service"
+            binary.parent.mkdir(parents=True)
+            binary.write_text("user data",encoding="utf-8")
+            unit.parent.mkdir(parents=True)
+            unit.write_text("[Unit]\n",encoding="utf-8")
+            with patch.object(setup_local,"BIN",binary), \
+                 patch.object(setup_local,"UNIT",unit), \
+                 patch.object(setup_local,"ask",return_value=True), \
+                 patch.object(setup_local,"check") as check, \
+                 patch.object(setup_local.subprocess,"run") as run:
+                self.assertEqual(setup_local.uninstall(),1)
+            run.assert_not_called()
+            check.assert_not_called()
+            self.assertTrue(binary.exists())
+            self.assertTrue(unit.exists())
 
     def test_navigation_boundary(self):
         self.assertEqual(navigation_target("http://127.0.0.1:8770/"),"local")

@@ -38,7 +38,28 @@ freemcp app
 
 Search Free Device to MCP in your application menu. The native GTK window embeds a local WebKitGTK view, not a Chromium/browser window. Start and stop the bridge from its toolbar. Closing the window leaves the user service running until stopped or expired. Automatic startup is off by default. In the native Settings modal, enable Start FreeMCP at sign-in to enable the existing systemd user service. This does not start the service immediately, enable system-wide boot/linger, or authorize a new connection or permission. Valid remembered connections and an explicitly saved command mode can resume when the bridge starts. If an older foreground bridge is still running, stop it before starting the service. An existing independent ngrok service remains running after freemcp stop.
 
-`freemcp logs` displays user-service journal logs. To remove the installation, use `freemcp uninstall`; saved OAuth registration and ngrok configuration are intentionally retained. Existing ngrok services are not removed.
+`freemcp logs` displays user-service journal logs.
+
+### Uninstall
+
+In the same working systemd user session required by setup, run `freemcp uninstall` as a regular user and confirm. It disables and stops the FreeMCP user service, then removes:
+
+- `~/.local/bin/freemcp`
+- `~/.config/systemd/user/freemcp.service` and its systemd enable link
+- `~/.local/share/applications/free-device-to-mcp.desktop`
+- `~/.local/share/icons/hicolor/scalable/apps/free-device-to-mcp.svg`
+
+It intentionally retains:
+
+- `~/.config/free-device-to-mcp/launcher.json` (assigned origin and duration)
+- `~/.config/free-device-to-mcp/oauth-clients/` (remembered client registration digests)
+- `~/.config/free-device-to-mcp/oauth-sessions/` (credential digests and the saved command mode)
+- `~/.config/free-device-to-mcp/job-history/` (only if private job history was enabled)
+- `~/.local/bin/ngrok` if setup downloaded it
+- `~/.config/ngrok/ngrok.yml` (your ngrok authentication and configuration)
+- the cloned repository
+
+It does not stop or remove independent ngrok services. No manual cleanup is needed after a successful run. To remove retained FreeMCP state, delete the listed `~/.config/free-device-to-mcp` paths yourself after confirming you no longer need remembered connections; do not delete shared ngrok configuration if other tools use it. If the `freemcp` command or user unit was replaced manually, uninstall refuses to delete it and stops. A modified desktop entry or icon is left in place. Reinstalling keeps retained state, so rerun `./setup` instead if you want to keep it.
 
 ## Portable development mode
 
