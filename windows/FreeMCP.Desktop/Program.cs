@@ -12,9 +12,9 @@ namespace FreeMCP.Desktop;
 internal static class Program
 {
     [STAThread]
-    private static void Main(string[] args)
+    private static int Main(string[] args)
     {
-        if (args.Length == 1 && args[0] == "--self-test") { WindowGeometry.SelfTest(); return; }
+        if (args.Length == 1 && args[0] == "--self-test") { WindowGeometry.SelfTest(); return 0; }
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -22,24 +22,25 @@ internal static class Program
         if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
         {
             MessageBox.Show("Run FreeMCP as a regular user, not Administrator.", "FreeMCP");
-            return;
+            return 2;
         }
         if (args.Length is not (2 or 4) || !Path.IsPathFullyQualified(args[0]) ||
             !Path.IsPathFullyQualified(args[1]) || !File.Exists(args[0]) ||
             !File.Exists(Path.Combine(args[1], "start.py")))
         {
             MessageBox.Show("Start the desktop from windows/run.ps1 in the FreeMCP checkout.", "FreeMCP");
-            return;
+            return 2;
         }
         int? minutes=60;
         if (args.Length==4)
         {
             if (args[3]=="none") minutes=null;
             else if (int.TryParse(args[3],out int value) && value>=1 && value<=1440) minutes=value;
-            else { MessageBox.Show("Invalid bridge duration.","FreeMCP"); return; }
+            else { MessageBox.Show("Invalid bridge duration.","FreeMCP"); return 2; }
         }
         using var window = new DesktopWindow(args[0], Path.GetFullPath(args[1]),args.Length==4?args[2]:null,minutes);
         Application.Run(window);
+        return window.UseBrowserFallback?42:0;
     }
 }
 
@@ -95,6 +96,7 @@ internal sealed class DesktopWindow : Form
     private readonly HttpClient http = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
     { Timeout = TimeSpan.FromSeconds(2) };
     private Process? child;
+    internal bool UseBrowserFallback { get; private set; }
     private bool ready, busy, polling, closing, allowClose, navigating, stopSent, checkingUpdates;
     private string? expectedResource;
     private DateTime startedAt;
@@ -196,7 +198,10 @@ internal sealed class DesktopWindow : Form
         }
         catch
         {
-            ShowOffline("Could not initialize Microsoft Edge WebView2. Use py -3 start.py --browser, or install/repair WebView2 from Microsoft.");
+            if (IsDisposed || closing) return;
+            ShowOffline("Could not initialize Microsoft Edge WebView2.");
+            if (MessageBox.Show(this,"WebView2 initialization failed before the bridge started. Switch to browser mode?","FreeMCP",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)==DialogResult.Yes)
+            { UseBrowserFallback=true; BeginInvoke(new Action(Close)); }
         }
     }
 

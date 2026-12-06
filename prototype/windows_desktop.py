@@ -14,11 +14,15 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
 RELEASE = "https://github.com/0PeterAdel/free-device-to-mcp/releases/download/"
 WEBVIEW2_PAGE = "https://developer.microsoft.com/microsoft-edge/webview2/"
+WEBVIEW2_BOOTSTRAPPER = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+MAX_BOOTSTRAPPER = 8 * 1024 * 1024
 MAX_PACKAGE = 180 * 1024 * 1024
 CHUNK = 1024 * 1024
 ARCHES = {"amd64": "win-x64", "x86_64": "win-x64", "arm64": "win-arm64", "aarch64": "win-arm64", "x86": "win-x86", "i386": "win-x86", "i686": "win-x86"}
@@ -70,9 +74,10 @@ def fetch_package(path,spec):
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent,prefix='.download-',suffix='.tmp',delete=False) as out:
             tmp=Path(out.name)
-            digest=hashlib.sha256();total=0
+            digest=hashlib.sha256();total=0;deadline=time.monotonic()+180
             with opener.open(urllib.request.Request(spec['url'],headers={'User-Agent':'FreeMCP-desktop'}),timeout=15) as response:
                 while True:
+                    if time.monotonic()>deadline:raise PackageError('Package download timed out')
                     block=response.read(CHUNK)
                     if not block:break
                     total+=len(block)
@@ -100,6 +105,50 @@ def runtime_present():
             except OSError:pass
     return False
 
+class MicrosoftRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        u=urllib.parse.urlsplit(newurl)
+        host=u.hostname or ''
+        if u.scheme!='https' or u.username is not None or u.password is not None or u.port not in (None,443) or not (host in ('go.microsoft.com','download.microsoft.com','delivery.mp.microsoft.com') or host.endswith('.delivery.mp.microsoft.com')):
+            raise PackageError('Unexpected Microsoft installer redirect')
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+def download_bootstrapper(path):
+    opener=urllib.request.build_opener(MicrosoftRedirect(),urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    with opener.open(urllib.request.Request(WEBVIEW2_BOOTSTRAPPER,headers={'User-Agent':'FreeMCP-desktop'}),timeout=15) as response:
+        payload=response.read(MAX_BOOTSTRAPPER+1)
+    if not payload or len(payload)>MAX_BOOTSTRAPPER:raise PackageError('Unexpected WebView2 installer size')
+    path.write_bytes(payload)
+
+def microsoft_signature(path):
+    # Use the Windows trust provider, not a string found inside the executable.
+    # Pass the path as data, never as PowerShell source; no profile or elevation.
+    root=os.environ.get('SystemRoot')
+    if not root or not Path(root).is_absolute():return False
+    powershell=Path(root)/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
+    if not powershell.is_file():return False
+    env={**os.environ,'FREEMCP_WEBVIEW2_INSTALLER':str(path)}
+    script=("$s=Get-AuthenticodeSignature -LiteralPath $env:FREEMCP_WEBVIEW2_INSTALLER;"
+            "if ($s.Status -eq 'Valid' -and $s.SignerCertificate -and "
+            "$s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) -eq 'Microsoft Corporation') { exit 0 }; exit 1")
+    try:
+        result=subprocess.run([str(powershell),'-NoLogo','-NoProfile','-NonInteractive','-Command',script],
+            env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=30,check=False)
+        return result.returncode==0
+    except (OSError,subprocess.SubprocessError):return False
+
+def install_runtime():
+    """Only called after explicit local consent, using Microsoft's signed installer."""
+    try:
+        with tempfile.TemporaryDirectory(prefix='freemcp-webview2-') as folder:
+            installer=Path(folder)/'MicrosoftEdgeWebview2Setup.exe'
+            download_bootstrapper(installer)
+            if not microsoft_signature(installer):raise PackageError('Microsoft installer signature unavailable or invalid')
+            result=subprocess.run([str(installer),'/silent','/install'],stdin=subprocess.DEVNULL,timeout=180,check=False)
+            if result.returncode!=0:return False
+        return runtime_present()
+    except (OSError,ValueError,PackageError,subprocess.SubprocessError):return False
+
 def confirm(prompt):
     if not sys.stdin.isatty():return False
     try:return input(prompt+' [y/N] ').strip().lower() in ('y','yes')
@@ -112,11 +161,10 @@ def launch_native(root,python,origin,minutes):
     local=os.environ.get('LOCALAPPDATA')
     if not local or not Path(local).is_absolute():return None
     if not runtime_present():
-        print('WebView2 Runtime unavailable; using browser mode.',flush=True)
-        if confirm('Open the official Microsoft WebView2 installer page?'):
-            import webbrowser
-            webbrowser.open(WEBVIEW2_PAGE)
-        return None
+        print('WebView2 Runtime is missing. Microsoft terms and download: '+WEBVIEW2_PAGE,flush=True)
+        if not confirm('Install Microsoft WebView2 Runtime from Microsoft for this user, without elevation?') or not install_runtime():
+            print('WebView2 unavailable; using browser mode.',flush=True)
+            return None
     target=Path(local)/'FreeMCP'/'desktop'/spec['tag']/spec['sha256']/spec['name']
     try:
         if not valid_package(target,spec):
@@ -126,7 +174,7 @@ def launch_native(root,python,origin,minutes):
         # The source-pinned digest is checked every launch. The current OS user
         # remains the trust boundary; this is not protection against same-user malware.
         result=subprocess.run([str(target),str(Path(python).resolve()),str(Path(root).resolve()),origin or '',str(minutes) if minutes is not None else 'none'],cwd=root,check=False)
-        return result.returncode
+        return None if result.returncode==42 else result.returncode
     except (OSError,ValueError,PackageError,urllib.error.URLError):
         print('Native desktop package unavailable or invalid; using browser mode.',flush=True)
         return None

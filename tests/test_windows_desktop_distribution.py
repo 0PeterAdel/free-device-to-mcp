@@ -52,3 +52,21 @@ class DesktopDistributionTests(unittest.TestCase):
         for url in ('http://release-assets.githubusercontent.com/a','https://evil.example/a','https://release-assets.githubusercontent.com:444/a'):
             with self.assertRaises(d.PackageError):handler.redirect_request(req,None,302,'',{},url)
         self.assertIsNotNone(handler.redirect_request(req,None,302,'',{},'https://release-assets.githubusercontent.com/a'))
+
+    def test_unsigned_runtime_never_executes(self):
+        with mock.patch.object(d,'download_bootstrapper'),mock.patch.object(d,'microsoft_signature',return_value=False),mock.patch.object(d.subprocess,'run') as run:
+            self.assertFalse(d.install_runtime())
+            run.assert_not_called()
+
+    def test_signed_runtime_rechecks_registration(self):
+        from types import SimpleNamespace
+        with mock.patch.object(d,'download_bootstrapper'),mock.patch.object(d,'microsoft_signature',return_value=True),mock.patch.object(d.subprocess,'run',return_value=SimpleNamespace(returncode=0)) as run,mock.patch.object(d,'runtime_present',return_value=True):
+            self.assertTrue(d.install_runtime())
+            self.assertEqual(run.call_args.args[0][1:],['/silent','/install'])
+
+    def test_microsoft_redirect_allowlist(self):
+        handler=d.MicrosoftRedirect()
+        req=d.urllib.request.Request(d.WEBVIEW2_BOOTSTRAPPER)
+        for url in ('http://download.microsoft.com/setup.exe','https://evil.example/setup.exe','https://delivery.mp.microsoft.com.evil.example/setup.exe'):
+            with self.assertRaises(d.PackageError):handler.redirect_request(req,None,302,'',{},url)
+        self.assertIsNotNone(handler.redirect_request(req,None,302,'',{},'https://msedge.sf.dl.delivery.mp.microsoft.com/setup.exe'))
