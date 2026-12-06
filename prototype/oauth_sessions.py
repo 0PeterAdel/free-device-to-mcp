@@ -12,6 +12,8 @@ except ImportError:
     import windows_private as wp
 import time
 
+_AUTO_EXPIRY=object()
+
 LIFETIME=30*86400
 MAX_BYTES=65536
 HEX=re.compile(r'[a-f0-9]{64}')
@@ -78,11 +80,19 @@ class OAuthSessions:
         self.records={k:r for k,r in records.items() if r['expires']>time.time()}
         policy=data.get('startup_access')
         if policy is not None:
-            if not isinstance(policy,dict) or set(policy)!={'clients','minutes'}:raise ValueError('Invalid startup access policy')
+            if not isinstance(policy,dict) or set(policy) not in ({'clients','minutes'},{'clients','minutes','expires_at'}):raise ValueError('Invalid startup access policy')
             clients=policy['clients'];minutes=policy['minutes']
             if not isinstance(clients,list) or not 1<=len(clients)<=3 or not all(isinstance(x,str) and CID.fullmatch(x) for x in clients) or len(set(clients))!=len(clients) or (minutes is not None and (type(minutes) is not int or not 1<=minutes<=1440)):
                 raise ValueError('Invalid startup access policy')
-            if not self.win and set(clients)==set(self.records):self.startup_access=policy
+            # Old finite-duration preferences have no recoverable original deadline.
+            # Never renew them silently; old explicitly unlimited preferences remain valid.
+            if 'expires_at' not in policy:
+                if minutes is not None:return
+                policy={**policy,'expires_at':None}
+            expiry=policy['expires_at']
+            if expiry is not None and (type(expiry) is not int or expiry<=0 or expiry>int(time.time())+1440*60):raise ValueError('Invalid access deadline')
+            if expiry is None and minutes is not None:raise ValueError('Timed access requires a deadline')
+            if set(clients)==set(self.records) and (expiry is None or expiry>time.time()):self.startup_access=policy
 
     def replace(self,cid,record=None,*,clear_startup=False):
         """Atomic replacement before issuing new credentials or acknowledging revocation."""
@@ -95,24 +105,26 @@ class OAuthSessions:
         if clear_startup or (policy is not None and set(policy['clients'])!=set(updated)):policy=None
         self._write(updated,policy)
 
-    def set_startup_access(self,clients,minutes=None):
+    def set_startup_access(self,clients,minutes=None,expires_at=_AUTO_EXPIRY):
         """Save only explicit local opt-in for the exact remembered client set."""
         updated={k:r for k,r in self.records.items() if r['expires']>time.time()}
-        if self.win and clients is not None:raise ValueError('Windows startup command grants are not persisted')
         if clients is None:
             policy=None
         else:
             if not clients or set(clients)!=set(updated) or (minutes is not None and (type(minutes) is not int or not 1<=minutes<=1440)):
                 raise ValueError('Remember all linked providers before enabling startup access')
-            policy={'clients':sorted(clients),'minutes':minutes}
+            if expires_at is _AUTO_EXPIRY:expires_at=None if minutes is None else int(time.time())+minutes*60
+            if expires_at is not None and (type(expires_at) is not int or not time.time()<expires_at<=int(time.time())+1440*60):raise ValueError('Invalid access deadline')
+            if minutes is not None and (expires_at is None or expires_at>int(time.time())+minutes*60):raise ValueError('Timed access cannot be extended')
+            policy={'clients':sorted(clients),'minutes':minutes,'expires_at':expires_at}
         self._write(updated,policy)
 
     def _write(self,updated,policy):
         raw=json.dumps({'origin':self.origin,'records':updated,'startup_access':policy},sort_keys=True).encode()
         if self.win:
-            if self.lease is None or policy is not None:raise ValueError('Invalid Windows session store state')
+            if self.lease is None:raise ValueError('Invalid Windows session store state')
             wp.write(self.path,'oauth-sessions',raw,MAX_BYTES)
-            self.records=updated;self.startup_access=None;return
+            self.records=updated;self.startup_access=policy;return
         fd,tmp=tempfile.mkstemp(prefix='.session-',dir=self.path.parent)
         try:
             with os.fdopen(fd,'wb') as f:

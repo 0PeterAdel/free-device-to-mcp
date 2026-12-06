@@ -53,12 +53,14 @@ server.audit=deque();server.audit_seq=0;server.completed=0;server.full_until=0
 server.bridge_instance=secrets.token_hex(12);server.history_error=False
 m.restore_oauth_sessions(server)
 print('fixture: restored',flush=True)
-if phase=='initial':server.full_until=time.monotonic()+60
+if phase=='initial':m.select_full_access(server,1)
 # Fixture-only local control: revocation is performed in the server process.
 class Handler(m.Handler):
     def do_POST(self):
         if self.path=='/fixture-revoke':
             m.forget_provider(self.server,'chatgpt');self.send(204);return
+        if self.path=='/fixture-review':
+            m.clear_startup_access(self.server);self.server.full_until=0;self.send(204);return
         super().do_POST()
 server.RequestHandlerClass=Handler
 ready=root/'ready';tmp=root/'ready.tmp'
@@ -133,7 +135,7 @@ class ProcessRecoveryTests(unittest.TestCase):
                 stop()
                 second=start('restart');port=second['port']
                 self.assertNotEqual(second['instance'],first['instance'])
-                self.assertEqual(call(port,'get_capabilities',{})['access_mode'],'review')
+                self.assertEqual(call(port,'get_capabilities',{})['access_mode'],'full')
                 for i,letter in enumerate('abc'):
                     self.assertEqual(call(port,'list_workspaces',{},'fixture-access-'+letter)['workspaces'][0]['id'],ids[i])
                 saved=call(port,'read_saved_job',{'id':jid})
@@ -150,10 +152,13 @@ class ProcessRecoveryTests(unittest.TestCase):
                 self.assertEqual(request(port,'/token',refresh,token=None,form=True)[0],400)
                 self.assertEqual(request(port,'/mcp',payload('list_workspaces',{}))[0],401)
                 self.assertEqual(call(port,'read_saved_job',{'id':jid},new['access_token'])['status'],'success')
+                self.assertEqual(request(port,'/fixture-review')[0],204)
+                self.assertEqual(call(port,'get_capabilities',{},new['access_token'])['access_mode'],'review')
                 self.assertEqual(request(port,'/fixture-revoke')[0],204)
                 self.assertEqual(request(port,'/mcp',payload('read_saved_job',{'id':jid}),new['access_token'])[0],401)
                 stop()
                 third=start('restart')
                 self.assertEqual(request(third['port'],'/mcp',payload('list_workspaces',{}),new['access_token'])[0],401)
+                self.assertEqual(call(third['port'],'get_capabilities',{},'fixture-access-b')['access_mode'],'review')
                 self.assertEqual(marker.read_text(),'x')
             finally:stop()

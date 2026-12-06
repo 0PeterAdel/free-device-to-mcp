@@ -133,9 +133,10 @@ class OAuthSessionTests(unittest.TestCase):
         self.issue(s,self.cid,remember=True,pairing_full_access=True)
         self.assertTrue(m.full_access_active(s))
         self.assertIsNone(s.access_duration)
-        self.assertFalse(m.full_access_active(self.state()))
+        self.assertTrue(m.full_access_active(self.state()))
         page=m.pairing_page('fixture','chatgpt',True,True)
-        self.assertIn('name="full_access" value="1" checked',page)
+        self.assertIn('name="full_access" value="1">',page)
+        self.assertNotIn('name="full_access" value="1" checked',page)
         self.assertIn('without per-command review',page)
 
     def test_failed_persistence_does_not_claim_provider_or_workspace(self):
@@ -245,3 +246,76 @@ class OAuthSessionTests(unittest.TestCase):
         with self.assertRaises(ValueError):s.oauth_sessions.set_startup_access({self.cid,self.other},None)
         with self.assertRaises(ValueError):s.oauth_sessions.set_startup_access({self.cid},0)
         self.assertFalse(m.full_access_active(self.state()))
+
+    def test_local_full_choice_remembers_all_linked_even_awaiting_refresh(self):
+        s=self.state()
+        self.issue(s,self.cid,remember=True)
+        self.issue(s,self.other,remember=True)
+        for token in s.tokens.values():
+            if token['client_id']==self.other:token['exp']=0
+        s.deadline=float('inf')
+        m.select_full_access(s,None)
+        self.assertEqual(set(s.oauth_sessions.startup_access['clients']),{self.cid,self.other})
+        self.assertIsNone(s.oauth_sessions.startup_access['expires_at'])
+        fresh=self.state()
+        self.assertTrue(m.full_access_active(fresh))
+        m.clear_startup_access(fresh);fresh.full_until=0
+        self.assertFalse(m.full_access_active(self.state()))
+
+    def test_timed_choice_does_not_restart_original_timer(self):
+        from unittest.mock import patch
+        s=self.state();self.issue(s,self.cid,remember=True)
+        s.deadline=float('inf')
+        m.select_full_access(s,15)
+        policy=dict(s.oauth_sessions.startup_access)
+        self.assertEqual(policy['minutes'],15)
+        self.assertGreater(policy['expires_at'],time.time())
+        fresh=self.state()
+        self.assertEqual(fresh.oauth_sessions.startup_access,policy)
+        # Bridge downtime counts towards original wall-clock deadline.
+        with patch('prototype.oauth_sessions.time.time',return_value=policy['expires_at']-20):
+            fresh=self.state()
+            self.assertTrue(m.full_access_active(fresh))
+            self.assertLessEqual(fresh.full_until-time.monotonic(),20.1)
+        with patch('prototype.oauth_sessions.time.time',return_value=policy['expires_at']+1):
+            fresh=self.state()
+            self.assertIsNone(fresh.oauth_sessions.startup_access)
+            self.assertFalse(m.full_access_active(fresh))
+
+    def test_temporary_provider_does_not_inherit_saved_choice(self):
+        s=self.state();self.issue(s,self.cid,remember=True)
+        self.issue(s,self.other,remember=False)
+        m.select_full_access(s,None)
+        self.assertTrue(m.full_access_active(s))
+        self.assertIsNone(s.oauth_sessions.startup_access)
+        self.assertFalse(m.full_access_active(self.state()))
+
+    def test_legacy_timed_preference_is_not_silently_renewed(self):
+        import json
+        s=self.state();self.issue(s,self.cid,remember=True)
+        data=json.loads(s.oauth_sessions.path.read_text())
+        data['startup_access']={'clients':[self.cid],'minutes':60}
+        s.oauth_sessions.path.write_text(json.dumps(data))
+        self.assertFalse(m.full_access_active(self.state()))
+
+    def test_local_dashboard_full_mode_is_saved_and_review_clears(self):
+        import http.client,json
+        from http.server import HTTPServer
+        s=self.state();self.issue(s,self.cid,remember=True);self.issue(s,self.other,remember=True)
+        s.ui_nonce='fixture';s.deadline=float('inf')
+        server=HTTPServer(('127.0.0.1',0),m.Dashboard);server.mcp=s
+        thread=threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.01},daemon=True);thread.start()
+        def post(body,nonce='fixture'):
+            conn=http.client.HTTPConnection('127.0.0.1',server.server_port,timeout=5)
+            try:
+                conn.request('POST','/access-mode',json.dumps(body),{'Content-Type':'application/json','Origin':'http://127.0.0.1:'+str(server.server_port),'X-Local-Nonce':nonce})
+                result=conn.getresponse();result.read();return result.status
+            finally:conn.close()
+        try:
+            self.assertEqual(post({'mode':'full','confirm':'I understand','no_expiration':True},'wrong'),403)
+            self.assertIsNone(s.oauth_sessions.startup_access)
+            self.assertEqual(post({'mode':'full','confirm':'I understand','no_expiration':True}),204)
+            self.assertTrue(m.full_access_active(self.state()))
+            self.assertEqual(post({'mode':'review'}),204)
+            self.assertFalse(m.full_access_active(self.state()))
+        finally:server.shutdown();thread.join(2);server.server_close()
