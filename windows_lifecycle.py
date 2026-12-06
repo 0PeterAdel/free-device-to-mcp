@@ -30,15 +30,36 @@ def startup_command(exe,python,root):
     return str(exe),subprocess.list2cmdline([str(python),str(root),"--sign-in"]),str(root)
 
 def _same_path(a,b):
-    return os.path.normcase(os.path.abspath(a))==os.path.normcase(os.path.abspath(b))
+    if not a or not b or not Path(a).is_absolute() or not Path(b).is_absolute():return False
+    try:return os.path.samefile(a,b)
+    except OSError:return False
+
+def _windows_arguments(value):
+    # Compare the actual Windows argv rather than its equivalent quoting.
+    import ctypes
+    from ctypes import wintypes
+    parse=ctypes.windll.shell32.CommandLineToArgvW
+    parse.argtypes=[wintypes.LPCWSTR,ctypes.POINTER(ctypes.c_int)]
+    parse.restype=ctypes.POINTER(wintypes.LPWSTR)
+    free=ctypes.windll.kernel32.LocalFree
+    free.argtypes=[ctypes.c_void_p];free.restype=ctypes.c_void_p
+    n=ctypes.c_int()
+    ptr=parse("freemcp.exe "+value,ctypes.byref(n))
+    if not ptr:raise u.UpdateError("Cannot parse startup arguments.")
+    try:return [ptr[i] for i in range(1,n.value)]
+    finally:free(ctypes.cast(ptr,ctypes.c_void_p))
 
 def _check_shortcut(path,shell,expected):
     info=path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or getattr(info,"st_file_attributes",0)&0x400:
         raise u.UpdateError("Unexpected startup shortcut object.")
     link=shell.CreateShortcut(str(path))
-    if not (_same_path(link.TargetPath,expected[0]) and link.Arguments==expected[1] and _same_path(link.WorkingDirectory,expected[2])):
-        raise u.UpdateError("An existing startup shortcut belongs to another installation; it was not changed.")
+    actual_args=_windows_arguments(link.Arguments)
+    desired_args=_windows_arguments(expected[1])
+    if not _same_path(link.TargetPath,expected[0]):raise u.UpdateError("Startup shortcut target differs; it was not changed.")
+    if not _same_path(link.WorkingDirectory,expected[2]):raise u.UpdateError("Startup shortcut working directory differs; it was not changed.")
+    if not (len(actual_args)==len(desired_args)==3 and all(_same_path(actual_args[i],desired_args[i]) for i in (0,1)) and actual_args[2]==desired_args[2]=="--sign-in"):
+        raise u.UpdateError("Startup shortcut arguments differ; it was not changed.")
 
 def startup_shortcut(folder,shell,expected,action):
     """Manage only the exact shortcut created for this installation."""
@@ -52,7 +73,9 @@ def startup_shortcut(folder,shell,expected,action):
         with tempfile.TemporaryDirectory(prefix="freemcp-startup-",dir=folder.parent) as temp:
             staged=Path(temp)/STARTUP_NAME
             link=shell.CreateShortcut(str(staged))
-            link.TargetPath,link.Arguments,link.WorkingDirectory=expected
+            link.TargetPath=expected[0]
+            link.Arguments=expected[1]
+            link.WorkingDirectory=expected[2]
             link.Description="FreeMCP local desktop at Windows sign-in"
             link.Save()
             _check_shortcut(staged,shell,expected)
