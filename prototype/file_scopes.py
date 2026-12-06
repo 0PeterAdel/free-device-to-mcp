@@ -1,7 +1,7 @@
 """Locally granted, read-only project files (POSIX scopes / Windows full-file preview).
 
 Directory grants are volatile and bound to an OAuth client and logical workspace.
-POSIX rejects hidden entries, symlinks and absolute remote paths. Windows has an explicit broad local-file grant, not a containment boundary. No writes or special devices. This is not a sandbox for general commands.
+POSIX rejects hidden entries, symlinks and absolute remote paths. Windows has an explicit broad local-file grant, not a containment boundary; linked/reparse paths are rejected. No writes or special devices. This is not a sandbox for general commands.
 """
 import os
 import stat
@@ -74,7 +74,14 @@ def windows_path(path,directory):
         raise ValueError('Device paths are unavailable')
     import ctypes
     if ctypes.windll.kernel32.GetDriveTypeW(path[:3])!=3:raise ValueError('Only local fixed disks are available')
-    resolved=Path(path).resolve(strict=True)
+    # Do not trigger remote network access through a junction or symlink.
+    # This does not restrict ordinary directories to a selected project.
+    absolute=Path(os.path.abspath(path))
+    for item in reversed((absolute,*absolute.parents)):
+        info=item.lstat()
+        if getattr(info,'st_file_attributes',0)&0x400 or stat.S_ISLNK(info.st_mode):
+            raise ValueError('Reparse points are unavailable in the Windows file reader')
+    resolved=absolute.resolve(strict=True)
     if not re.fullmatch(r'[A-Za-z]:\\',resolved.anchor) or ctypes.windll.kernel32.GetDriveTypeW(resolved.anchor)!=3:
         raise ValueError('Only local fixed disks are available')
     info=resolved.stat()

@@ -314,7 +314,7 @@ def main():
         if helper_argv:
             # Same terminal; no new application window. Do not restart a failed
             # helper or infer a screenshot grant from starting the process.
-            try:screen=subprocess.Popen(helper_argv,cwd=ROOT,stdin=subprocess.DEVNULL)
+            try:screen=subprocess.Popen(helper_argv,cwd=ROOT,stdin=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0) if os.name=='nt' else 0)
             except OSError:print('Optional screen helper unavailable; bridge remains running.',file=sys.stderr)
         while bridge.poll() is None and not stop.is_set():
             if screen is not None and screen.poll() is not None:

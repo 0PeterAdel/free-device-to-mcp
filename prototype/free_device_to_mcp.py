@@ -848,7 +848,8 @@ def dispatch(m,s,principal=None):
                     else:
                         if set(a)!={'scope_id','workspace_id','path'}: raise ValueError('Invalid arguments')
                         content=file_scopes(s).read(principal,a['workspace_id'],a['scope_id'],a['path'])
-                if n in ('read_workspace_file','read_workspace_file_chunk'): audit(s,provider=provider,kind='security',status='disclosed',detail='Paired client read a file in an approved project scope')
+                if not principal_is_active(s,principal): raise ValueError('Authorization ended during file access')
+                if n in ('read_workspace_file','read_workspace_file_chunk'): audit(s,provider=provider,kind='security',status='disclosed',detail='Paired client read a file under its explicit local grant')
                 return {'jsonrpc':'2.0','id':mid,'result':{'content':content,'isError':False}}
             except (OSError,ValueError) as e:
                 return {'jsonrpc':'2.0','id':mid,'result':{'content':[{'type':'text','text':str(e) if isinstance(e,ValueError) else 'File unavailable within approved scope'}],'isError':True}}
