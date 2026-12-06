@@ -1,8 +1,7 @@
-"""Locally granted, read-only project directory access (POSIX preview).
+"""Locally granted, read-only project files (POSIX scopes / Windows full-file preview).
 
 Directory grants are volatile and bound to an OAuth client and logical workspace.
-No symlink following, absolute remote paths, hidden entries, special files, or writes.
-This is a boundary for these file tools, not a sandbox for general commands.
+POSIX rejects hidden entries, symlinks and absolute remote paths. Windows has an explicit broad local-file grant, not a containment boundary. No writes or special devices. This is not a sandbox for general commands.
 """
 import os
 import stat
@@ -73,8 +72,9 @@ def windows_path(path,directory):
         raise ValueError('Use an ordinary local drive path, not a device or network path')
     if any(re.fullmatch(r'(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\..*)?',p.rstrip(' .'),re.I) for p in path[3:].split('\\')):
         raise ValueError('Device paths are unavailable')
-    resolved=Path(path).resolve(strict=True)
     import ctypes
+    if ctypes.windll.kernel32.GetDriveTypeW(path[:3])!=3:raise ValueError('Only local fixed disks are available')
+    resolved=Path(path).resolve(strict=True)
     if not re.fullmatch(r'[A-Za-z]:\\',resolved.anchor) or ctypes.windll.kernel32.GetDriveTypeW(resolved.anchor)!=3:
         raise ValueError('Only local fixed disks are available')
     info=resolved.stat()

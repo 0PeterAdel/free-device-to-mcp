@@ -70,3 +70,25 @@ class PortableScreenTests(unittest.TestCase):
         p.step('x11',lambda:True,request=request,capture=lambda *_:'frame',helper_id=helper)
         self.assertEqual(len(seen),4)
         self.assertTrue(all(x['helper_id']==helper for x in seen))
+
+    def test_windows_capture_uses_primary_screen_without_focus(self):
+        from io import BytesIO
+        class FixtureImage:
+            size=(800,600)
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def convert(self,mode):return self
+            def save(self,buffer,**kw):buffer.write(b'\xff\xd8\xfffixture\xff\xd9')
+            def close(self):pass
+        from unittest.mock import Mock
+        grab=Mock(return_value=FixtureImage())
+        with patch.object(p,'backend',return_value='windows'),patch.object(p,'available',return_value=True):
+            self.assertEqual(p.capture_frame('windows',p.DEFAULT_BYTES,grab),b'\xff\xd8\xfffixture\xff\xd9')
+        grab.assert_called_once_with(all_screens=False)
+
+    def test_windows_default_helper_is_local_interactive_only(self):
+        import start
+        self.assertTrue(start.default_windows_screen_helper('nt',False,False))
+        self.assertFalse(start.default_windows_screen_helper('nt',True,False))
+        self.assertFalse(start.default_windows_screen_helper('nt',False,True))
+        self.assertFalse(start.default_windows_screen_helper('posix',False,False))

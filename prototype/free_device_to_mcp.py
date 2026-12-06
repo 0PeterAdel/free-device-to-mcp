@@ -471,7 +471,9 @@ def queue_command(s,a,principal=None):
         # Deduplication precedes filesystem checks: a completed job may have
         # intentionally moved its working directory or executable.
         if not os.path.isdir(cwd): raise ValueError('Invalid cwd')
-        if os.name=='nt':argv=[resolve_windows_executable(argv[0]),*argv[1:]]
+        if os.name=='nt':
+            argv=[resolve_windows_executable(argv[0]),*argv[1:]]
+            if os.path.basename(argv[0]).lower() in ('runas.exe','runas.com'):raise ValueError('Elevation is unavailable')
         if not os.path.isfile(argv[0]): raise ValueError('Use an existing absolute executable path')
         if request_id is not None and len(ids)>=MAX_REQUEST_IDS: raise ValueError('Request identity limit reached; not executed')
         archive=getattr(s,'job_archive',None)

@@ -19,3 +19,8 @@ class WindowsCommandDiscovery(unittest.TestCase):
         with patch.dict(os.environ,{'USERPROFILE':'C:\\Fixture','FREEMCP_SECRET_FIXTURE':'secret'}):
             self.assertEqual(m.command_environment()['USERPROFILE'],'C:\\Fixture')
             self.assertNotIn('FREEMCP_SECRET_FIXTURE',m.command_environment())
+
+    def test_explicit_shell_and_python_are_resolved(self):
+        self.assertTrue(Path(m.resolve_windows_executable('powershell')).is_file())
+        self.assertTrue(Path(m.resolve_windows_executable('cmd')).is_file())
+        self.assertTrue(Path(m.resolve_windows_executable('python')).is_file())
