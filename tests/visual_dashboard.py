@@ -105,6 +105,36 @@ async def main():
                     assert not errors,errors
                     print('PASS',name,flush=True)
                     await context.close()
+            # Reproduce the maximized dashboard with few log entries and a
+            # remembered unlimited command preference bounded by authorization.
+            with server.mcp.jobs_lock:
+                server.mcp.jobs.clear()
+                server.mcp.full_until=time.monotonic()+28*86400+17*3600
+                server.mcp.access_duration=None
+            for theme in ('light','dark'):
+                context=await browser.new_context(viewport={'width':1591,'height':960},color_scheme=theme)
+                page=await context.new_page()
+                await page.goto(f'http://127.0.0.1:{server.server_port}/')
+                await page.wait_for_function("document.getElementById('access-status').textContent==='Full Access'")
+                assert not await page.locator('#approvals').is_visible()
+                assert await page.locator('#full-mode').is_disabled()
+                assert await page.locator('#full-mode').evaluate("el=>getComputedStyle(el).opacity")== '1'
+                detail=await page.locator('#access-detail').inner_text()
+                assert 'No timer' in detail and 'authorization/session limit' in detail and '28d' in detail,detail
+                canvas=await page.evaluate("""() => ({
+                    root:getComputedStyle(document.documentElement).backgroundImage,
+                    body:getComputedStyle(document.body).backgroundColor,
+                    bodyHeight:document.body.getBoundingClientRect().height,
+                    footerBottom:document.querySelector('footer').getBoundingClientRect().bottom,
+                    mainWidth:document.querySelector('main').getBoundingClientRect().width,
+                    terminalHeight:document.querySelector('.terminal').getBoundingClientRect().height
+                })""")
+                assert 'gradient' in canvas['root'] and canvas['body']=='rgba(0, 0, 0, 0)',canvas
+                assert canvas['bodyHeight']>=959 and canvas['footerBottom']>=920,canvas
+                assert canvas['mainWidth']>=1200 and canvas['terminalHeight']>=300,canvas
+                await no_horizontal_overflow(page)
+                await page.screenshot(path=OUT/f'maximized-{theme}.png')
+                await context.close()
             await browser.close()
     finally:server.shutdown();thread.join(3);server.server_close()
 
