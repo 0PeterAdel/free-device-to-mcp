@@ -1,7 +1,11 @@
+import contextlib
 import http.client
 from http.server import HTTPServer
+import io
 import json
+import os
 from pathlib import Path
+import sys
 import tempfile
 import threading
 import time
@@ -12,6 +16,44 @@ from unittest import mock
 
 import start
 from prototype import free_device_to_mcp as m
+
+
+class FakeTunnelConnection:
+    def __init__(self, connect_error=None, request_error=None, response_error=None, payload=b'{"tunnels": []}', status=200):
+        self.connect_error=connect_error
+        self.request_error=request_error
+        self.response_error=response_error
+        self.payload=payload
+        self.status=status
+        self.closed=False
+
+    def connect(self):
+        if self.connect_error is not None:
+            raise self.connect_error
+
+    def request(self, method, path):
+        if self.request_error is not None:
+            raise self.request_error
+
+    def getresponse(self):
+        if self.response_error is not None:
+            raise self.response_error
+        payload=self.payload
+        return SimpleNamespace(status=self.status, read=lambda size: payload)
+
+    def close(self):
+        self.closed=True
+
+
+@contextlib.contextmanager
+def non_root_launcher():
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(mock.patch.object(start.os, 'geteuid', return_value=1000, create=True))
+        if os.name == 'nt':
+            import ctypes
+            stack.enter_context(mock.patch.object(ctypes.windll.shell32, 'IsUserAnAdmin', return_value=False))
+        yield
+
 
 class LauncherTests(unittest.TestCase):
     def test_duration_arguments(self):
@@ -28,15 +70,66 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(start.matching_origins([{**good,"config":{"addr":addr}}]),set())
         self.assertEqual(start.matching_origins([{"public_url":"https://unrelated.com","config":good["config"]}]),set())
 
-    def test_missing_local_agent_is_not_a_launch_failure(self):
-        # Windows can raise TimeoutError (or another OSError) for an unused
-        # loopback port instead of ConnectionRefusedError.
-        for error in (ConnectionRefusedError(), TimeoutError(), OSError()):
+    def test_refused_initial_connection_is_absent(self):
+        connection=FakeTunnelConnection(connect_error=ConnectionRefusedError())
+        self.assertIsNone(start.read_tunnels(platform='posix',connection_factory=lambda *args,**kwargs:connection))
+        self.assertTrue(connection.closed)
+
+    def test_windows_initial_connect_timeout_is_absent_after_bounded_retry(self):
+        connections=[]
+        def factory(*args,**kwargs):
+            connection=FakeTunnelConnection(connect_error=TimeoutError('timed out'))
+            connections.append(connection)
+            return connection
+        self.assertIsNone(start.read_tunnels(platform='nt',connection_factory=factory))
+        self.assertEqual(len(connections),start.NGROK_CONNECT_ATTEMPTS)
+        self.assertTrue(all(connection.closed for connection in connections))
+        # A connect timeout on POSIX is ambiguous, not proof that no agent exists.
+        with self.assertRaises(RuntimeError):
+            start.read_tunnels(platform='posix',connection_factory=factory)
+
+    def test_established_connection_timeout_aborts_without_second_agent(self):
+        for error in (TimeoutError('timed out'),ConnectionResetError('reset')):
             with self.subTest(error=type(error).__name__):
-                with mock.patch.object(start.http.client, 'HTTPConnection') as connection:
-                    connection.return_value.request.side_effect=error
-                    self.assertIsNone(start.read_tunnels())
-                connection.return_value.close.assert_called_once_with()
+                def factory(*args,**kwargs):
+                    return FakeTunnelConnection(response_error=error)
+                with mock.patch.object(start.http.client,'HTTPConnection',factory), \
+                     mock.patch.object(start,'load_config',return_value={}), \
+                     mock.patch.object(start,'ngrok_binary') as binary, \
+                     mock.patch.object(start.subprocess,'Popen') as popen, \
+                     mock.patch.object(sys,'argv',['start.py','--url','https://fixture.ngrok-free.dev']), \
+                     non_root_launcher():
+                    stderr=io.StringIO()
+                    with contextlib.redirect_stderr(stderr):
+                        self.assertEqual(start.main(),1)
+                self.assertIn('accepted a connection but did not return tunnel data',stderr.getvalue())
+                binary.assert_not_called()
+                popen.assert_not_called()
+
+    def test_successful_matching_tunnel_reuse_starts_no_ngrok(self):
+        origin='https://fixture.ngrok-free.dev'
+        payload=json.dumps({'tunnels':[{'public_url':origin,'config':{'addr':'http://127.0.0.1:8769'}}]}).encode()
+        def factory(*args,**kwargs):
+            return FakeTunnelConnection(payload=payload)
+        class Bridge:
+            returncode=0
+            def poll(self):
+                return 0
+        bridge=Bridge()
+        with mock.patch.object(start.http.client,'HTTPConnection',factory), \
+             mock.patch.object(start,'load_config',return_value={}), \
+             mock.patch.object(start,'save_config') as save, \
+             mock.patch.object(start,'ngrok_binary') as binary, \
+             mock.patch.object(start.subprocess,'Popen',return_value=bridge) as popen, \
+             mock.patch.object(sys,'argv',['start.py','--url',origin,'--no-app']), \
+             non_root_launcher():
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(start.main(),0)
+        binary.assert_not_called()
+        save.assert_called_once_with(origin,60)
+        popen.assert_called_once()
+        argv=popen.call_args.args[0]
+        self.assertEqual(Path(argv[1]),start.ROOT/'prototype'/'free_device_to_mcp.py')
 
     def test_config_path_keeps_linux_state_and_uses_appdata_on_windows(self):
         with tempfile.TemporaryDirectory() as directory:
