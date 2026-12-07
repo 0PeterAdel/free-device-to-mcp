@@ -227,7 +227,7 @@ def main():
     import gi
     gi.require_version("Gtk","3.0")
     gi.require_version("WebKit2","4.1")
-    from gi.repository import Gtk, WebKit2, GLib, Gio
+    from gi.repository import Gtk, Gdk, WebKit2, GLib, Gio
     import webbrowser
 
     class Application(Gtk.Application):
@@ -261,7 +261,12 @@ def main():
             self.screen_helper_id=secrets.token_hex(16)
             self.auto_start=startup_state()
             self.window=Gtk.ApplicationWindow(application=self,title="Free Device to MCP")
-            self.window.set_default_size(620,760)
+            # Prefer the same comfortable desktop size as Windows; the
+            # shared layout still adapts to tiling and narrow windows.
+            display=Gdk.Display.get_default()
+            monitor=(display.get_primary_monitor() or display.get_monitor(0)) if display and display.get_n_monitors() else None
+            work=monitor.get_workarea() if monitor else None
+            self.window.set_default_size(min(900,work.width) if work else 900,min(720,work.height) if work else 720)
             self.window.set_icon_name("free-device-to-mcp")
             self.window.connect("destroy",self.destroyed)
             # Leave standard window-manager decorations, no separate GTK toolbar.
