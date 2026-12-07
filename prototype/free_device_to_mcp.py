@@ -2449,8 +2449,10 @@ DASHBOARD_JS += r"""
    clearTimeout(run.timer);
    try{run.transition?.skipTransition();}catch(_){}
    try{run.animation?.cancel();}catch(_){}
+   if(run.frame)cancelAnimationFrame(run.frame);
    run.veil?.remove();
    root.classList.remove('theme-reveal-running');
+   for(const key of ['--theme-reveal-x','--theme-reveal-y','--theme-reveal-radius'])root.style.removeProperty(key);
  }
  function changeTheme(id,origin){
    finishReveal();
@@ -2461,7 +2463,7 @@ DASHBOARD_JS += r"""
    // A compositor animation is decoration, never a prerequisite for input.
    run.timer=setTimeout(()=>finishReveal(run),1200);
    const radius=Math.hypot(Math.max(origin.x,innerWidth-origin.x),Math.max(origin.y,innerHeight-origin.y));
-   const frames={clipPath:['circle(0px at '+origin.x+'px '+origin.y+'px)','circle('+radius+'px at '+origin.x+'px '+origin.y+'px)']};
+   root.style.setProperty('--theme-reveal-x',origin.x+'px');root.style.setProperty('--theme-reveal-y',origin.y+'px');root.style.setProperty('--theme-reveal-radius',(radius+2)+'px');
    // Prefer an actual circular reveal on every supporting engine. The
    // watchdog and focus cleanup also protect against suspended WebKit snapshots.
    if(typeof document.startViewTransition==='function'){
@@ -2469,10 +2471,7 @@ DASHBOARD_JS += r"""
      try{
        const vt=document.startViewTransition(()=>{if(activeReveal===run)run.commit();});
        run.transition=vt;
-       vt.ready.then(()=>{
-         if(activeReveal!==run)return;
-         try{run.animation=root.animate(frames,{duration:760,easing:'cubic-bezier(.16,1,.3,1)',pseudoElement:'::view-transition-new(root)'});}catch(_){finishReveal(run);}
-       }).catch(()=>finishReveal(run));
+       vt.ready.catch(()=>finishReveal(run));
        vt.updateCallbackDone?.catch(()=>finishReveal(run));
        vt.finished.catch(()=>{}).finally(()=>finishReveal(run));
        return;
@@ -2484,11 +2483,16 @@ DASHBOARD_JS += r"""
    // Fallback reveals the new canvas through an expanding aperture, without
    // cloning live DOM or capturing sensitive command output.
    const aperture='circle at '+origin.x+'px '+origin.y+'px';
-   const masks=[0,radius*.45,radius].map(r=>'radial-gradient('+aperture+',transparent '+r+'px,#000 '+(r+48)+'px)');
-   try{
-     run.animation=veil.animate([{opacity:.82,maskImage:masks[0],webkitMaskImage:masks[0]},{opacity:.5,maskImage:masks[1],webkitMaskImage:masks[1]},{opacity:0,maskImage:masks[2],webkitMaskImage:masks[2]}],{duration:620,easing:'cubic-bezier(.16,1,.3,1)'});
-     run.animation.finished.catch(()=>{}).finally(()=>finishReveal(run));
-   }catch(_){finishReveal(run);}
+   const started=performance.now();
+   const paint=(now)=>{
+     if(activeReveal!==run)return;
+     const progress=Math.max(0,Math.min(1,(now-started)/620)),eased=1-Math.pow(1-progress,3),r=eased*(radius+52);
+     const mask='radial-gradient('+aperture+',transparent '+r+'px,#000 '+(r+48)+'px)';
+     veil.style.maskImage=mask;veil.style.webkitMaskImage=mask;veil.style.opacity=String(.76*(1-progress));
+     if(progress===1){finishReveal(run);return;}
+     run.frame=requestAnimationFrame(paint);
+   };
+   paint(started);
  }
  window.addEventListener('blur',()=>finishReveal());
  window.addEventListener('pagehide',()=>finishReveal());
@@ -2556,7 +2560,8 @@ button.theme-gallery-card:focus-visible{outline:1px solid #fff;outline-offset:3p
 .theme-gallery-arrow:hover,.theme-gallery-close:hover,.theme-gallery-apply:hover{background:#ffffff26;filter:none}
 .theme-reveal-veil{position:fixed;inset:0;z-index:9999;pointer-events:none;background:var(--glass-bg,var(--canvas))}
 .theme-reveal-running::view-transition-old(root),.theme-reveal-running::view-transition-new(root){animation:none;mix-blend-mode:normal}
-.theme-reveal-running::view-transition-new(root){z-index:1}
+.theme-reveal-running::view-transition-new(root){z-index:1;animation:theme-radial-reveal .76s cubic-bezier(.16,1,.3,1) both}
+@keyframes theme-radial-reveal{from{clip-path:circle(0px at var(--theme-reveal-x) var(--theme-reveal-y));filter:brightness(1.07)}to{clip-path:circle(var(--theme-reveal-radius) at var(--theme-reveal-x) var(--theme-reveal-y));filter:brightness(1)}}
 @media(max-width:420px){.theme-gallery-content{padding:8px}.theme-gallery-track{height:145px}.theme-gallery-card{width:64%}.theme-gallery-head{top:-18px}.theme-gallery-footer{gap:7px}.theme-gallery-hint{text-align:center}.theme-gallery-nav{gap:7px}}
 @media(max-height:400px){.theme-gallery-content{padding:4px}.theme-gallery-track{height:130px;margin:3px 0}.theme-gallery-footer{margin-top:6px}.theme-gallery-head{top:-6px}}
 @media(prefers-reduced-motion:reduce){.theme-gallery-card,.theme-gallery-content,.theme-gallery::backdrop{transition:none!important;animation:none!important}}
