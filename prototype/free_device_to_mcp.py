@@ -2403,7 +2403,7 @@ DASHBOARD_JS += r"""
  const count=make('div','theme-gallery-count'),nav=make('div','theme-gallery-nav'),labels=make('div','theme-gallery-labels');labels.append(name,count);nav.append(previous,labels,next);
  const foot=make('div','theme-gallery-footer'),hint=make('span','theme-gallery-hint','← / →  Navigate · Enter  Apply · Esc  Close'),apply=make('button','theme-gallery-apply','Apply theme');apply.type='button';foot.append(hint,apply);
  content.append(head,track,nav,foot);dialog.append(content);document.body.append(dialog);
- let selected=0,returnFocus=null,transitioning=false,swipeStart=null,suppressClick=false;
+ let selected=0,returnFocus=null,activeReveal=null,swipeStart=null,suppressClick=false;
  const reduce=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
  function renderGallery(focus=false){
    const n=cards.length;
@@ -2418,33 +2418,62 @@ DASHBOARD_JS += r"""
  }
  function step(delta){selected=(selected+delta+cards.length)%cards.length;renderGallery(true);}
  function openGallery(origin){
-   if(dialog.open||transitioning||Array.from(document.querySelectorAll('dialog[open]')).some(d=>d!==settings))return;
+   if(dialog.open||Array.from(document.querySelectorAll('dialog[open]')).some(d=>d!==settings))return;
+   finishReveal();
    returnFocus=origin||document.activeElement;selected=Math.max(0,themes.findIndex(t=>t.id===select.value));renderGallery();
    dialog.showModal();trigger.setAttribute('aria-expanded','true');cards[selected].focus({preventScroll:true});
  }
  function closeGallery(){if(dialog.open)dialog.close();}
- dialog.addEventListener('close',()=>{trigger.setAttribute('aria-expanded','false');const target=returnFocus&&returnFocus.isConnected&&returnFocus!==document.body?returnFocus:trigger;returnFocus=null;target.focus({preventScroll:true});});
+ dialog.addEventListener('close',()=>{if(dialog.open)return;trigger.setAttribute('aria-expanded','false');const target=returnFocus&&returnFocus.isConnected&&returnFocus!==document.body?returnFocus:trigger;returnFocus=null;target.focus({preventScroll:true});});
+ function finishReveal(run=activeReveal){
+   if(!run||activeReveal!==run)return;
+   // Commit even if the engine suspended its snapshot callback on blur.
+   run.commit();
+   activeReveal=null;
+   clearTimeout(run.timer);
+   try{run.transition?.skipTransition();}catch(_){}
+   try{run.animation?.cancel();}catch(_){}
+   run.veil?.remove();
+   root.classList.remove('theme-reveal-running');
+ }
  function changeTheme(id,origin){
-   if(id===select.value||transitioning)return;
-   const commit=()=>setTheme(id);
-   if(reduce()){commit();return;}
-   transitioning=true;
+   finishReveal();
+   if(id===select.value)return;
+   if(reduce()||document.hidden){setTheme(id);return;}
+   const run={applied:false,commit(){if(!this.applied){this.applied=true;setTheme(id);}}};
+   activeReveal=run;
+   // A compositor animation is decoration, never a prerequisite for input.
+   run.timer=setTimeout(()=>finishReveal(run),950);
    const radius=Math.hypot(Math.max(origin.x,innerWidth-origin.x),Math.max(origin.y,innerHeight-origin.y));
    const frames={clipPath:['circle(0px at '+origin.x+'px '+origin.y+'px)','circle('+radius+'px at '+origin.x+'px '+origin.y+'px)']};
-   if(typeof document.startViewTransition==='function'){
+   // Native WebKit may suspend snapshot transitions on window deactivation.
+   // Avoid its root snapshot entirely; use the non-blocking reveal instead.
+   const webkit=/AppleWebKit/i.test(navigator.userAgent)&&!/(Chrome|Chromium|Edg)\//i.test(navigator.userAgent);
+   if(!webkit&&typeof document.startViewTransition==='function'){
      root.classList.add('theme-reveal-running');
-     let vt;
-     try{vt=document.startViewTransition(commit);}catch(_){root.classList.remove('theme-reveal-running');commit();transitioning=false;return;}
-     vt.ready.then(()=>{try{root.animate(frames,{duration:620,easing:'cubic-bezier(.22,.8,.2,1)',pseudoElement:'::view-transition-new(root)'});}catch(_){}}).catch(()=>{});
-     vt.updateCallbackDone?.catch(()=>{});vt.finished.catch(()=>{}).finally(()=>{root.classList.remove('theme-reveal-running');transitioning=false;});
-   }else{
-     commit();
-     // WebKit fallback: animate a non-interactive light veil, without cloning live or sensitive DOM.
-     const veil=make('div','theme-reveal-veil');document.body.append(veil);
-     if(typeof veil.animate!=='function'){veil.remove();transitioning=false;return;}
-     try{const motion=veil.animate([{opacity:.35,clipPath:frames.clipPath[0]},{opacity:.12,clipPath:frames.clipPath[1]},{opacity:0,clipPath:frames.clipPath[1]}],{duration:450,easing:'ease-out'});motion.finished.catch(()=>{}).finally(()=>{veil.remove();transitioning=false;});}catch(_){veil.remove();transitioning=false;}
+     try{
+       const vt=document.startViewTransition(()=>{if(activeReveal===run)run.commit();});
+       run.transition=vt;
+       vt.ready.then(()=>{
+         if(activeReveal!==run)return;
+         try{run.animation=root.animate(frames,{duration:620,easing:'cubic-bezier(.22,.8,.2,1)',pseudoElement:'::view-transition-new(root)'});}catch(_){finishReveal(run);}
+       }).catch(()=>finishReveal(run));
+       vt.updateCallbackDone?.catch(()=>finishReveal(run));
+       vt.finished.catch(()=>{}).finally(()=>finishReveal(run));
+       return;
+     }catch(_){root.classList.remove('theme-reveal-running');}
    }
+   run.commit();
+   const veil=make('div','theme-reveal-veil');run.veil=veil;document.body.append(veil);
+   try{
+     run.animation=veil.animate([{opacity:.36,clipPath:frames.clipPath[0]},{opacity:.14,clipPath:frames.clipPath[1]},{opacity:0,clipPath:frames.clipPath[1]}],{duration:450,easing:'ease-out'});
+     run.animation.finished.catch(()=>{}).finally(()=>finishReveal(run));
+   }catch(_){finishReveal(run);}
  }
+ window.addEventListener('blur',()=>finishReveal());
+ window.addEventListener('pagehide',()=>finishReveal());
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)finishReveal();});
+ window.addEventListener('focus',()=>{finishReveal();if(dialog.open)cards[selected].focus({preventScroll:true});});
  function choose(){
    const t=themes[selected],b=cards[selected].getBoundingClientRect(),origin={x:b.left+b.width/2,y:b.top+b.height/2};
    closeGallery();changeTheme(t.id,origin);
