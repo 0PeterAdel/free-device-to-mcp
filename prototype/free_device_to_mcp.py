@@ -2660,7 +2660,7 @@ DASHBOARD_JS += r"""
 DASHBOARD_CSS += r"""
 .theme-gallery-trigger{display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap}.theme-trigger-shortcut{font:600 10px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;border:1px solid currentColor;border-radius:5px;padding:2px 4px;opacity:.78}
 .theme-gallery-settings{margin-top:8px}
-dialog.theme-gallery{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;padding:0;border:0;border-radius:0;background:transparent;color:#f4f6fa;box-shadow:none;overflow:hidden;overscroll-behavior:contain}
+dialog.theme-gallery{position:fixed;inset:0;margin:0;width:100vw;height:100vh;max-width:none;max-height:none;box-sizing:border-box;padding:0;border:0;border-radius:0;background:transparent;color:#f4f6fa;box-shadow:none;overflow:hidden;overscroll-behavior:contain}
 dialog.theme-gallery[open]{display:grid;place-items:center}
 .theme-gallery::backdrop{background:#10131db0;-webkit-backdrop-filter:blur(12px) saturate(115%);backdrop-filter:blur(12px) saturate(115%);animation:theme-backdrop-in .22s ease both}
 .theme-gallery-content{position:relative;width:min(1100px,100%);min-width:0;text-align:center;background:none;box-shadow:none;padding:8px 12px;animation:theme-gallery-in .36s cubic-bezier(.16,1,.3,1) both}
