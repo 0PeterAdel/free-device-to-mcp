@@ -66,7 +66,7 @@ def main():
     # of the public main branch. No production URL or remote is changed.
     fixture = HOME / "candidate-repository"
     subprocess.run(["git", "clone", "--no-hardlinks", str(ROOT), str(fixture)], check=True)
-    subprocess.run(["git", "-C", str(fixture), "branch", "-M", "main"], check=True)
+    subprocess.run(["git", "-C", str(fixture), "checkout", "-B", "main", "HEAD"], check=True)
     env = dict(os.environ, GIT_CONFIG_COUNT="2",
                GIT_CONFIG_KEY_0=f"url.{fixture.as_uri()}.insteadOf",
                GIT_CONFIG_VALUE_0="https://github.com/0PeterAdel/free-device-to-mcp.git",
@@ -97,9 +97,23 @@ def main():
         assert state.stdout.strip() == "inactive", state.stdout
     # Validate the actual installed GTK/WebKit bindings and offline document
     # inside a disposable X server without connecting any provider.
-    subprocess.run(["xvfb-run", "-a", "/usr/bin/python3", "-c",
-                    "import gi; gi.require_version('Gtk','3.0'); gi.require_version('WebKit2','4.1'); from gi.repository import Gtk,WebKit2; assert Gtk.init_check()[0]; assert WebKit2.WebView() is not None; from desktop_app import offline_html; assert 'Bridge offline' in offline_html()"],
-                   cwd=SOURCE, check=True)
+    read_fd, write_fd = os.pipe()
+    display = subprocess.Popen(["Xvfb", "-displayfd", str(write_fd), "-screen", "0",
+                                "1024x768x24", "-nolisten", "tcp"],
+                               pass_fds=(write_fd,))
+    os.close(write_fd)
+    try:
+        assert select.select([read_fd], [], [], 15)[0], "Xvfb not ready"
+        number = os.read(read_fd, 32).decode().strip()
+        assert number.isdigit(), number
+        subprocess.run(["/usr/bin/python3", "-c",
+                        "import gi; gi.require_version('Gtk','3.0'); gi.require_version('WebKit2','4.1'); from gi.repository import Gtk,WebKit2; assert Gtk.init_check()[0]; assert WebKit2.WebView() is not None; from desktop_app import offline_html; assert 'Bridge offline' in offline_html()"],
+                       cwd=SOURCE, env=dict(os.environ, DISPLAY=":"+number),
+                       timeout=30, check=True)
+    finally:
+        os.close(read_fd)
+        display.terminate()
+        display.wait(timeout=10)
     interactive([str(BIN / "freemcp"), "uninstall"], [
         ("Remove FreeMCP service, command and desktop entry", "yes"),
     ])
