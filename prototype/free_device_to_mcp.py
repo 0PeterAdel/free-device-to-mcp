@@ -1542,7 +1542,7 @@ const pollState=tick;tick=async function(){await pollState();providerState(data)
 """
 
 DASHBOARD_CSS += r"""
-#session-settings{margin-top:0;min-height:28px;font-size:11px;padding:3px 8px}
+.header-controls #session-settings{margin-top:0}
 .session-editor{margin-bottom:8px}.session-editor input{width:100%;min-height:36px;border:1px solid var(--line);border-radius:7px;padding:7px;background:var(--inset);color:var(--ink);font:inherit}.session-actions{display:flex;gap:8px;margin-top:8px}.session-actions button{min-height:44px}.session-editor input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 """
 DASHBOARD_JS += r"""
