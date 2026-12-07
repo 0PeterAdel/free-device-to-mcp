@@ -21,7 +21,7 @@ internal static class Program
         using var identity = WindowsIdentity.GetCurrent();
         if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
         {
-            MessageBox.Show("Run FreeMCP as a regular user, not Administrator.", "FreeMCP");
+            GlassNotice.Show(null,"Regular account required","Run FreeMCP as a regular user, not Administrator.");
             return 2;
         }
         bool signIn=args.Length==3 && args[2]=="--sign-in";
@@ -29,7 +29,7 @@ internal static class Program
             !Path.IsPathFullyQualified(args[1]) || !File.Exists(args[0]) ||
             !File.Exists(Path.Combine(args[1], "start.py")))
         {
-            MessageBox.Show("Start the desktop from windows/run.ps1 in the FreeMCP checkout.", "FreeMCP");
+            GlassNotice.Show(null,"Setup required","Start the desktop from windows/run.ps1 in the FreeMCP checkout.");
             return 2;
         }
         int? minutes=60;
@@ -37,7 +37,7 @@ internal static class Program
         {
             if (args[3]=="none") minutes=null;
             else if (int.TryParse(args[3],out int value) && value>=1 && value<=1440) minutes=value;
-            else { MessageBox.Show("Invalid bridge duration.","FreeMCP"); return 2; }
+            else { GlassNotice.Show(null,"Invalid bridge duration","Choose a valid duration."); return 2; }
         }
         using var singleton=new Mutex(true,@"Local\FreeMCP.Desktop",out bool first);
         if (!first) return 0;
@@ -70,6 +70,72 @@ internal static class WindowGeometry
         }
         if (Fit(new Rectangle(0,0,1920,1040),96,Rectangle.Empty,true).Size != new Size(620,760))
             throw new InvalidOperationException("Default size changed");
+    }
+}
+
+internal static class GlassNotice
+{
+    internal static bool Show(IWin32Window? owner, string title, string message, string accept="OK",
+        bool confirm=false, bool danger=false, string? theme=null)
+    {
+        bool dark=theme=="dark";
+        if (theme!="dark" && theme!="light")
+        {
+            try { dark=(int?)Microsoft.Win32.Registry.GetValue(
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "AppsUseLightTheme",1)==0; } catch { }
+        }
+        bool hc=SystemInformation.HighContrast;
+        Color canvas=hc?SystemColors.Window:dark?Color.FromArgb(26,28,35):Color.FromArgb(244,248,252);
+        Color surface=hc?SystemColors.Control:dark?Color.FromArgb(37,41,51):Color.FromArgb(229,237,248);
+        Color ink=hc?SystemColors.WindowText:dark?Color.FromArgb(242,243,248):Color.FromArgb(32,51,78);
+        Color muted=hc?SystemColors.WindowText:dark?Color.FromArgb(185,189,203):Color.FromArgb(80,98,126);
+        Color accent=hc?SystemColors.Highlight:dark?Color.FromArgb(193,218,255):Color.FromArgb(49,91,198);
+        Color edge=hc?SystemColors.WindowText:dark?Color.FromArgb(85,89,101):Color.FromArgb(187,203,220);
+        Color warning=hc?SystemColors.WindowText:dark?Color.FromArgb(255,176,190):Color.FromArgb(155,38,60);
+        using var dialog=new Form {
+            Text="FreeMCP", BackColor=canvas, ForeColor=ink, Font=SystemFonts.MessageBoxFont,
+            AutoScaleMode=AutoScaleMode.Dpi, FormBorderStyle=FormBorderStyle.SizableToolWindow,
+            StartPosition=owner is null?FormStartPosition.CenterScreen:FormStartPosition.CenterParent,
+            ShowInTaskbar=false, MinimizeBox=false, MaximizeBox=false
+        };
+        var layout=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(16)};
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var eyebrow=new Label {Text=confirm?"FREE MCP · LOCAL CONFIRMATION":"FREE MCP · NOTICE",AutoSize=true,ForeColor=muted,Margin=new Padding(3,3,3,6)};
+        using var headingFont=new Font(dialog.Font.FontFamily,dialog.Font.Size+4,FontStyle.Bold);
+        var heading=new Label {Text=title,AutoSize=true,Font=headingFont,ForeColor=ink,Margin=new Padding(3,3,3,10)};
+        var body=new TextBox {Text=message,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,
+            BorderStyle=BorderStyle.None,WordWrap=true,Dock=DockStyle.Fill,BackColor=canvas,ForeColor=muted,TabStop=true,Margin=new Padding(3,0,3,12)};
+        Button MakeButton(string text,DialogResult result,Color color,Color border) {
+            var b=new Button {Text=text,DialogResult=result,AutoSize=true,MinimumSize=new Size(112,36),
+                Padding=new Padding(10,4,10,4),FlatStyle=FlatStyle.Flat,BackColor=surface,ForeColor=color,
+                UseVisualStyleBackColor=false,Margin=new Padding(4)};
+            b.FlatAppearance.BorderColor=border;return b;
+        }
+        var buttons=new FlowLayoutPanel {Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,
+            WrapContents=true,FlowDirection=FlowDirection.RightToLeft};
+        var yes=MakeButton(accept,DialogResult.OK,danger?warning:ink,danger?warning:accent);
+        var no=MakeButton("Cancel",DialogResult.Cancel,ink,edge);
+        buttons.Controls.Add(yes);
+        if (confirm) buttons.Controls.Add(no);
+        dialog.CancelButton=confirm?no:yes;
+        // Enter starts on the safe action; approving requires deliberately selecting the affirmative button.
+        dialog.AcceptButton=confirm?no:yes;
+        layout.Controls.Add(eyebrow,0,0);layout.Controls.Add(heading,0,1);
+        layout.Controls.Add(body,0,2);layout.Controls.Add(buttons,0,3);dialog.Controls.Add(layout);
+        layout.SizeChanged+=(_,_)=>heading.MaximumSize=new Size(Math.Max(80,layout.ClientSize.Width-layout.Padding.Horizontal-8),0);
+        dialog.Load+=(_,_)=>{
+            var work=owner is Control c?Screen.FromControl(c).WorkingArea:Screen.FromPoint(Cursor.Position).WorkingArea;
+            int Scale(int n)=>(int)Math.Round(n*dialog.DeviceDpi/96.0);
+            dialog.MinimumSize=new Size(Math.Min(Scale(300),work.Width),Math.Min(Scale(260),work.Height));
+            dialog.Size=new Size(Math.Min(Scale(540),work.Width),Math.Min(Scale(360),work.Height));
+        };
+        dialog.Shown+=(_,_)=>{body.SelectionStart=0;body.SelectionLength=0;(confirm?no:yes).Focus();};
+        return (owner is null?dialog.ShowDialog():dialog.ShowDialog(owner))==DialogResult.OK;
     }
 }
 
@@ -185,8 +251,9 @@ internal sealed class DesktopWindow : Form
             var core = view.CoreWebView2;
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.IsWebMessageEnabled = false;
-            // Keep dashboard's explicit local approval dialogs visible.
-            core.Settings.AreDefaultScriptDialogsEnabled = true;
+            // Dashboard approvals are in-page glass dialogs; unexpected script dialogs fail closed.
+            core.Settings.AreDefaultScriptDialogsEnabled = false;
+            core.ScriptDialogOpening += (_, e) => { /* No Accept(): reject unexpected script dialogs. */ };
             core.Settings.IsZoomControlEnabled = true;
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreDefaultContextMenusEnabled = false;
@@ -220,7 +287,7 @@ internal sealed class DesktopWindow : Form
         {
             if (IsDisposed || closing) return;
             ShowOffline("Could not initialize Microsoft Edge WebView2.");
-            if (MessageBox.Show(this,"WebView2 initialization failed before the bridge started. Switch to browser mode?","FreeMCP",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)==DialogResult.Yes)
+            if (GlassNotice.Show(this,"Browser mode","WebView2 initialization failed before the bridge started. Switch to browser mode?","Use browser",confirm:true))
             { UseBrowserFallback=true; BeginInvoke(new Action(Close)); }
         }
     }
@@ -229,7 +296,7 @@ internal sealed class DesktopWindow : Form
     {
         // Only the exact three documented provider links; no arbitrary URLs or native bridge.
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-        catch { MessageBox.Show("Could not open the provider link in your browser.", "FreeMCP"); }
+        catch { GlassNotice.Show(null,"Provider link unavailable","Could not open the provider link in your browser."); }
     }
 
     private static async Task<bool> PortIsFreeAsync(int port)
@@ -446,7 +513,7 @@ internal sealed class DesktopWindow : Form
         if (storageBusy || child is not null || busy || updating || closing) return;
         storageBusy=true;UpdateButtons();storageStatus.Text="Checking native private storage…";
         try { await LifecycleAsync("install-storage"); }
-        catch (Exception ex) { MessageBox.Show(this,ex.Message,"FreeMCP private storage"); }
+        catch (Exception ex) { GlassNotice.Show(this,"Private storage",ex.Message); }
         finally { storageBusy=false; await RefreshStorageAsync(); await RefreshStartupAsync(); }
     }
 
@@ -466,7 +533,7 @@ internal sealed class DesktopWindow : Form
         startupBusy=true; UpdateButtons();
         try { var state=await LifecycleAsync(desired?"startup-enable":"startup-disable",Environment.ProcessPath!);
             startupEnabled=state.GetProperty("enabled").GetBoolean();
-        } catch (Exception ex) { MessageBox.Show(this,ex.Message,"FreeMCP startup"); }
+        } catch (Exception ex) { GlassNotice.Show(this,"Startup preference",ex.Message); }
         finally { startup.Checked=startupEnabled; startupBusy=false; UpdateButtons(); }
     }
 
@@ -502,6 +569,17 @@ internal sealed class DesktopWindow : Form
     {
         if (updating || checkingUpdates || busy || closing || storageBusy || updateCurrent is null || updateTarget is null) return;
         string current=updateCurrent,target=updateTarget;
+        string? theme=null;
+        if (view.Visible && ready && view.CoreWebView2 is not null)
+        {
+            try { theme=JsonSerializer.Deserialize<string>(await view.CoreWebView2.ExecuteScriptAsync("document.documentElement.dataset.theme || ''")); }
+            catch { /* System palette remains available even when the bridge is offline. */ }
+        }
+        if (updating || checkingUpdates || busy || closing || storageBusy || current!=updateCurrent || target!=updateTarget) return;
+        if (!GlassNotice.Show(this,"Update and restart FreeMCP?",
+            "Install the verified official main revision "+target[..7]+".\n\nRunning or pending commands must finish first. Remembered OAuth connections can resume if their credentials remain valid. Temporary device grants reset. Full Access resets unless explicitly saved for the same remembered connections. Your ngrok settings are preserved.",
+            "Update & restart",confirm:true,theme:theme)) return;
+        if (updating || checkingUpdates || busy || closing || storageBusy || current!=updateCurrent || target!=updateTarget) return;
         bool online=child is not null && !child.HasExited;
         string owner=Guid.NewGuid().ToString("N");
         bool reserved=false, stopped=false, moved=false;
