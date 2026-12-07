@@ -143,6 +143,45 @@ async def native_dialog_checks(browser,theme):
     await context.close()
 
 
+async def liquid_glass_checks(browser,url):
+    # The light material must respond to explicit choice as well as system
+    # theme, and retain readable foregrounds with a non-opaque surface.
+    context=await browser.new_context(viewport={'width':1200,'height':800},color_scheme='dark')
+    page=await context.new_page()
+    await page.goto(url)
+    await page.wait_for_function("document.getElementById('auth').textContent==='Connected'")
+    async def material():
+        return await page.evaluate("""() => {
+            const panel=document.querySelector('.access-panel'),s=getComputedStyle(panel),root=getComputedStyle(document.documentElement);
+            return {surface:root.getPropertyValue('--surface').trim(),color:s.color,bg:s.backgroundColor,
+              image:s.backgroundImage,blur:s.backdropFilter||s.webkitBackdropFilter,
+              radius:s.borderRadius,ink:root.getPropertyValue('--ink').trim()};
+        }""")
+    dark=await material()
+    await page.evaluate("const t=document.getElementById('theme');t.value='light';t.dispatchEvent(new Event('change'))")
+    light=await material()
+    assert light['ink']=='#20292e' and dark['ink']!=light['ink'],(light,dark)
+    assert light['image']!='none' and light['radius']=='18px',light
+    assert 'rgba' in light['surface'] and light['surface']!=dark['surface'],light
+    assert light['bg'].startswith('rgba('),light
+    supported=await page.evaluate("CSS.supports('backdrop-filter','blur(1px)')||CSS.supports('-webkit-backdrop-filter','blur(1px)')")
+    if supported: assert 'blur(18px)' in light['blur'],light
+    await no_horizontal_overflow(page)
+    await page.screenshot(path=OUT/'liquid-glass-explicit-light.png',full_page=True)
+    await page.locator('#session-settings').click()
+    await contained(page,'#session-editor')
+    await page.screenshot(path=OUT/'liquid-glass-settings.png')
+    await page.keyboard.press('Escape')
+    await page.evaluate("const t=document.getElementById('theme');t.value='dark';t.dispatchEvent(new Event('change'))")
+    assert (await material())['ink']==dark['ink']
+    await page.evaluate("const t=document.getElementById('theme');t.value='system';t.dispatchEvent(new Event('change'))")
+    await page.emulate_media(color_scheme='light')
+    assert (await material())['ink']==light['ink']
+    await page.reload()
+    assert (await material())['ink']==light['ink']
+    await context.close()
+
+
 async def main():
     OUT.mkdir(parents=True,exist_ok=True)
     server=HTTPServer(('127.0.0.1',0),m.Dashboard);server.mcp=fixture()
@@ -151,6 +190,7 @@ async def main():
         async with async_playwright() as p:
             engine=os.environ.get('FREEMCP_VISUAL_ENGINE','chromium')
             browser=await getattr(p,engine).launch()
+            await liquid_glass_checks(browser,f'http://127.0.0.1:{server.server_port}/')
             for theme in ('light','dark'):
                 await dashboard_dialog_checks(browser,f'http://127.0.0.1:{server.server_port}/',theme)
                 await native_dialog_checks(browser,theme)
