@@ -52,8 +52,8 @@ internal static class WindowGeometry
     internal static Rectangle Fit(Rectangle work, int dpi, Rectangle previous, bool initial)
     {
         int Scale(int value) => (int)Math.Round(value * dpi / 96.0);
-        int width = Math.Min(initial ? Scale(620) : Math.Max(1, previous.Width), work.Width);
-        int height = Math.Min(initial ? Scale(760) : Math.Max(1, previous.Height), work.Height);
+        int width = Math.Min(initial ? Scale(900) : Math.Max(1, previous.Width), work.Width);
+        int height = Math.Min(initial ? Scale(720) : Math.Max(1, previous.Height), work.Height);
         int x = initial ? work.Left + (work.Width - width) / 2 : Math.Clamp(previous.Left, work.Left, work.Right - width);
         int y = initial ? work.Top + (work.Height - height) / 2 : Math.Clamp(previous.Top, work.Top, work.Bottom - height);
         return new Rectangle(x, y, width, height);
@@ -68,7 +68,7 @@ internal static class WindowGeometry
             var result=Fit(work,dpi,new Rectangle(-3000,3000,5000,5000),initial);
             if (!work.Contains(result) || result.Width<1 || result.Height<1) throw new InvalidOperationException("Window escaped work area");
         }
-        if (Fit(new Rectangle(0,0,1920,1040),96,Rectangle.Empty,true).Size != new Size(620,760))
+        if (Fit(new Rectangle(0,0,1920,1040),96,Rectangle.Empty,true).Size != new Size(900,720))
             throw new InvalidOperationException("Default size changed");
     }
 }
@@ -177,7 +177,7 @@ internal sealed class DesktopWindow : Form
     { Timeout = TimeSpan.FromSeconds(2) };
     private Process? child;
     internal bool UseBrowserFallback { get; private set; }
-    private bool ready, busy, polling, closing, allowClose, navigating, stopSent, checkingUpdates;
+    private bool ready, busy, polling, closing, allowClose, navigating, stopSent, checkingUpdates, updateConfirming;
     private string? expectedResource;
     private DateTime startedAt;
 
@@ -440,7 +440,7 @@ internal sealed class DesktopWindow : Form
         refresh.Enabled = ready && !busy && !closing && !updating && child is not null;
         origin.Enabled = !busy && !closing && !updating && child is null;
         duration.Enabled = origin.Enabled;
-        updates.Enabled = !checkingUpdates && !closing && !updating;
+        updates.Enabled = !checkingUpdates && !closing && !updating && !updateConfirming;
         installUpdate.Enabled = updates.Enabled && !busy && !storageBusy && updateCurrent is not null && updateTarget is not null;
         startup.Enabled = startupKnown && !startupBusy && !closing && !updating && !storageBusy;
         setupStorage.Enabled=storageKnown && !storageAvailable && !storageBusy && !busy && !updating && !closing && child is null;
@@ -539,7 +539,7 @@ internal sealed class DesktopWindow : Form
 
     private async Task CheckUpdatesAsync()
     {
-        if (checkingUpdates || updating || busy || closing) return;
+        if (checkingUpdates || updating || busy || closing || updateConfirming) return;
         checkingUpdates=true; updateRequested=false; lastUpdateCheck=DateTime.UtcNow;
         updateCurrent=updateTarget=null; updateStatus.Text="Checking updates…"; UpdateButtons();
         try
@@ -567,19 +567,25 @@ internal sealed class DesktopWindow : Form
 
     private async Task ApplyUpdateAsync()
     {
-        if (updating || checkingUpdates || busy || closing || storageBusy || updateCurrent is null || updateTarget is null) return;
+        if (updating || checkingUpdates || busy || closing || storageBusy || updateConfirming || updateCurrent is null || updateTarget is null) return;
         string current=updateCurrent,target=updateTarget;
-        string? theme=null;
-        if (view.Visible && ready && view.CoreWebView2 is not null)
+        updateConfirming=true; UpdateButtons();
+        bool approved=false;
+        try
         {
-            try { theme=JsonSerializer.Deserialize<string>(await view.CoreWebView2.ExecuteScriptAsync("document.documentElement.dataset.theme || ''")); }
-            catch { /* System palette remains available even when the bridge is offline. */ }
+            string? theme=null;
+            if (view.Visible && ready && view.CoreWebView2 is not null)
+            {
+                try { theme=JsonSerializer.Deserialize<string>(await view.CoreWebView2.ExecuteScriptAsync("document.documentElement.dataset.theme || ''")); }
+                catch { /* System palette remains available even when the bridge is offline. */ }
+            }
+            if (updating || checkingUpdates || busy || closing || storageBusy || current!=updateCurrent || target!=updateTarget) return;
+            approved=GlassNotice.Show(this,"Update and restart FreeMCP?",
+                "Install the verified official main revision "+target[..7]+".\n\nRunning or pending commands must finish first. Remembered OAuth connections can resume if their credentials remain valid. Temporary device grants reset. Full Access resets unless explicitly saved for the same remembered connections. Your ngrok settings are preserved.",
+                "Update & restart",confirm:true,theme:theme);
         }
-        if (updating || checkingUpdates || busy || closing || storageBusy || current!=updateCurrent || target!=updateTarget) return;
-        if (!GlassNotice.Show(this,"Update and restart FreeMCP?",
-            "Install the verified official main revision "+target[..7]+".\n\nRunning or pending commands must finish first. Remembered OAuth connections can resume if their credentials remain valid. Temporary device grants reset. Full Access resets unless explicitly saved for the same remembered connections. Your ngrok settings are preserved.",
-            "Update & restart",confirm:true,theme:theme)) return;
-        if (updating || checkingUpdates || busy || closing || storageBusy || current!=updateCurrent || target!=updateTarget) return;
+        finally { updateConfirming=false; if (!IsDisposed) UpdateButtons(); }
+        if (!approved || IsDisposed || updating || checkingUpdates || busy || closing || storageBusy || current!=updateCurrent || target!=updateTarget) return;
         bool online=child is not null && !child.HasExited;
         string owner=Guid.NewGuid().ToString("N");
         bool reserved=false, stopped=false, moved=false;
@@ -627,7 +633,7 @@ internal sealed class DesktopWindow : Form
     {
         if (allowClose) return;
         e.Cancel = true;
-        if (closing || busy || checkingUpdates || updating || startupBusy || storageBusy) return;
+        if (closing || busy || checkingUpdates || updating || updateConfirming || startupBusy || storageBusy) return;
         closing = true; UpdateButtons();
         if (!await StopAsync()) { closing = false; UpdateButtons(); return; }
         poll.Stop(); http.Dispose(); allowClose = true;
