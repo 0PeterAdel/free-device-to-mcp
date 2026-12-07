@@ -2402,7 +2402,7 @@ DASHBOARD_JS += r"""
  const name=make('div','theme-gallery-name');name.setAttribute('aria-live','polite');
  const count=make('div','theme-gallery-count'),nav=make('div','theme-gallery-nav'),labels=make('div','theme-gallery-labels');labels.append(name,count);nav.append(previous,labels,next);
  const foot=make('div','theme-gallery-footer'),hint=make('span','theme-gallery-hint','← / →  Navigate · Enter  Apply · Esc  Close'),apply=make('button','theme-gallery-apply','Apply theme');apply.type='button';foot.append(hint,apply);
- content.append(head,track,nav,foot);dialog.append(content);document.body.append(dialog);
+ content.append(head,track,nav,foot);dialog.append(content);
  let selected=0,returnFocus=null,activeReveal=null,swipeStart=null,suppressClick=false;
  const reduce=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
  function renderGallery(focus=false){
@@ -2417,14 +2417,30 @@ DASHBOARD_JS += r"""
    if(focus)cards[selected].focus({preventScroll:true});
  }
  function step(delta){selected=(selected+delta+cards.length)%cards.length;renderGallery(true);}
+ function restoreGalleryFocus(){
+   // Keep focus in Settings if it launched the gallery, otherwise return to
+   // the stable launcher. Do not return to a field that suppresses bare T.
+   const target=settings.open&&browse.isConnected?browse:trigger;
+   returnFocus=null;target.focus({preventScroll:true});
+ }
  function openGallery(origin){
    if(dialog.open||Array.from(document.querySelectorAll('dialog[open]')).some(d=>d!==settings))return;
    finishReveal();
-   returnFocus=origin||document.activeElement;selected=Math.max(0,themes.findIndex(t=>t.id===select.value));renderGallery();
-   dialog.showModal();trigger.setAttribute('aria-expanded','true');cards[selected].focus({preventScroll:true});
+   returnFocus=origin||document.activeElement;swipeStart=null;suppressClick=false;
+   selected=Math.max(0,themes.findIndex(t=>t.id===select.value));renderGallery();
+   // Reattach on every opening so the native top layer has a fresh lifecycle.
+   if(!dialog.isConnected)document.body.append(dialog);
+   try{dialog.showModal();trigger.setAttribute('aria-expanded','true');cards[selected].focus({preventScroll:true});}
+   catch(_){dialog.remove();trigger.setAttribute('aria-expanded','false');restoreGalleryFocus();}
  }
- function closeGallery(){if(dialog.open)dialog.close();}
- dialog.addEventListener('close',()=>{if(dialog.open)return;trigger.setAttribute('aria-expanded','false');const target=returnFocus&&returnFocus.isConnected&&returnFocus!==document.body?returnFocus:trigger;returnFocus=null;target.focus({preventScroll:true});});
+ function closeGallery(){
+   if(!dialog.open&&!dialog.isConnected)return;
+   if(dialog.open)dialog.close();
+   dialog.remove();swipeStart=null;suppressClick=false;
+   trigger.setAttribute('aria-expanded','false');restoreGalleryFocus();
+ }
+ dialog.addEventListener('cancel',e=>{e.preventDefault();closeGallery();});
+ dialog.addEventListener('close',()=>{if(!dialog.open&&dialog.isConnected)closeGallery();});
  function finishReveal(run=activeReveal){
    if(!run||activeReveal!==run)return;
    // Commit even if the engine suspended its snapshot callback on blur.
@@ -2485,16 +2501,17 @@ DASHBOARD_JS += r"""
  track.addEventListener('pointercancel',()=>{swipeStart=null;suppressClick=false;});
  track.addEventListener('pointerup',e=>{if(swipeStart===null)return;const dx=e.clientX-swipeStart;swipeStart=null;if(Math.abs(dx)>40){suppressClick=true;step(dx<0?1:-1);setTimeout(()=>{suppressClick=false;},100);}});
  dialog.addEventListener('keydown',e=>{
+   if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeGallery();return;}
    if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)){
      e.preventDefault();e.stopPropagation();if(e.key==='Home'){selected=0;renderGallery(true);}else if(e.key==='End'){selected=cards.length-1;renderGallery(true);}else step(['ArrowLeft','ArrowUp'].includes(e.key)?-1:1);
    }else if(e.key==='Enter'&&e.target.closest('.theme-gallery-card')){e.preventDefault();choose();}
  });
  document.addEventListener('keydown',e=>{
-   if(e.defaultPrevented||e.repeat||e.isComposing||e.altKey||e.metaKey||e.shiftKey||e.key.toLowerCase()!=='t'||dialog.open)return;
+   if(e.defaultPrevented||e.repeat||e.isComposing||e.altKey||e.metaKey||e.shiftKey||String(e.key).toLowerCase()!=='t'||dialog.open)return;
    const target=e.target;const typing=target instanceof Element&&(target.closest('input,textarea,select,[contenteditable=true],[role=textbox]')||target.isContentEditable);
-   if(typing||Array.from(document.querySelectorAll('dialog[open]')).some(d=>d!==settings))return;
-   e.preventDefault();openGallery(document.activeElement);
- });
+   if((typing&&!e.ctrlKey)||Array.from(document.querySelectorAll('dialog[open]')).some(d=>d!==settings))return;
+   e.preventDefault();e.stopPropagation();openGallery(document.activeElement);
+ },true);
 })();
 """
 DASHBOARD_CSS += r"""
