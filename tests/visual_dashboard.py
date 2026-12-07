@@ -352,7 +352,8 @@ async def theme_gallery_checks(browser,url):
         i.focus();
     }""")
     await page.locator('#session-editor').wait_for(state='hidden')
-    await page.wait_for_function("document.getElementById('session-settings').getAttribute('aria-expanded')==='false'")
+    # Locator polling does not evaluate strings through CSP-protected eval.
+    await page.locator('#session-settings[aria-expanded="false"]').wait_for(state='attached')
     field=page.locator('#theme-test-input')
     assert await field.evaluate('el=>document.activeElement===el'), 'Settings close stole focus'
     await page.keyboard.press('t')
