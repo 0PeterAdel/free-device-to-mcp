@@ -1553,7 +1553,7 @@ function refreshSelect(select){select.dispatchEvent(new Event('change',{bubbles:
 function loadFullChoice(){fullMinutes.value=fullPreference===null?60:fullPreference;fullChoice.value=fullPreference===null?'never':['15','30','60','120','480','720','1440'].includes(String(fullPreference))?String(fullPreference):'custom';refreshSelect(fullChoice);}
 sessionChoice.onchange=syncSessionChoice;fullChoice.onchange=syncFullChoice;
 function closeSessionEditor(){if(sessionEditor.open)sessionEditor.close();}
-sessionEditor.addEventListener('close',()=>{sessionSettings.setAttribute('aria-expanded','false');sessionSettings.focus();});
+sessionEditor.addEventListener('close',()=>{if(!sessionEditor.open)sessionSettings.setAttribute('aria-expanded','false');});
 sessionEditor.addEventListener('click',e=>{if(e.target===sessionEditor)closeSessionEditor();});
 sessionSettings.onclick=()=>{if(sessionEditor.open)return;
  if(data){if(data.session_duration===null||data.remaining===null)sessionChoice.value='never';else{const n=data.session_duration||Math.min(1440,Math.max(1,Math.ceil(data.remaining/60)));sessionMinutes.value=n;sessionChoice.value=['30','60','120','480','720','1440'].includes(String(n))?String(n):'custom';}}
@@ -2136,7 +2136,17 @@ DASHBOARD_JS += r"""
      selectTab(button.dataset.settingsTab,true);
    });
  }
- sessionEditor.addEventListener('close',()=>{if(returnFocus&&returnFocus.isConnected)returnFocus.focus();returnFocus=null;});
+ sessionEditor.addEventListener('close',()=>{
+   // Native close is queued; never let a stale event steal focus from a
+   // control the user has already selected or a newly opened Settings dialog.
+   if(sessionEditor.open)return;
+   const target=returnFocus&&returnFocus.isConnected?returnFocus:sessionSettings;
+   returnFocus=null;
+   const active=document.activeElement;
+   if(!active||active===document.body||active===sessionSettings||sessionEditor.contains(active)){
+     target.focus({preventScroll:true});
+   }
+ });
  selectTab('general');
 })();
 """
