@@ -82,7 +82,10 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("fetch('/startup-access'",js)
         self.assertIn("storeFullPreference(minutes)",js)
         self.assertNotIn("changeAccess('full',60)",js)
-        self.assertIn("confirm('Enable Full Access",js)
+        self.assertIn("await confirmAction('Enable Full Access",js)
+        self.assertIn("if(e.isTrusted)finish(true)",js)
+        self.assertIn("return ok&&before===approvalState()",js)
+        self.assertNotRegex(js,r"\b(?:confirm|alert|prompt)\s*\(")
         state=json.loads(self.get('/state'))
         self.assertEqual(state['access_mode'],'review')
         self.state.access_duration=120
