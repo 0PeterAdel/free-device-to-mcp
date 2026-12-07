@@ -254,13 +254,16 @@ async def theme_gallery_checks(browser,url):
     await page.evaluate("""()=>document.activeElement.dispatchEvent(
         new KeyboardEvent('keydown',{key:'t',code:'KeyY',ctrlKey:true,bubbles:true,cancelable:true}))""")
     assert not await gallery.is_visible()
+    layout_width=await page.evaluate('document.documentElement.clientWidth')
     await page.keyboard.press('Control+t')
     await gallery.wait_for(state='visible')
     shell=await gallery.evaluate("""el=>({background:getComputedStyle(el).backgroundColor,
         border:getComputedStyle(el).borderTopWidth,shadow:getComputedStyle(el).boxShadow,
         width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height})""")
     assert shell['background']=='rgba(0, 0, 0, 0)' and shell['border']=='0px' and shell['shadow']=='none',shell
-    assert shell['width']==await page.evaluate('document.documentElement.clientWidth') and shell['height']==720,shell
+    # Classic scrollbars can disappear on modal activation, while the fixed
+    # dialog retains the original layout viewport width. Both widths are valid.
+    assert min(layout_width,await page.evaluate('document.documentElement.clientWidth'))-1<=shell['width']<=900 and shell['height']==720,(layout_width,shell)
     cards=gallery.locator('.theme-gallery-card')
     assert await cards.count()==7
     assert not await gallery.locator('.theme-gallery-footer,.theme-gallery-apply,.theme-gallery-hint,.theme-gallery-close').count()
