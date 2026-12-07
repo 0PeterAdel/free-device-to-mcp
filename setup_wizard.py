@@ -104,16 +104,48 @@ def assess(*, system=None, machine=None, version=None, is_regular=None,
         checks.append(Check("PowerShell / Python launcher", "ready" if ready else "blocked",
                             "The current Windows prerequisite setup requires PowerShell and py -3."))
         checks.append(Check("Native installer", "attention",
-                            "Prerequisite setup only; native installation is not implemented by this wizard yet."))
+                            "Portable setup; native installer is tracked separately."))
     elif system == "Darwin":
+        action = "macos"
         checks.append(Check("Native installer", "attention",
-                            "macOS is currently portable-only; use the documented regular-user launcher."))
+                            "Portable setup; native installer is tracked separately."))
     else:
         checks.append(Check("Operating system", "blocked", "Unsupported setup platform."))
+    if action in ("windows", "macos") and not ngrok_found:
+        checks.append(Check("Portable prerequisite", "blocked",
+                            "Install ngrok from https://ngrok.com/download and rerun setup."))
     return Plan(system, machine, tuple(checks), action)
 
 
-def main(argv=None, *, assess_plan=assess, input_fn=input, execute=subprocess.call):
+def portable_configuration(input_fn, load_config, validate_origin, validate_duration):
+    """Collect public settings only; leave credentials and existing state alone."""
+    config = load_config()
+    if config.get("origin"):
+        saved = validate_origin(config["origin"])
+        print("An existing launcher configuration is available.")
+    else:
+        saved = None
+    while True:
+        value = input_fn("Assigned ngrok HTTPS domain" + (" [Enter to keep saved]" if saved else "") + ": ").strip()
+        try:
+            origin = validate_origin(value or saved)
+            break
+        except (ValueError, TypeError):
+            print("Enter the assigned ngrok HTTPS domain, not a token or /mcp URL.")
+    default = config.get("minutes", 60)
+    validate_duration(default)
+    while True:
+        value = input_fn("Session minutes (1–1440), none, or Enter to keep default: ").strip().lower()
+        try:
+            minutes = default if not value else None if value == "none" else int(value)
+            validate_duration(minutes)
+            return origin, minutes
+        except (ValueError, TypeError):
+            print("Choose 1–1440 minutes or none.")
+
+
+def main(argv=None, *, assess_plan=assess, input_fn=input, execute=subprocess.call,
+         config_api=None, run_probe=probe, ngrok_locator=None):
     parser = argparse.ArgumentParser(description="FreeMCP unified setup entry point")
     parser.add_argument("--check", action="store_true", help="Read-only prerequisite assessment")
     parser.add_argument("--json", action="store_true", help="Print read-only assessment as JSON")
@@ -123,27 +155,59 @@ def main(argv=None, *, assess_plan=assess, input_fn=input, execute=subprocess.ca
         print(json.dumps({**asdict(plan), "can_continue": plan.can_continue}))
     else:
         print("FreeMCP setup |", plan.platform, plan.architecture)
+        print("1/3  Check this device")
         for check in plan.checks:
             print(f"  [{check.status.upper()}] {check.name}: {check.detail}")
         print("Guide: docs/installation.md")
     if args.check or args.json:
         return int(any(c.status == "blocked" for c in plan.checks))
     if not plan.can_continue:
+        print("Resolve the blocked prerequisites and run setup again.")
         return 1
     if not sys.stdin.isatty():
         print("Interactive terminal required. Use --check for read-only automation.")
         return 1
     try:
-        if input_fn("Continue to the existing platform setup? [y/N] ").strip().lower() not in ("y", "yes"):
+        print("2/3  Configure FreeMCP")
+        if plan.action == "linux":
+            if input_fn("Continue to Linux setup (dependencies, ngrok and app-menu registration)? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("No changes made.")
+                return 0
+            result = execute([sys.executable, str(ROOT / "setup")], cwd=ROOT)
+            if result == 0:
+                print("3/3  Ready — open Free Device to MCP from your application menu.")
+            return result
+
+        if config_api is None:
+            import start as config_api
+        if ngrok_locator is None:
+            ngrok_locator = config_api.ngrok_binary
+        binary = ngrok_locator()
+        if not binary or not run_probe([binary, "config", "check"]):
+            print("ngrok configuration is not ready. Set up your agent locally:")
+            print("https://dashboard.ngrok.com/get-started/your-authtoken")
+            print("Rerun this wizard afterward. Never paste your token here.")
+            return 1
+        print("Use your assigned domain from https://dashboard.ngrok.com/domains.")
+        print("The wizard does not read credentials or start a tunnel.")
+        origin, minutes = portable_configuration(input_fn, config_api.load_config,
+                                                config_api.ngrok_origin, config_api.duration_arguments)
+        print("Proposed launcher:", origin)
+        print("Session:", "No expiration" if minutes is None else str(minutes) + " minutes")
+        if input_fn("Apply this configuration" + (" and run Windows prerequisite setup" if plan.action == "windows" else "") + "? [y/N] ").strip().lower() not in ("y", "yes"):
             print("No changes made.")
             return 0
-        if plan.action == "linux":
-            command = [sys.executable, str(ROOT / "setup")]
-        else:
-            command = ["powershell.exe", "-NoProfile", "-File", str(ROOT / "windows/setup.ps1")]
-        return execute(command, cwd=ROOT)
-    except (KeyboardInterrupt, EOFError, OSError):
-        print("Setup stopped.")
+        if plan.action == "windows":
+            result = execute(["powershell.exe", "-NoProfile", "-File", str(ROOT / "windows/setup.ps1")], cwd=ROOT)
+            if result != 0:
+                return result
+        config_api.save_config(origin, minutes)
+        print("3/3  Configuration saved. Start FreeMCP when ready:")
+        print("  py -3 start.py" if plan.action == "windows" else "  python3 start.py")
+        print("No service or tunnel was started. Pairing and access permissions remain separate.")
+        return 0
+    except (KeyboardInterrupt, EOFError, OSError, ValueError, TypeError):
+        print("Setup stopped. Check the local configuration and prerequisites.")
         return 1
 
 
