@@ -107,6 +107,25 @@ py -3 start.py
 
 When prompted, paste your assigned ngrok HTTPS URL (without /mcp). If the dashboard does not open, visit [http://127.0.0.1:8770](http://127.0.0.1:8770/) on the same computer. Copy the Server URL and follow the [AI connection guide](clients.md).
 
+#### Windows prerequisite preflight (optional)
+
+Before the first launch, you can confirm the prerequisites from the same regular-user PowerShell window. These checks only read local state; they do not start a tunnel, the bridge or any listener.
+
+```powershell
+git --version
+py -3 --version
+py -3 -c "import sys; print(sys.version_info >= (3, 11))"
+Get-Command ngrok
+ngrok version
+ngrok config check
+```
+
+- `py -3 --version` should report Python 3.11 or newer, and the one-line check should print `True`. `start.py` is launched with the `py -3` launcher, so `python` or `python3` working is not a substitute.
+- `Get-Command ngrok` shows which `ngrok` the launcher will find on `PATH`; `ngrok version` confirms that it runs.
+- `ngrok config check` reads your local ngrok configuration. On a Windows machine where ngrok had never been configured, it reported that the configuration file could not be found. Authenticate with the official [Authtoken page](https://dashboard.ngrok.com/get-started/your-authtoken) as described above, then run it again. It does not prove that your token or domain is valid.
+
+If a command is not recognised after installing, close and reopen PowerShell so the updated `PATH` is loaded. If `py` is missing, reinstall Python from [python.org](https://www.python.org/downloads/) with the Python launcher included. This section does not change the installer or runtime; the portable preview and private-storage limitations described here still apply.
+
 The launcher saves the origin and duration in `%APPDATA%\free-device-to-mcp\launcher.json`; an earlier `%USERPROFILE%\.config\free-device-to-mcp\launcher.json` is reused when present. If `ngrok` is not on `PATH`, the launcher also checks `ngrok.exe` under `%LOCALAPPDATA%\ngrok`, `%PROGRAMFILES%\ngrok`, `%USERPROFILE%\ngrok`, Chocolatey and the system drive. A refused local ngrok API connection, or the Windows initial-connect timeout that an unused loopback port can produce, is treated as “no running agent” instead of a launch failure; if a connection succeeds but the inspection response times out or resets, the launcher stops with a diagnostic instead of starting a second tunnel.
 
 Windows private persistence now uses built-in Windows APIs through Python ctypes, with no pywin32 requirement. Current-user DPAPI, private NTFS ACLs and the existing `%LOCALAPPDATA%/FreeMCP-private-v1` layout are preserved. If native storage is unavailable, no plaintext fallback is used. Do not run as administrator. Real-device validation remains in #59.
