@@ -103,6 +103,8 @@ class ReliableJobs(unittest.TestCase):
         second_args=self.args("print('second')",workspace_id=b,request_id='shared-key')
         second=m.queue_command(self.s,second_args)
         self.assertEqual(second['status'],'queued')
+        self.assertEqual(second['approval'],'full_access')
+        self.assertIn('No additional approval is required',second['message'])
         self.assertNotEqual(first['id'],second['id'])
         self.assertEqual(m.queue_command(self.s,second_args)['id'],second['id'])
         self.assertEqual([j['id'] for j in m.list_commands(self.s,a)['jobs']],[first['id']])
