@@ -1402,7 +1402,7 @@ async function tick(){try{const r=await fetch('/state',{cache:'no-store'});if(!r
 
 DASHBOARD_CSS += r"""body{background:#f7f9fc;color:#23395e}header{background:#fff;border-color:#dce3ed}.logo{color:#4169da;border-color:#cbd9f6;background:#eaf0ff}.brand small,.eyebrow,footer,p,label,.note,.time,.details,.stats small{color:#526689}.stats article,.panel{background:#fff;border-color:#dce3ed;box-shadow:0 4px 16px #23395e08}.field,select,.event pre{background:#f4f6fa;color:#23395e;border-color:#dce3ed}.pill,.tag{color:#526689;border-color:#dce3ed}.pill.ok,.event .state.success,.event .state.connected{color:#217e5e;border-color:#a5d8c4}.event .state{color:#526689}.event .state.failed,.event .state.denied{color:#a32d39}.event{border-color:#e1e6ee}button{background:#eaf0ff;color:#294da8;border-color:#cbd9f6;padding:8px 12px}button:hover{background:#dce7ff}button:focus-visible,select:focus-visible{outline:2px solid #4169da;outline-offset:2px}.notice{background:#edf3ff;color:#23395e;border-color:#cbd9f6}a{color:#315bc6}ol{color:#526689}#approvals{margin-bottom:24px}#jobs pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f6fa;padding:12px;border-radius:8px}#jobs button{margin-right:8px}#jobs article{border-top:1px solid #dce3ed;padding:12px 0}"""
 DASHBOARD_JS += r"""
-let jobSignature=''; const originalRender=render;render=function(){originalRender();const sig=JSON.stringify(data.jobs);if(sig===jobSignature)return;jobSignature=sig;const box=el('jobs');box.replaceChildren();const pending=data.jobs.filter(j=>j.status==='awaiting approval');const running=data.jobs.filter(j=>['queued','running','cancelling'].includes(j.status));el('approvals').hidden=pending.length+running.length===0;for(const j of running){const a=node('article');a.append(node('strong','',j.status==='cancelling'?'Cancelling…':j.status==='queued'?'Command queued':'Command running'),node('pre','',JSON.stringify(j.argv)),node('p','note','Workspace: '+((data.workspaces||[]).find(w=>w.id===j.workspace_id)?.name||j.workspace_id||'default')+' · Timeout: '+j.timeout_seconds+' seconds'));const b=node('button','','Cancel command');b.disabled=j.status==='cancelling';b.onclick=async()=>{if(!await confirmAction('Cancel command','Cancel this command?','Cancel command',true))return;b.disabled=true;try{const r=await fetch('/cancel-command',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({id:j.id})});if(!r.ok)throw Error();await tick();}catch(e){b.disabled=false;await showNotice('Cancellation failed');}};a.append(b);box.append(a);}txt('approval-note',pending.length?'Review the exact executable, arguments and directory. An approved command runs with your OS account permissions.':'No pending commands.');for(const j of pending){const a=node('article');a.append(node('strong','',j.reason),node('pre','',JSON.stringify(j.argv,null,2)),node('p','note','Workspace: '+((data.workspaces||[]).find(w=>w.id===j.workspace_id)?.name||j.workspace_id||'default')+' · Working directory: '+j.cwd+' · Timeout: '+j.timeout_seconds+'s'));for(const decision of ['approve','reject']){const b=node('button','',decision==='approve'?'Approve this command':'Reject');b.onclick=async()=>{if(decision==='approve'&&!await confirmAction('Approve command','Run exactly the displayed command with your user permissions?','Run command',true))return;b.disabled=true;try{const r=await fetch('/decision',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({id:j.id,decision})});if(!r.ok)throw Error();await tick();}catch(e){b.disabled=false;await showNotice('Decision failed or expired');}};a.append(b);}box.append(a);}};
+let jobSignature=''; const originalRender=render;render=function(){originalRender();const sig=JSON.stringify(data.jobs);if(sig===jobSignature)return;jobSignature=sig;const box=el('jobs');box.replaceChildren();const pending=data.jobs.filter(j=>j.status==='awaiting approval');const running=data.jobs.filter(j=>['queued','running','cancelling'].includes(j.status));el('approvals').hidden=pending.length+running.length===0;for(const j of running){const a=node('article');a.append(node('strong','',j.status==='cancelling'?'Cancelling…':j.status==='queued'?'Command queued':'Command running'),node('pre','',JSON.stringify(j.argv)),node('p','note','Workspace: '+((data.workspaces||[]).find(w=>w.id===j.workspace_id)?.name||j.workspace_id||'default')+' · Timeout: '+j.timeout_seconds+' seconds'));const b=node('button','','Cancel command');b.disabled=j.status==='cancelling';b.onclick=async()=>{if(!await confirmAction('Cancel command','Cancel this command?','Cancel command',true,b))return;b.disabled=true;try{const r=await fetch('/cancel-command',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({id:j.id})});if(!r.ok)throw Error();await tick();}catch(e){b.disabled=false;await showNotice('Cancellation failed');}};a.append(b);box.append(a);}txt('approval-note',pending.length?'Review the exact executable, arguments and directory. An approved command runs with your OS account permissions.':'No pending commands.');for(const j of pending){const a=node('article');a.append(node('strong','',j.reason),node('pre','',JSON.stringify(j.argv,null,2)),node('p','note','Workspace: '+((data.workspaces||[]).find(w=>w.id===j.workspace_id)?.name||j.workspace_id||'default')+' · Working directory: '+j.cwd+' · Timeout: '+j.timeout_seconds+'s'));for(const decision of ['approve','reject']){const b=node('button','',decision==='approve'?'Approve this command':'Reject');b.onclick=async()=>{if(decision==='approve'&&!await confirmAction('Approve command','Run exactly the displayed command with your user permissions?','Run command',true,b))return;b.disabled=true;try{const r=await fetch('/decision',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({id:j.id,decision})});if(!r.ok)throw Error();await tick();}catch(e){b.disabled=false;await showNotice('Decision failed or expired');}};a.append(b);}box.append(a);}};
 """
 
 # UI UX Pro Max accessibility and theme guidance, applied to the existing HTML UI.
@@ -1434,9 +1434,9 @@ const durationLabel=n=>n===null?'No expiration':n+' minutes';
 function validFullPreference(n){return n===null||Number.isInteger(n)&&n>=1&&n<=1440;}
 function syncAccessPreference(){txt('full-mode','Full Access · '+durationLabel(fullPreference));}
 function storeFullPreference(minutes){if(!validFullPreference(minutes))return;fullPreference=minutes;try{localStorage.setItem('fdmcp-full-duration',JSON.stringify(minutes));}catch(_){}syncAccessPreference();}
-async function changeAccess(mode,minutes=fullPreference){
+async function changeAccess(mode,minutes=fullPreference,trigger=el('full-mode')){
  if(!data)return false;
- if(mode==='full'&&!await confirmAction('Enable Full Access','Enable Full Access for all currently linked providers '+(minutes===null?'without a timer (until revoked or authorization expires)':'for up to '+minutes+' minutes')+'? New commands execute without individual review and can read, change or delete files accessible to your account. If every linked provider is remembered, this choice also survives Stop/Start without renewing its deadline. Only enable on a trusted test account. This is not a sandbox. Continue?','Enable Full Access',true))return false;
+ if(mode==='full'&&!await confirmAction('Enable Full Access','Enable Full Access for all currently linked providers '+(minutes===null?'without a timer (until revoked or authorization expires)':'for up to '+minutes+' minutes')+'? New commands execute without individual review and can read, change or delete files accessible to your account. If every linked provider is remembered, this choice also survives Stop/Start without renewing its deadline. Only enable on a trusted test account. This is not a sandbox. Continue?','Enable Full Access',true,trigger))return false;
  const payload=mode==='full'?{mode,confirm:'I understand',...(minutes===null?{no_expiration:true}:{minutes})}:{mode};
  try{const r=await fetch('/access-mode',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify(payload)});if(!r.ok)throw Error();if(mode==='full')storeFullPreference(minutes);await tick();return true;}catch(_){await showNotice('Access mode not changed');return false;}
 }
@@ -1495,7 +1495,7 @@ render=function(){renderWithAccess();providerState(data);
  for(const provider of providers){
  const name={chatgpt:'ChatGPT',claude:'Claude',gemini:'Gemini'}[provider];if(!name)continue;
  const b=node('button','','Disconnect '+name);b.type='button';
- b.onclick=async()=>{if(!data||!await confirmAction('Disconnect '+name,'Disconnect '+name+' and revoke its saved authorization?','Disconnect',true))return;b.disabled=true;
+ b.onclick=async()=>{if(!data||!await confirmAction('Disconnect '+name,'Disconnect '+name+' and revoke its saved authorization?','Disconnect',true,b))return;b.disabled=true;
  try{const r=await fetch('/forget-provider',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({provider,confirm:'Disconnect provider'})});if(!r.ok)throw Error();await tick();}
  catch(_){await showNotice('Disconnect failed.');}finally{b.disabled=false;}};
  root.append(b);
@@ -1526,7 +1526,7 @@ el('cancel-session').onclick=closeSessionEditor;
 saveFull.onclick=async()=>{const never=fullChoice.value==='never',custom=fullChoice.value==='custom',minutes=never?null:Number(custom?fullMinutes.value:fullChoice.value);
  if(!never&&((custom&&!fullMinutes.checkValidity())||!Number.isInteger(minutes)||minutes<1||minutes>1440)){txt('full-feedback','Choose a valid duration.');return;}
  saveFull.disabled=true;
- try{if(data&&data.access_mode==='full'){if(!await changeAccess('full',minutes)){txt('full-feedback','Active access was not changed.');return;}}else if(data){const r=await fetch('/access-preference',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({minutes})});if(!r.ok){txt('full-feedback','Preference was not changed.');return;}}storeFullPreference(minutes);loadFullChoice();if(data)render();txt('full-feedback',data&&data.access_mode==='full'?'Saved and active.':'Saved. Full Access still requires local confirmation.');}finally{saveFull.disabled=false;}
+ try{if(data&&data.access_mode==='full'){if(!await changeAccess('full',minutes,saveFull)){txt('full-feedback','Active access was not changed.');return;}}else if(data){const r=await fetch('/access-preference',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({minutes})});if(!r.ok){txt('full-feedback','Preference was not changed.');return;}}storeFullPreference(minutes);loadFullChoice();if(data)render();txt('full-feedback',data&&data.access_mode==='full'?'Saved and active.':'Saved. Full Access still requires local confirmation.');}finally{saveFull.disabled=false;}
 };
 saveSession.onclick=async()=>{const never=sessionChoice.value==='never',custom=sessionChoice.value==='custom',minutes=Number(custom?sessionMinutes.value:sessionChoice.value);
  if(!data||(!never&&((custom&&!sessionMinutes.checkValidity())||!Number.isInteger(minutes)||minutes<1||minutes>1440))){txt('session-feedback','Choose a valid duration while the bridge is online.');return;}
@@ -1938,7 +1938,7 @@ DASHBOARD_JS += r"""
  send.onclick=async()=>{
    if(!data||!data.connected){txt('share-feedback','Pair an active client first.');return;}
    const f=choose.files[0];if(!f||!f.size||f.size>10485760){txt('share-feedback','Select a file up to 10 MiB.');return;}
-   const workspace_id=el('share-workspace').value;if(!workspace_id){txt('share-feedback','Choose a connected provider.');return;}if(!await confirmAction('Share file','Share '+f.name+' ('+f.size+' bytes) with '+el('share-workspace').selectedOptions[0].textContent+' for up to 10 minutes? It may be processed by that provider. Revocation cannot retract data already received.','Share file',true))return;
+   const workspace_id=el('share-workspace').value;if(!workspace_id){txt('share-feedback','Choose a connected provider.');return;}if(!await confirmAction('Share file','Share '+f.name+' ('+f.size+' bytes) with '+el('share-workspace').selectedOptions[0].textContent+' for up to 10 minutes? It may be processed by that provider. Revocation cannot retract data already received.','Share file',true,send))return;
    send.disabled=true;
    try{const bytes=new Uint8Array(await f.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
      const r=await fetch('/share-file',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({name:f.name,mime:f.type||'application/octet-stream',data:btoa(binary),workspace_id,confirm:'Share this file'})});
@@ -1960,7 +1960,7 @@ DASHBOARD_JS += r"""
  b.onclick=async()=>{
    if(!data||pending||!data.history_supported)return;
    const enable=!data.history_enabled;
-   if(!await confirmAction(enable?'Enable private history':'Purge private history',enable?'Retain potentially sensitive command output on this device for up to 7 days? The same OAuth client may retrieve it after reauthorization. No execution grants will be saved.':'Disable persistent history and delete all retained results for this bridge origin?',enable?'Enable history':'Delete history',true))return;
+   if(!await confirmAction(enable?'Enable private history':'Purge private history',enable?'Retain potentially sensitive command output on this device for up to 7 days? The same OAuth client may retrieve it after reauthorization. No execution grants will be saved.':'Disable persistent history and delete all retained results for this bridge origin?',enable?'Enable history':'Delete history',true,b))return;
    pending=true;b.disabled=true;
    try{const r=await fetch('/job-history',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({action:enable?'enable':'disable',confirm:'I understand'})});if(!r.ok)throw Error();await tick();}catch(_){await showNotice('History preference was not changed. Check local service logs.');}finally{pending=false;if(data)render();}
  };
@@ -2008,7 +2008,7 @@ DASHBOARD_JS += r"""
    if(!data||grant.disabled)return;
    const path='*',workspace_id=el('scope-workspace').value.trim(),minutes=prefs.fileMinutes||null,max_bytes=prefs.fileMiB*1048576;
    if(!workspace_id){txt('scope-feedback','Choose a connected provider.');return;}
-   if(!await confirmAction('Allow full file access','Allow the paired AI client broad read-only access to regular files readable by your OS account, including hidden and potentially private files, in workspace '+workspace_id+' for '+describe(prefs.fileMinutes)+' with a '+prefs.fileMiB+' MiB per-file limit? File contents may be sent to the provider. Revoke anytime. This is separate from terminal access.','Allow read access',true))return;
+   if(!await confirmAction('Allow full file access','Allow the paired AI client broad read-only access to regular files readable by your OS account, including hidden and potentially private files, in workspace '+workspace_id+' for '+describe(prefs.fileMinutes)+' with a '+prefs.fileMiB+' MiB per-file limit? File contents may be sent to the provider. Revoke anytime. This is separate from terminal access.','Allow read access',true,grant))return;
    grant.disabled=true;
    try{const r=await fetch('/grant-file-scope',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Nonce':data.nonce},body:JSON.stringify({path,workspace_id,minutes,max_bytes,confirm:'Grant full file access'})});if(!r.ok)throw Error();txt('scope-feedback','Read access granted. Provider can call list_file_scopes.');await tick();}catch(_){txt('scope-feedback','Grant failed. Check the selected provider, duration and platform.');}finally{if(data)render();}
  };
@@ -2262,7 +2262,7 @@ function createGlassDialogs(prefix){
      dialog.addEventListener('cancel',e=>{e.preventDefault();finish(false);});
      dialog.addEventListener('close',()=>finish(false));
      // Escape and dismissal never approve. Keep the safe button focused first.
-     try{dialog.showModal();(notice?yes:no).focus({preventScroll:true});}catch(_){finish(false);}
+     try{if(trigger&&trigger.isConnected&&!trigger.disabled)trigger.focus({preventScroll:true});dialog.showModal();(notice?yes:no).focus({preventScroll:true});}catch(_){finish(false);}
    });
  }
  return {show,active:()=>!!active};
@@ -2274,10 +2274,10 @@ function approvalState(){
  if(!data)return '';
  return JSON.stringify([data.nonce,data.connected,(data.paired_providers||[]).slice().sort(),(data.connected_providers||[]).slice().sort(),(data.workspaces||[]).map(w=>w.id).sort()]);
 }
-async function confirmAction(title,message,accept,danger=false){
+async function confirmAction(title,message,accept,danger=false,trigger=document.activeElement){
  const before=approvalState();
  if(!before)return false;
- const ok=await dashboardDialogs.show({title,message,accept,danger});
+ const ok=await dashboardDialogs.show({title,message,accept,danger,trigger});
  return ok&&before===approvalState();
 }
 async function showNotice(message){
