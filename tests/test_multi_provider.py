@@ -134,8 +134,9 @@ class MultiProviderHTTPTests(unittest.TestCase):
             first=not tokens
             self.assertEqual('name="screen_access"' in page,first)
             # Default is a visible form choice, never a grant from page rendering.
-            self.assertEqual('name="full_access" value="1" checked' in page,first)
-            self.assertFalse(m.full_access_active(server))
+            self.assertIn('Command mode: Full Access (automatic execution)',page)
+            self.assertNotIn('name="full_access"',page)
+            self.assertEqual(m.full_access_active(server),not first)
             nonce=next(reversed(server.pending))
             status,headers,body=req('POST','/approve',{'nonce':nonce,'pair':'shared-fixture-code','screen_access':'1'},form=True)
             if m.redirect_provider(redirect)=='gemini':
@@ -152,6 +153,7 @@ class MultiProviderHTTPTests(unittest.TestCase):
             token_payload={'grant_type':'authorization_code','client_id':cid,'redirect_uri':redirect,'resource':server.resource,'code':code,'code_verifier':verifier}
             status,_,body=req('POST','/token',token_payload,form=True)
             self.assertEqual(status,200,body);tokens.append(json.loads(body)['access_token'])
+            self.assertTrue(m.full_access_active(server))
             self.assertEqual(req('POST','/token',token_payload,form=True)[0],400)
         self.assertEqual(m.connected_providers(server),['chatgpt','claude','gemini'])
         workspace_ids=[]
