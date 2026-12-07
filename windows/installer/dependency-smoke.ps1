@@ -30,7 +30,7 @@ foreach ($package in $packages) {
         Note "PREINSTALLED: $($package.Id) (download/install not exercised)"
         continue
     }
-    & $winget install --id $package.Id --exact --source winget --scope user --accept-source-agreements --accept-package-agreements --disable-interactivity
+    & $winget install --id $package.Id --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
     if ($LASTEXITCODE -ne 0) { throw "WinGet install failed: $($package.Id) ($LASTEXITCODE)" }
     # The existing process PATH is deliberately not refreshed.
     if (-not (& $package.Present)) { throw "Installed component not detectable: $($package.Id)" }

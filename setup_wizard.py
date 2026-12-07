@@ -98,11 +98,10 @@ def assess(*, system=None, machine=None, version=None, is_regular=None,
     elif system == "Windows":
         action = "windows"
         shell = which("powershell.exe")
-        launcher = which("py")
-        ready = bool(shell and launcher and run_probe(
-            [launcher, "-3", "-c", "import sys; assert sys.version_info >= (3,11)"]))
-        checks.append(Check("PowerShell / Python launcher", "ready" if ready else "blocked",
-                            "The current Windows prerequisite setup requires PowerShell and py -3."))
+        ready = bool(shell and run_probe(
+            [sys.executable, "-I", "-c", "import sys; assert sys.version_info >= (3,11)"]))
+        checks.append(Check("PowerShell / Python runtime", "ready" if ready else "blocked",
+                            "Use the current verified Python interpreter; py is not required."))
         checks.append(Check("Native installer", "attention",
                             "Portable setup; native installer is tracked separately."))
     elif system == "Darwin":
@@ -198,7 +197,8 @@ def main(argv=None, *, assess_plan=assess, input_fn=input, execute=subprocess.ca
             print("No changes made.")
             return 0
         if plan.action == "windows":
-            result = execute(["powershell.exe", "-NoProfile", "-File", str(ROOT / "windows/setup.ps1")], cwd=ROOT)
+            result = execute(["powershell.exe", "-NoProfile", "-File", str(ROOT / "windows/setup.ps1"),
+                              "-PythonExecutable", sys.executable], cwd=ROOT)
             if result != 0:
                 return result
         config_api.save_config(origin, minutes)

@@ -1,6 +1,5 @@
 """Local first-time setup for the installed Windows application."""
 import getpass
-import os
 import warnings
 from pathlib import Path
 import subprocess
@@ -85,12 +84,6 @@ def main():
         print("Run Configure FreeMCP as a regular Windows user.")
         return 1
     try:
-        # Explorer/Setup can have an old PATH after a new per-user Python install.
-        local = os.environ.get("LOCALAPPDATA")
-        if local:
-            launcher = Path(local) / "Programs" / "Python" / "Launcher"
-            if (launcher / "py.exe").is_file():
-                os.environ["PATH"] = str(launcher) + os.pathsep + os.environ.get("PATH", "")
         binary = start.ngrok_binary()
         if not binary:
             print("ngrok is missing. Run the FreeMCP installer again to install dependencies.")

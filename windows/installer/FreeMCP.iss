@@ -59,27 +59,44 @@ Root: HKCU; Subkey: "Software\FreeMCP\Installer"; ValueType: string; ValueName: 
 var
   PythonPath: String;
 
-function FindPython(): Boolean;
+function ProbePython(const Candidate, Prefix: String): Boolean;
 var
-  Launcher: String;
   ExitCode: Integer;
   Output: TExecOutput;
+  Found: String;
 begin
   Result := False;
-  Launcher := FileSearch('py.exe', GetEnv('PATH'));
-  if Launcher = '' then
-    Launcher := ExpandConstant('{localappdata}\Programs\Python\Launcher\py.exe');
-  if not FileExists(Launcher) then
-    Launcher := ExpandConstant('{win}\py.exe');
-  if not FileExists(Launcher) then exit;
-  if not ExecAndCaptureOutput(Launcher,
-    '-3 -I -c "import sys; assert sys.version_info >= (3,11); print(sys.executable)"',
+  if not FileExists(Candidate) then exit;
+  if not ExecAndCaptureOutput(Candidate,
+    Prefix + '-I -c "import sys; assert sys.version_info >= (3,11); print(sys.executable)"',
     ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ExitCode, Output) then exit;
   if (ExitCode <> 0) or (GetArrayLength(Output.StdOut) <> 1) then exit;
-  PythonPath := Trim(Output.StdOut[0]);
-  if not FileExists(PythonPath) then exit;
-  if ExtractFileDrive(PythonPath) = '' then exit;
+  Found := Trim(Output.StdOut[0]);
+  if not FileExists(Found) then exit;
+  if ExtractFileDrive(Found) = '' then exit;
+  PythonPath := Found;
   Result := True;
+end;
+
+function FindPython(): Boolean;
+var
+  Root, Version: String;
+  Minor: Integer;
+begin
+  PythonPath := '';
+  if ProbePython(FileSearch('py.exe', GetEnv('PATH')), '-3 ') then begin Result := True; exit; end;
+  if ProbePython(ExpandConstant('{localappdata}\Programs\Python\Launcher\py.exe'), '-3 ') then begin Result := True; exit; end;
+  if ProbePython(ExpandConstant('{win}\py.exe'), '-3 ') then begin Result := True; exit; end;
+  { Fresh Python installations may not have a launcher or refreshed PATH. }
+  Root := ExpandConstant('{localappdata}\Programs\Python\');
+  for Minor := 15 downto 11 do
+  begin
+    Version := 'Python3' + IntToStr(Minor);
+    if ProbePython(Root + Version + '\python.exe', '') then begin Result := True; exit; end;
+    if ProbePython(Root + Version + '-32\python.exe', '') then begin Result := True; exit; end;
+    if ProbePython(Root + Version + '-arm64\python.exe', '') then begin Result := True; exit; end;
+  end;
+  Result := False;
 end;
 
 function PythonExecutable(Param: String): String;
@@ -120,7 +137,7 @@ var
   ExitCode: Integer;
 begin
   Result := Exec(Winget, 'install --id ' + PackageId +
-    ' --exact --source winget --scope user --accept-source-agreements --accept-package-agreements --disable-interactivity',
+    ' --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity',
     ExpandConstant('{tmp}'), SW_SHOW, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
 end;
 
