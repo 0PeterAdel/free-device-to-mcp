@@ -91,7 +91,33 @@ begin
     SuppressibleMsgBox('Install Python 3.11 or newer from python.org, including the Python launcher (py.exe), then run Setup again. No changes were made.', mbError, MB_OK, IDOK);
 end;
 
-function InitializeUninstall(): Boolean;
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Entry: TFindRec;
+  AppDir: String;
+  HasFiles: Boolean;
+begin
+  Result := '';
+  AppDir := ExpandConstant('{app}');
+  if not DirExists(AppDir) then exit;
+  HasFiles := False;
+  if FindFirst(AppDir + '\*', Entry) then
+  begin
+    try
+      repeat
+        if (Entry.Name <> '.') and (Entry.Name <> '..') then
+          HasFiles := True;
+      until HasFiles or not FindNext(Entry);
+    finally
+      FindClose(Entry);
+    end;
+  end;
+  if HasFiles and not (FileExists(AppDir + '\package-managed.txt') and
+    FileExists(AppDir + '\unins000.exe')) then
+    Result := 'The target directory contains files not managed by FreeMCP Setup. Choose a new empty directory. No files were overwritten.';
+end;
+
+function ManageStartup(Action: String): Boolean;
 var
   ExitCode: Integer;
   Shortcut: String;
@@ -99,14 +125,32 @@ begin
   Result := True;
   Shortcut := ExpandConstant('{userstartup}\FreeMCP Desktop.lnk');
   if not FileExists(Shortcut) then exit;
-  { Only the runtime's existing exact-identity check may remove a Startup link.
-    Never blindly delete a same-named shortcut belonging to a different install. }
   Result := RegQueryStringValue(HKCU, 'Software\FreeMCP\Installer', 'PythonPath', PythonPath)
     and FileExists(PythonPath);
   if Result then
     Result := Exec(PythonPath, '-B "' + ExpandConstant('{app}\windows_lifecycle.py') +
-      '" startup-disable "' + ExpandConstant('{app}\FreeMCP.Desktop.exe') + '"',
+      '" startup-' + Action + ' "' + ExpandConstant('{app}\FreeMCP.Desktop.exe') + '"',
       ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  { Read-only check before confirmation. A canceled uninstall must not disable
+    the user's explicitly selected sign-in preference. }
+  Result := ManageStartup('status');
   if not Result then
     SuppressibleMsgBox('A FreeMCP sign-in shortcut could not be verified. Disable Start at sign-in in its owning application before uninstalling. No shortcut was removed.', mbError, MB_OK, IDOK);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    { The user has confirmed uninstall. Check exact identity again at removal. }
+    if not ManageStartup('disable') then
+    begin
+      SuppressibleMsgBox('Could not safely remove the sign-in shortcut. Uninstall stopped.', mbError, MB_OK, IDOK);
+      Abort;
+    end;
+  end;
 end;

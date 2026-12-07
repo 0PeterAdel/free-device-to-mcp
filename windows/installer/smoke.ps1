@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)][ValidateSet('win-x64','win-x86')][string]$Rid
 )
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
 $setup = (Resolve-Path -LiteralPath $Installer).Path
 $root = Join-Path $env:RUNNER_TEMP ('FreeMCP install smoke ' + [Guid]::NewGuid().ToString('N'))
 $markerRoot = Join-Path $env:APPDATA 'free-device-to-mcp'
@@ -35,7 +36,10 @@ try {
     if ($p.ExitCode -ne 0) { throw 'Installed executable self-test failed.' }
     # Read-only check may legitimately report blocked ngrok/regular-user
     # prerequisites on the hosted runner. Assert valid JSON, not readiness.
-    $assessment = & $wizard.TargetPath -B (Join-Path $root 'setup_wizard.py') --json | ConvertFrom-Json
+    $assessmentJson = & $wizard.TargetPath -B (Join-Path $root 'setup_wizard.py') --json
+    $assessmentCode = $LASTEXITCODE
+    if ($assessmentCode -notin @(0,1)) { throw "Unexpected wizard exit $assessmentCode" }
+    $assessment = $assessmentJson | ConvertFrom-Json
     if ($assessment.platform -ne 'Windows' -or -not $assessment.checks) { throw 'Installed wizard assessment failed.' }
     $uninstaller = Join-Path $root 'unins000.exe'
     $p = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
@@ -48,3 +52,6 @@ try {
 } finally {
     Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue
 }
+
+# The wizard can validly return 1 for a blocked prerequisite. All assertions passed.
+exit 0
