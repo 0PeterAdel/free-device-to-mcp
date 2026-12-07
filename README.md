@@ -34,37 +34,40 @@ Use the AI you already have. FreeMCP is free and open source, and requires no ex
 
 ## Install FreeMCP
 
-| Your computer | How to get started |
+Choose your computer. FreeMCP is currently an experimental preview; official signed release installers are not yet published.
+
+| Your computer | Get started |
 | --- | --- |
-| **Linux** | [Desktop app — install below](#linux) (Arch/Omarchy and Debian/Ubuntu targets) |
-| **Windows** | [Portable preview](docs/installation.md#windows) — no native installer yet |
-| **macOS** | [Portable preview](docs/installation.md#macos) — no native installer yet |
+| **Linux** | [Easy installation](#linux) — Ubuntu 24.04+ and current Arch/Omarchy targets |
+| **Windows** | [Native installer preview](docs/installation.md#native-windows-installer-preview-ci-artifact-not-a-published-release) |
+| **macOS** | [Portable instructions](docs/installation.md#macos) |
 
 ### Linux
 
-You need Git, Python 3.11 or newer, and a Linux desktop with systemd. Open Terminal, then copy and paste these commands:
+1. [Download the Linux setup file](https://raw.githubusercontent.com/0PeterAdel/free-device-to-mcp/main/install-linux.sh) (save as `install-linux.sh` in Downloads).
+2. Open Terminal and paste this one command:
 
-```sh
-git clone https://github.com/0PeterAdel/free-device-to-mcp.git
-cd free-device-to-mcp
-./setup
-```
+   ```sh
+   bash ~/Downloads/install-linux.sh
+   ```
+
+3. Follow the prompts. Setup checks your computer, offers to install missing dependencies, and opens the official ngrok pages. Copy your **Authtoken** and **assigned domain** when asked. You don't need to run ngrok yourself.
+4. Search for **Free Device to MCP** in your app menu and press **Start**.
 
 https://github.com/user-attachments/assets/be668396-35d0-4d01-945d-356a66824f8b
 
-Follow the setup prompts. Create a free [ngrok account](https://dashboard.ngrok.com/) if needed. Setup opens the official pages where you copy two values: your **Authtoken** and your **assigned domain**. You do not need to start ngrok manually.
-
-When setup finishes, find **Free Device to MCP** in your app menu and press **Start**.
+Use a regular desktop account, not a root terminal. The setup file downloads the official source into your home directory; it does not automatically elevate privileges or start a bridge. [Review the setup file](install-linux.sh) before running it. If your browser shows text instead of downloading, use Save Page As. On systems with a different Downloads folder, use the actual saved file path.
 
 <details>
-<summary>Windows, macOS — portable preview</summary>
+<summary>Already have the repository?</summary>
 
-These systems do not yet have the native FreeMCP installer or the same feature coverage as Linux. Install Git, Python 3.11+ and ngrok, then follow the [portable setup guide](docs/installation.md#portable-development-mode).
-
-- [Windows step-by-step instructions](docs/installation.md#windows)
-- [macOS step-by-step instructions](docs/installation.md#macos)
+Run `./setup` from your existing checkout. Do not create a second installation. See the [installation guide](docs/installation.md) for prerequisites, troubleshooting and uninstall.
 
 </details>
+
+### Windows
+
+The native installer preview is built for x64, x86 and ARM64. It does not require Git or the .NET SDK. Install [Python 3.11+](https://www.python.org/downloads/), [ngrok](https://ngrok.com/download) and [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) first if missing. Use the [Windows installer guide](docs/installation.md#native-windows-installer-preview-ci-artifact-not-a-published-release) to find and verify the development artifact. After installation, open **Configure FreeMCP** from the Start Menu, then open **Free Device to MCP** and press **Start**. Unsigned CI artifacts are not stable release downloads.
 
 ## Connect your AI
 
