@@ -16,6 +16,15 @@ $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'FreeMCP Desktop.
 $startupBefore = Test-Path -LiteralPath $startup
 if ($startupBefore) { throw 'Unexpected pre-existing FreeMCP startup shortcut on test runner.' }
 try {
+    # A nonempty unmanaged directory must survive a refused install unchanged.
+    $foreign = Join-Path $env:RUNNER_TEMP ('FreeMCP unmanaged ' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $foreign | Out-Null
+    $foreignMarker = Join-Path $foreign 'start.py'
+    Set-Content -LiteralPath $foreignMarker -Value 'unmanaged' -Encoding ascii
+    $p = Start-Process -FilePath $setup -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $foreign + '"') -Wait -PassThru
+    if ($p.ExitCode -eq 0 -or (Get-Content -LiteralPath $foreignMarker -Raw).Trim() -ne 'unmanaged' -or (Test-Path -LiteralPath (Join-Path $foreign 'FreeMCP.Desktop.exe'))) { throw 'Unmanaged directory protection failed.' }
+    Remove-Item -LiteralPath $foreignMarker -Force
+    Remove-Item -LiteralPath $foreign
     $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$root`"" -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Installer exited $($p.ExitCode)" }
     foreach ($file in @('FreeMCP.Desktop.exe','start.py','setup_wizard.py','windows_lifecycle.py','prototype/free_device_to_mcp.py','package-managed.txt','unins000.exe')) {
@@ -42,6 +51,24 @@ try {
     $assessment = $assessmentJson | ConvertFrom-Json
     if ($assessment.platform -ne 'Windows' -or -not $assessment.checks) { throw 'Installed wizard assessment failed.' }
     $uninstaller = Join-Path $root 'unins000.exe'
+    # A foreign same-named startup link must not be removed or allow teardown.
+    $foreignLink = $shell.CreateShortcut($startup)
+    $foreignLink.TargetPath = $wizard.TargetPath
+    $foreignLink.Arguments = '--version'
+    $foreignLink.WorkingDirectory = $root
+    $foreignLink.Save()
+    $foreignHash = (Get-FileHash -LiteralPath $startup).Hash
+    $p = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+    if (-not (Test-Path -LiteralPath (Join-Path $root 'FreeMCP.Desktop.exe')) -or
+        -not (Test-Path -LiteralPath $startup) -or
+        (Get-FileHash -LiteralPath $startup).Hash -ne $foreignHash) { throw 'Foreign sign-in shortcut was not protected.' }
+    Remove-Item -LiteralPath $startup -Force
+    # Simulate an exact owner-enabled startup registration without starting it.
+    $owned = $shell.CreateShortcut($startup)
+    $owned.TargetPath = Join-Path $root 'FreeMCP.Desktop.exe'
+    $owned.Arguments = '"' + $wizard.TargetPath + '" "' + $root + '" --sign-in'
+    $owned.WorkingDirectory = $root
+    $owned.Save()
     $p = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Uninstaller exited $($p.ExitCode)" }
     if (Test-Path -LiteralPath (Join-Path $root 'FreeMCP.Desktop.exe')) { throw 'Installed executable retained.' }
