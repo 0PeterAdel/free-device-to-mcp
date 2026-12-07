@@ -42,10 +42,12 @@ class SetupWizardTests(unittest.TestCase):
                          "attention")
         self.assertFalse(self.plan("Windows", which=lambda name: None).can_continue)
 
-    def test_macos_portable_only(self):
+    def test_macos_portable_setup(self):
         plan = self.plan("Darwin")
-        self.assertEqual(plan.action, "instructions")
-        self.assertFalse(plan.can_continue)
+        self.assertEqual(plan.action, "macos")
+        self.assertTrue(plan.can_continue)
+        for system in ("Windows", "Darwin"):
+            self.assertFalse(self.plan(system, ngrok_found=False).can_continue)
 
     def test_elevation_old_python_and_unknown_os_blocked(self):
         for plan in (self.plan(is_regular=False), self.plan(version=(3, 10)),
@@ -74,15 +76,67 @@ class SetupWizardTests(unittest.TestCase):
         ask.assert_not_called()
         execute.assert_not_called()
 
-    def test_dispatch_after_consent(self):
-        for system, expected in (("Linux", "setup"), ("Windows", "windows/setup.ps1")):
-            execute = Mock(return_value=0)
-            with patch("sys.stdin.isatty", return_value=True), contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(wizard.main([], assess_plan=lambda: self.plan(system),
-                                             input_fn=lambda _: "yes", execute=execute), 0)
-            args, kwargs = execute.call_args
-            self.assertTrue(args[0][-1].replace("\\", "/").endswith(expected))
-            self.assertEqual(kwargs["cwd"], wizard.ROOT)
+    def test_linux_dispatch_after_consent(self):
+        execute = Mock(return_value=0)
+        with patch("sys.stdin.isatty", return_value=True), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(wizard.main([], assess_plan=self.plan,
+                                         input_fn=lambda _: "yes", execute=execute), 0)
+        execute.assert_called_once()
+        args, kwargs = execute.call_args
+        self.assertTrue(args[0][-1].replace("\\", "/").endswith("/setup"))
+        self.assertEqual(kwargs["cwd"], wizard.ROOT)
+
+    def portable(self, system, answers, *, config=None, rc=0, probe=True):
+        import start
+        api = Mock()
+        api.load_config.return_value = {} if config is None else config
+        api.ngrok_origin.side_effect = start.ngrok_origin
+        api.duration_arguments.side_effect = start.duration_arguments
+        execute = Mock(return_value=rc)
+        ask = Mock(side_effect=answers)
+        with patch("sys.stdin.isatty", return_value=True), contextlib.redirect_stdout(io.StringIO()):
+            result = wizard.main([], assess_plan=lambda: self.plan(system),
+                                 input_fn=ask, execute=execute, config_api=api,
+                                 ngrok_locator=lambda: "ngrok", run_probe=lambda _: probe)
+        return result, api, execute, ask
+
+    def test_portable_configuration_retry_and_save(self):
+        for system in ("Windows", "Darwin"):
+            result, api, execute, _ = self.portable(
+                system, ["https://example.com", "demo.ngrok-free.dev", "0", "none", "yes"])
+            self.assertEqual(result, 0)
+            api.save_config.assert_called_once_with("https://demo.ngrok-free.dev", None)
+            if system == "Windows":
+                self.assertTrue(execute.call_args.args[0][-1].replace("\\", "/").endswith("/windows/setup.ps1"))
+            else:
+                execute.assert_not_called()
+
+    def test_portable_refusal_and_failed_prerequisite_preserve_state(self):
+        config = {"origin": "https://demo.ngrok-free.dev", "minutes": 30}
+        for system in ("Windows", "Darwin"):
+            result, api, execute, _ = self.portable(system, ["", "", "no"], config=config)
+            self.assertEqual(result, 0)
+            api.save_config.assert_not_called()
+            execute.assert_not_called()
+        result, api, execute, _ = self.portable("Windows", ["", "", "yes"], config=config, rc=3)
+        self.assertEqual(result, 3)
+        api.save_config.assert_not_called()
+        execute.assert_called_once()
+
+    def test_portable_ngrok_failure_never_prompts_or_writes(self):
+        result, api, execute, ask = self.portable("Darwin", [], probe=False)
+        self.assertEqual(result, 1)
+        ask.assert_not_called()
+        api.save_config.assert_not_called()
+        execute.assert_not_called()
+
+    def test_portable_keep_existing_settings(self):
+        result, api, execute, _ = self.portable(
+            "Darwin", ["", "", "yes"],
+            config={"origin": "https://demo.ngrok-free.dev", "minutes": 30})
+        self.assertEqual(result, 0)
+        api.save_config.assert_called_once_with("https://demo.ngrok-free.dev", 30)
+        execute.assert_not_called()
 
 
 if __name__ == "__main__":
