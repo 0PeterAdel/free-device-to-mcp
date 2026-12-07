@@ -14,8 +14,6 @@ jobs:
           - {os: ubuntu-24.04, engine: chromium}
           - {os: ubuntu-24.04, engine: webkit}
           - {os: windows-latest, engine: chromium}
-          - {os: macos-latest, engine: chromium}
-          - {os: macos-latest, engine: webkit}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -35,6 +33,44 @@ jobs:
         with:
           name: dashboard-${{ matrix.os }}-${{ matrix.engine }}
           path: visual-results/
+  # Keep both real macOS browser engines on one hosted machine. This
+  # avoids a second runner allocation for the same dashboard suite.
+  dashboard-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install playwright==1.56.0
+      - name: macOS Chromium visual tests
+        run: |
+          python -m playwright install chromium
+          python tests/visual_dashboard.py
+        env:
+          FREEMCP_VISUAL_ENGINE: chromium
+          FREEMCP_VISUAL_OUT: visual-results/chromium
+      - name: macOS WebKit visual tests
+        # Still exercise WebKit when Chromium fails. A failing step
+        # remains a failing job; neither browser is optional.
+        if: ${{ !cancelled() }}
+        run: |
+          python -m playwright install webkit
+          python tests/visual_dashboard.py
+        env:
+          FREEMCP_VISUAL_ENGINE: webkit
+          FREEMCP_VISUAL_OUT: visual-results/webkit
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dashboard-macos-latest-chromium
+          path: visual-results/chromium/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dashboard-macos-latest-webkit
+          path: visual-results/webkit/
   windows-shell:
     runs-on: windows-latest
     steps:
