@@ -27,7 +27,7 @@ try {
     Remove-Item -LiteralPath $foreign
     $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$root`"" -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Installer exited $($p.ExitCode)" }
-    foreach ($file in @('FreeMCP.Desktop.exe','start.py','setup_wizard.py','windows_lifecycle.py','prototype/free_device_to_mcp.py','package-managed.txt','unins000.exe')) {
+    foreach ($file in @('FreeMCP.Desktop.exe','start.py','setup_wizard.py','windows/first_run.py','windows_lifecycle.py','prototype/free_device_to_mcp.py','package-managed.txt','unins000.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) { throw "Missing installed file: $file" }
     }
     if (Test-Path -LiteralPath (Join-Path $root '.git')) { throw 'Installer must not include a Git checkout.' }
@@ -39,7 +39,7 @@ try {
     if ($desktop.TargetPath -ne (Join-Path $root 'FreeMCP.Desktop.exe') -or
         $desktop.WorkingDirectory -ne $root -or
         $desktop.Arguments -notlike "*$root*") { throw 'Incorrect desktop shortcut.' }
-    if ($wizard.Arguments -notlike "*setup_wizard.py*" -or $wizard.WorkingDirectory -ne $root) { throw 'Incorrect wizard shortcut.' }
+    if ($wizard.Arguments -notlike "*first_run.py*" -or $wizard.WorkingDirectory -ne $root) { throw 'Incorrect wizard shortcut.' }
     if (-not (Test-Path -LiteralPath $wizard.TargetPath -PathType Leaf)) { throw 'Wizard Python not found.' }
     $p = Start-Process -FilePath (Join-Path $root 'FreeMCP.Desktop.exe') -ArgumentList '--self-test' -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw 'Installed executable self-test failed.' }

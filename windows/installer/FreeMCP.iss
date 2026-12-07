@@ -101,6 +101,11 @@ var
 begin
   Result := '';
   NeedsPython := not FindPython();
+  if WizardSilent then
+  begin
+    if NeedsPython then Result := 'Python 3.11+ is required for unattended installation.';
+    exit;
+  end;
   { The dependency script checks the other prerequisites. The user confirms
     downloads inside it; silent builds never install missing prerequisites. }
   ExtractTemporaryFile('dependencies.ps1');

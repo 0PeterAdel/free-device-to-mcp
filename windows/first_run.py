@@ -39,16 +39,22 @@ def token_value(value):
 
 
 def configure_agent(binary, *, ask=input, hidden=getpass.getpass,
-                    open_help=open_page, run=subprocess.run, probe=setup_wizard.probe):
+                    open_help=open_page, run=subprocess.run, probe=setup_wizard.probe,
+                    saved=False):
     # A syntax check alone does not establish that an account is authenticated.
     # Preserve an existing agent configuration unless the owner chooses to replace it.
-    if probe([binary, "config", "check"]):
+    configured = probe([binary, "config", "check"])
+    if configured and saved:
         if ask("Keep existing ngrok configuration? [Y/n] ").strip().lower() not in ("n", "no"):
             return True
     print("Sign in or create a free ngrok account, then copy your Authtoken.")
+    if configured:
+        print("If you already configured your account, enter skip to keep it.")
     open_help(TOKEN_PAGE)
     while True:
         value = hidden("Paste your Authtoken or full setup command (hidden): ")
+        if configured and value.strip().lower() == "skip":
+            return True
         if value.strip().lower() == "o":
             open_help(TOKEN_PAGE)
             continue
@@ -88,7 +94,7 @@ def main():
             if not windows_desktop.install_runtime():
                 print("WebView2 installation failed. Retry FreeMCP Setup.")
                 return 1
-        if not configure_agent(binary):
+        if not configure_agent(binary, saved=bool(start.load_config().get("origin"))):
             return 1
         print("Copy your assigned domain from Share Localhost. Do not run the ngrok command.")
         print("Alternative: " + DOMAINS_PAGE)

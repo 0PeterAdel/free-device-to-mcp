@@ -47,7 +47,12 @@ def ngrok_binary(platform=None, environ=None, home=None, which=None):
         return found
     if platform == "nt":
         roots = [home / "ngrok", home / "scoop" / "shims",
-                 home / "AppData" / "Local" / "ngrok"]
+                 home / "AppData" / "Local" / "ngrok",
+                 home / "AppData" / "Local" / "Microsoft" / "WinGet" / "Links"]
+        if environ.get("LOCALAPPDATA"):
+            roots.append(Path(environ["LOCALAPPDATA"]) / "Microsoft" / "WinGet" / "Links")
+        if environ.get("PROGRAMFILES"):
+            roots.append(Path(environ["PROGRAMFILES"]) / "WinGet" / "Links")
         for key in ("LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"):
             value = environ.get(key)
             if value:
