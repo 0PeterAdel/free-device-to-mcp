@@ -152,8 +152,23 @@ async def theme_gallery_checks(browser,url):
     gallery=page.locator('#theme-gallery')
     trigger=page.locator('#theme-gallery-open')
     await trigger.focus()
+    # Physical key identity must be independent of keyboard layout.
+    for character,modifier in (('ف',True),('е',True),('ف',False)):
+        await page.evaluate("""([key,ctrlKey])=>document.activeElement.dispatchEvent(
+            new KeyboardEvent('keydown',{key,code:'KeyT',ctrlKey,bubbles:true,cancelable:true}))""",[character,modifier])
+        await gallery.wait_for(state='visible')
+        await page.keyboard.press('Escape')
+        await gallery.wait_for(state='detached')
+    await page.evaluate("""()=>document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown',{key:'t',code:'KeyY',ctrlKey:true,bubbles:true,cancelable:true}))""")
+    assert not await gallery.is_visible()
     await page.keyboard.press('Control+t')
     await gallery.wait_for(state='visible')
+    shell=await gallery.evaluate("""el=>({background:getComputedStyle(el).backgroundColor,
+        border:getComputedStyle(el).borderTopWidth,shadow:getComputedStyle(el).boxShadow,
+        width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height})""")
+    assert shell['background']=='rgba(0, 0, 0, 0)' and shell['border']=='0px' and shell['shadow']=='none',shell
+    assert shell['width']==900 and shell['height']==720,shell
     cards=gallery.locator('.theme-gallery-card')
     assert await cards.count()==3
     assert await gallery.locator('[data-offset="0"]').get_attribute('data-preview')=='system'
