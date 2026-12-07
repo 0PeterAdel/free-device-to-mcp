@@ -164,14 +164,20 @@ async def navbar_checks(browser,url):
             await no_horizontal_overflow(page)
             metrics=await page.evaluate("""()=>{
                 const header=document.querySelector('body>header'),r=header.getBoundingClientRect();
-                const controls=[...header.querySelectorAll('.header-controls button,#status')];
-                return {heights:controls.map(b=>b.getBoundingClientRect().height),
-                    contained:controls.every(b=>{const q=b.getBoundingClientRect();return q.left>=r.left&&q.right<=r.right+1&&q.bottom<=r.bottom+1}),
-                    shortcut:header.querySelector('.theme-trigger-shortcut').textContent};
+                const strip=header.querySelector('.header-controls'),sr=strip.getBoundingClientRect();
+                const controls=[...strip.querySelectorAll('button,#status')];
+                const boxes=controls.map(b=>b.getBoundingClientRect());
+                return {heights:boxes.map(b=>b.height), centers:boxes.map(b=>b.top+b.height/2),
+                    singleRow:getComputedStyle(header).flexWrap==='nowrap'&&getComputedStyle(strip).flexWrap==='nowrap',
+                    contained:sr.left>=r.left&&sr.right<=r.right+1&&sr.bottom<=r.bottom+1,
+                    scrollable:strip.scrollWidth<=strip.clientWidth+1||getComputedStyle(strip).overflowX==='auto',
+                    shortcut:header.querySelector('.theme-trigger-shortcut').textContent,headerHeight:r.height};
             }""")
-            assert metrics['contained'] and metrics['shortcut']=='Ctrl+T',metrics
+            assert metrics['contained'] and metrics['shortcut']=='Ctrl+T' and metrics['singleRow'] and metrics['scrollable'],metrics
             assert max(metrics['heights'])-min(metrics['heights'])<=1,metrics
-            assert min(metrics['heights'])>=36,metrics
+            assert max(metrics['centers'])-min(metrics['centers'])<=1,metrics
+            assert 30<=min(metrics['heights'])<=33 and metrics['headerHeight']<=65,metrics
+            await page.locator('#status').evaluate('el=>el.scrollIntoView({block:"nearest",inline:"nearest"})')
         await page.set_viewport_size({'width':1591,'height':960})
         await page.screenshot(path=OUT/f'navbar-{theme}.png')
         await context.close()
