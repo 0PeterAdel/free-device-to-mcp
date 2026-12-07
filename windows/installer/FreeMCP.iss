@@ -43,11 +43,15 @@ ArchitecturesAllowed=x86compatible
 #endif
 
 [Files]
+Source: "dependencies.ps1"; Flags: dontcopy
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\Free Device to MCP"; Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"""; WorkingDir: "{app}"
-Name: "{group}\Configure FreeMCP"; Filename: "{code:PythonExecutable}"; Parameters: """{app}\setup_wizard.py"""; WorkingDir: "{app}"; IconFilename: "{app}\FreeMCP.Desktop.exe"
+Name: "{group}\Configure FreeMCP"; Filename: "{code:PythonExecutable}"; Parameters: """{app}\windows\first_run.py"""; WorkingDir: "{app}"; IconFilename: "{app}\FreeMCP.Desktop.exe"
+
+[Run]
+Filename: "{code:PythonExecutable}"; Parameters: """{app}\windows\first_run.py"""; WorkingDir: "{app}"; Description: "Configure your ngrok account"; Flags: postinstall skipifsilent nowait
 
 [Registry]
 Root: HKCU; Subkey: "Software\FreeMCP\Installer"; ValueType: string; ValueName: "PythonPath"; ValueData: "{code:PythonExecutable}"; Flags: uninsdeletevalue uninsdeletekeyifempty
@@ -86,9 +90,30 @@ end;
 
 function InitializeSetup(): Boolean;
 begin
-  Result := FindPython();
-  if not Result then
-    SuppressibleMsgBox('Install Python 3.11 or newer from python.org, including the Python launcher (py.exe), then run Setup again. No changes were made.', mbError, MB_OK, IDOK);
+  Result := True;
+end;
+
+function PrepareDependencies(): String;
+var
+  ExitCode: Integer;
+  NeedsPython: Boolean;
+  Shell: String;
+begin
+  Result := '';
+  NeedsPython := not FindPython();
+  { The dependency script checks the other prerequisites. The user confirms
+    downloads inside it; silent builds never install missing prerequisites. }
+  ExtractTemporaryFile('dependencies.ps1');
+  Shell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+  if not Exec(Shell, '-NoProfile -File "' + ExpandConstant('{tmp}\dependencies.ps1') +
+    '" -NeedPython ' + IntToStr(Ord(NeedsPython)) + ' -SilentSetup ' + IntToStr(Ord(WizardSilent)),
+    ExpandConstant('{tmp}'), SW_SHOW, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
+  begin
+    Result := 'Required software is not ready. Retry setup after following the instructions in the dependency window.';
+    exit;
+  end;
+  if not FindPython() then
+    Result := 'Python was installed but could not be detected. Close Setup and run it again.';
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -99,7 +124,11 @@ var
 begin
   Result := '';
   AppDir := ExpandConstant('{app}');
-  if not DirExists(AppDir) then exit;
+  if not DirExists(AppDir) then
+  begin
+    Result := PrepareDependencies();
+    exit;
+  end;
   HasFiles := False;
   if FindFirst(AppDir + '\*', Entry) then
   begin
@@ -114,7 +143,9 @@ begin
   end;
   if HasFiles and not (FileExists(AppDir + '\package-managed.txt') and
     FileExists(AppDir + '\unins000.exe')) then
-    Result := 'The target directory contains files not managed by FreeMCP Setup. Choose a new empty directory. No files were overwritten.';
+    Result := 'The target directory contains files not managed by FreeMCP Setup. Choose a new empty directory. No files were overwritten.'
+  else
+    Result := PrepareDependencies();
 end;
 
 function ManageStartup(Action: String): Boolean;
