@@ -171,6 +171,18 @@ async def theme_gallery_checks(browser,url):
     assert shell['width']==900 and shell['height']==720,shell
     cards=gallery.locator('.theme-gallery-card')
     assert await cards.count()==3
+    assert not await gallery.locator('.theme-gallery-footer,.theme-gallery-apply,.theme-gallery-hint').count()
+    await page.wait_for_function("document.querySelectorAll('#theme-gallery iframe[data-ready=true]').length===3")
+    previews=await gallery.evaluate("""el=>Array.from(el.querySelectorAll('iframe'),f=>{
+        const d=f.contentDocument,root=d.documentElement;
+        return {theme:root.dataset.theme,ink:d.defaultView.getComputedStyle(root).getPropertyValue('--ink').trim(),
+            panels:d.querySelectorAll('.panel').length,logos:d.querySelectorAll('.provider-icon svg').length,
+            terminals:d.querySelectorAll('.terminal-entry').length,script:d.querySelectorAll('script').length,
+            sandbox:f.getAttribute('sandbox'),scale:f.style.transform};
+    })""")
+    assert {p['theme'] for p in previews}=={'system','light','dark'},previews
+    assert next(p for p in previews if p['theme']=='light')['ink']!=next(p for p in previews if p['theme']=='dark')['ink'],previews
+    assert all(p['panels']>=3 and p['logos']==3 and p['terminals']==2 and p['script']==0 and p['sandbox']=='allow-same-origin' and p['scale'] for p in previews),previews
     assert await gallery.locator('[data-offset="0"]').get_attribute('data-preview')=='system'
     await page.keyboard.press('ArrowRight')
     assert await gallery.locator('[data-offset="0"]').get_attribute('data-preview')=='light'
@@ -180,11 +192,18 @@ async def theme_gallery_checks(browser,url):
         await page.set_viewport_size({'width':w,'height':h})
         await contained(page,'#theme-gallery')
         await no_horizontal_overflow(page)
-        await gallery.get_by_role('button',name='Apply theme').scroll_into_view_if_needed()
+        await gallery.locator('[data-offset="0"]').scroll_into_view_if_needed()
     await page.keyboard.press('Escape')
     await gallery.wait_for(state='hidden')
     assert await page.evaluate("document.documentElement.dataset.theme")=='system'
     assert await trigger.evaluate('el=>document.activeElement===el')
+    # Toggle with the same physical shortcut, without applying the preview.
+    for _ in range(3):
+        await page.keyboard.press('Control+t')
+        await gallery.wait_for(state='visible')
+        await page.keyboard.press('Control+t')
+        await gallery.wait_for(state='detached')
+        assert await page.evaluate("document.documentElement.dataset.theme")=='system'
     # Exercise the exact reported one-open-only sequence, including rapid
     # keyboard reentry and both explicit/native dismissal paths.
     for key in ('t','Control+t','t','Control+t','t'):
