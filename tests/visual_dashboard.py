@@ -143,6 +143,40 @@ async def native_dialog_checks(browser,theme):
     await context.close()
 
 
+async def navbar_checks(browser,url):
+    # Native controls are injected by the desktop shell. Exercise their shared
+    # layout in both themes without wiring any actual service actions.
+    for theme in ('light','dark'):
+        context=await browser.new_context(viewport={'width':1591,'height':960},color_scheme=theme)
+        page=await context.new_page()
+        await page.goto(url)
+        await page.evaluate("""()=>{
+          const group=document.createElement('div');group.className='desktop-service-controls';
+          for(const [verb,label] of [['start','▶ Start'],['stop','■ Stop'],['refresh','↻']]){
+            const b=document.createElement('button');b.className='desktop-'+verb;b.textContent=label;group.append(b);
+          }
+          const status=document.createElement('span');status.className='desktop-service-status';
+          status.dataset.state='online';status.textContent='Running';group.append(status);
+          document.querySelector('.header-controls').prepend(group);
+        }""")
+        for width,height in ((1591,960),(900,720),(640,400),(320,400)):
+            await page.set_viewport_size({'width':width,'height':height})
+            await no_horizontal_overflow(page)
+            metrics=await page.evaluate("""()=>{
+                const header=document.querySelector('body>header'),r=header.getBoundingClientRect();
+                const controls=[...header.querySelectorAll('.header-controls button,#status')];
+                return {heights:controls.map(b=>b.getBoundingClientRect().height),
+                    contained:controls.every(b=>{const q=b.getBoundingClientRect();return q.left>=r.left&&q.right<=r.right+1&&q.bottom<=r.bottom+1}),
+                    shortcut:header.querySelector('.theme-trigger-shortcut').textContent};
+            }""")
+            assert metrics['contained'] and metrics['shortcut']=='Ctrl+T',metrics
+            assert max(metrics['heights'])-min(metrics['heights'])<=1,metrics
+            assert min(metrics['heights'])>=36,metrics
+        await page.set_viewport_size({'width':1591,'height':960})
+        await page.screenshot(path=OUT/f'navbar-{theme}.png')
+        await context.close()
+
+
 async def theme_gallery_checks(browser,url):
     context=await browser.new_context(viewport={'width':900,'height':720},color_scheme='dark',reduced_motion='reduce')
     page=await context.new_page()
@@ -294,6 +328,7 @@ async def main():
         async with async_playwright() as p:
             engine=os.environ.get('FREEMCP_VISUAL_ENGINE','chromium')
             browser=await getattr(p,engine).launch()
+            await navbar_checks(browser,f'http://127.0.0.1:{server.server_port}/')
             await theme_gallery_checks(browser,f'http://127.0.0.1:{server.server_port}/')
             for theme in ('light','dark'):
                 await dashboard_dialog_checks(browser,f'http://127.0.0.1:{server.server_port}/',theme)
