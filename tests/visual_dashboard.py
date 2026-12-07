@@ -10,10 +10,12 @@ import time
 from types import SimpleNamespace
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from prototype import free_device_to_mcp as m
+from desktop_app import CONTROL_SCRIPT, offline_html
 from playwright.async_api import async_playwright
 
 OUT=Path(os.environ.get('FREEMCP_VISUAL_OUT','visual-results'))
-CASES=[(320,400,1),(360,450,1.25),(480,550,1.5),(620,760,1),(640,420,2),(960,700,1.25),(1280,720,1)]
+CASES=[(320,400,1),(360,450,1.25),(480,550,1.5),(620,760,1),(640,420,2),(768,500,1),(960,700,1.25),(1280,720,1),(1440,900,1),(1920,1080,1)]
+RESIZES=[(320,300),(280,240),(360,480),(640,340),(1024,500),(1920,1080),(620,760)]
 TABS=['general','access','files','screen','workspaces']
 
 def fixture():
@@ -28,7 +30,7 @@ def fixture():
         jobs={'a'*24:{'id':'a'*24,'status':'awaiting approval','expires':now+3600,'reason':'Synthetic pending command review','argv':['fixture.exe','C:/'+('LongFolderName'*28)],'cwd':'C:/fixture','workspace_id':'default','timeout_seconds':60,'created':m.stamp()}},
         ui_nonce='synthetic-only',resource='https://'+('very-long-fixture-host-'*2)+'demo.ngrok-free.dev/mcp',
         pair_used=False,local_pair='fixture-only',full_until=0,clients=clients,
-        paired_providers=dict(zip(['chatgpt','claude','gemini'],ids)),workspace_owners={},workspaces={})
+        paired_providers=dict(zip(['chatgpt','claude','gemini'],ids)),workspace_owners={'default':'a'},workspaces={'default':{'id':'default','name':'ChatGPT','provider':'chatgpt','created':m.stamp()}})
     return state
 
 async def contained(page,selector):
@@ -47,13 +49,109 @@ async def no_horizontal_overflow(page):
             dims=await box.evaluate("el=>({width:el.clientWidth,scroll:el.scrollWidth,overflow:[...el.querySelectorAll('*')].filter(n=>n.getBoundingClientRect().right>el.getBoundingClientRect().right+1).slice(0,8).map(n=>({tag:n.tagName,id:n.id,cls:n.className}))})")
             assert dims['scroll']<=dims['width']+2,(selector,dims)
 
+async def modal_resize(page,dialog_id):
+    modal=page.locator('#'+dialog_id)
+    await modal.wait_for(state='visible')
+    for w,h in RESIZES:
+        await page.set_viewport_size({'width':w,'height':h})
+        await contained(page,'#'+dialog_id)
+        await no_horizontal_overflow(page)
+        for button in await modal.locator('.glass-action-actions button').all():
+            await button.scroll_into_view_if_needed()
+            assert await button.is_visible()
+            rect=await button.bounding_box()
+            assert rect and rect['x']>=-1 and rect['x']+rect['width']<=w+1 and rect['y']>=-1 and rect['y']+rect['height']<=h+1,(w,h,rect)
+    await page.set_viewport_size({'width':620,'height':760})
+
+
+async def dashboard_dialog_checks(browser,url,theme):
+    context=await browser.new_context(viewport={'width':620,'height':760},color_scheme=theme)
+    page=await context.new_page()
+    errors=[];requests=[]
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    # Never execute real commands or change actual permissions.
+    async def mock_approval(route):
+        requests.append(route.request.post_data_json)
+        await route.fulfill(status=204,body='')
+    await page.route('**/decision',mock_approval)
+    await page.goto(url)
+    await page.wait_for_function("document.getElementById('auth').textContent==='Connected'")
+    approve=page.get_by_role('button',name='Approve this command',exact=True)
+    await approve.focus();await approve.click()
+    modal=page.locator('#dashboard-action-dialog')
+    await modal.wait_for(state='visible')
+    assert await modal.get_by_role('button',name='Cancel',exact=True).evaluate('el=>el===document.activeElement')
+    await modal_resize(page,'dashboard-action-dialog')
+    await page.screenshot(path=OUT/f'dialog-command-{theme}.png')
+    # A scripted click may not approve a local action.
+    await modal.locator('.glass-action-accept').evaluate('el=>el.click()')
+    assert await modal.is_visible() and not requests
+    await modal.get_by_role('button',name='Cancel',exact=True).click()
+    await modal.wait_for(state='hidden')
+    assert not requests
+    await approve.focus();await approve.click()
+    await modal.wait_for(state='visible')
+    await page.keyboard.press('Escape')
+    await modal.wait_for(state='hidden')
+    assert not requests
+    assert await approve.evaluate('el=>el===document.activeElement')
+    await approve.click()
+    async with page.expect_response('**/decision'):
+        await modal.get_by_role('button',name='Run command').click()
+    await modal.wait_for(state='hidden')
+    assert requests==[{'id':'a'*24,'decision':'approve'}],requests
+    # Settings stays open when a nested confirmation is dismissed.
+    await page.locator('#session-settings').click()
+    await page.locator('#tab-files').click()
+    await page.wait_for_function("document.getElementById('scope-workspace').value==='default'")
+    await page.locator('#scope-grant').click()
+    await modal.wait_for(state='visible')
+    await modal.get_by_role('button',name='Cancel',exact=True).click()
+    assert await page.locator('#session-editor').is_visible()
+    await page.keyboard.press('Escape')
+    assert not errors,errors
+    await context.close()
+
+
+async def native_dialog_checks(browser,theme):
+    # Mock only the isolated host message sink; no service operations run.
+    context=await browser.new_context(viewport={'width':620,'height':760},color_scheme=theme)
+    page=await context.new_page()
+    await page.set_content(offline_html())
+    await page.evaluate("window.nativeMessages=[];window.webkit={messageHandlers:{freemcpService:{postMessage:v=>nativeMessages.push(v)}}}")
+    await page.evaluate(CONTROL_SCRIPT)
+    await page.evaluate("""window.freemcpDesktopUpdateState({status:'available',message:'Update available',current:'a'.repeat(40),target:'b'.repeat(40)},false)""")
+    update=page.get_by_role('button',name='Update & Restart',exact=True).filter(visible=True)
+    await update.click()
+    modal=page.locator('#desktop-action-dialog')
+    await modal.wait_for(state='visible')
+    assert await modal.get_by_role('button',name='Cancel',exact=True).evaluate('el=>el===document.activeElement')
+    await modal_resize(page,'desktop-action-dialog')
+    await page.screenshot(path=OUT/f'dialog-update-{theme}.png')
+    await modal.get_by_role('button',name='Cancel',exact=True).click()
+    assert await page.evaluate('nativeMessages')==[]
+    await update.click()
+    await page.evaluate("""window.freemcpDesktopUpdateState({status:'available',message:'New update available',current:'a'.repeat(40),target:'c'.repeat(40)},false)""")
+    await modal.get_by_role('button',name='Update & restart',exact=True).click()
+    assert await page.evaluate('nativeMessages')==[]
+    await update.click()
+    await modal.get_by_role('button',name='Update & restart',exact=True).click()
+    await page.wait_for_function('nativeMessages.length===1')
+    assert await page.evaluate('nativeMessages')==['apply-update:'+'a'*40+':'+'c'*40]
+    await context.close()
+
+
 async def main():
     OUT.mkdir(parents=True,exist_ok=True)
     server=HTTPServer(('127.0.0.1',0),m.Dashboard);server.mcp=fixture()
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     try:
         async with async_playwright() as p:
-            browser=await p.chromium.launch()
+            engine=os.environ.get('FREEMCP_VISUAL_ENGINE','chromium')
+            browser=await getattr(p,engine).launch()
+            for theme in ('light','dark'):
+                await dashboard_dialog_checks(browser,f'http://127.0.0.1:{server.server_port}/',theme)
+                await native_dialog_checks(browser,theme)
             for w,h,dpr in CASES:
                 for theme in ('light','dark'):
                     context=await browser.new_context(viewport={'width':w,'height':h},device_scale_factor=dpr,color_scheme=theme)
@@ -105,6 +203,36 @@ async def main():
                     assert not errors,errors
                     print('PASS',name,flush=True)
                     await context.close()
+            # Reproduce the maximized dashboard with few log entries and a
+            # remembered unlimited command preference bounded by authorization.
+            with server.mcp.jobs_lock:
+                server.mcp.jobs.clear()
+                server.mcp.full_until=time.monotonic()+28*86400+17*3600
+                server.mcp.access_duration=None
+            for theme in ('light','dark'):
+                context=await browser.new_context(viewport={'width':1591,'height':960},color_scheme=theme)
+                page=await context.new_page()
+                await page.goto(f'http://127.0.0.1:{server.server_port}/')
+                await page.wait_for_function("document.getElementById('access-status').textContent==='Full Access'")
+                assert not await page.locator('#approvals').is_visible()
+                assert await page.locator('#full-mode').is_disabled()
+                assert await page.locator('#full-mode').evaluate("el=>getComputedStyle(el).opacity")== '1'
+                detail=await page.locator('#access-detail').inner_text()
+                assert 'No timer' in detail and 'authorization/session limit' in detail and '28d' in detail,detail
+                canvas=await page.evaluate("""() => ({
+                    root:getComputedStyle(document.documentElement).backgroundImage,
+                    body:getComputedStyle(document.body).backgroundColor,
+                    bodyHeight:document.body.getBoundingClientRect().height,
+                    footerBottom:document.querySelector('footer').getBoundingClientRect().bottom,
+                    mainWidth:document.querySelector('main').getBoundingClientRect().width,
+                    terminalHeight:document.querySelector('.terminal').getBoundingClientRect().height
+                })""")
+                assert 'gradient' in canvas['root'] and canvas['body']=='rgba(0, 0, 0, 0)',canvas
+                assert canvas['bodyHeight']>=959 and canvas['footerBottom']>=920,canvas
+                assert canvas['mainWidth']>=1200 and canvas['terminalHeight']>=300,canvas
+                await no_horizontal_overflow(page)
+                await page.screenshot(path=OUT/f'maximized-{theme}.png')
+                await context.close()
             await browser.close()
     finally:server.shutdown();thread.join(3);server.server_close()
 

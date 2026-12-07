@@ -11,14 +11,17 @@ import native_screen
 import stable_update
 from pathlib import Path
 import os
+import re
 import sys
+from prototype.free_device_to_mcp import GLASS_DIALOG_JS
 
 LOCAL="http://127.0.0.1:8770/"
 OFFLINE="about:blank"
 ALLOWED_EXTERNAL="https://chatgpt.com/plugins"
 WORLD="freemcp-desktop-controls"
 CHANNEL="freemcpService"
-ACTIONS={"start","stop","refresh","enable-startup","disable-startup","check-updates","apply-update"}
+ACTIONS={"start","stop","refresh","enable-startup","disable-startup","check-updates"}
+UPDATE_ACTION=re.compile(r"apply-update:([0-9a-f]{40}):([0-9a-f]{40})")
 
 
 UPDATE_INTERVAL_SECONDS=7*24*60*60
@@ -63,7 +66,7 @@ def startup_state():
     return None
 
 # Runs in an isolated WebKit world, not in the page's ordinary JS context.
-CONTROL_SCRIPT=r"""
+CONTROL_SCRIPT=GLASS_DIALOG_JS+r"""
 (() => {
   if (!['http://127.0.0.1:8770/', 'about:blank'].includes(location.href)) return;
   const header=document.querySelector('header .header-controls');
@@ -154,12 +157,25 @@ CONTROL_SCRIPT=r"""
   banner.append(title,desc,updateNow,later);document.querySelector('main')?.prepend(banner);
   let dismissed='';
   function action(button,verb){button.addEventListener('click',e=>{if(e.isTrusted&&!button.disabled)window.webkit.messageHandlers.freemcpService.postMessage(verb);});}
-  action(check,'check-updates');action(install,'apply-update');action(updateNow,'apply-update');
+  action(check,'check-updates');
+  const nativeDialogs=createGlassDialogs('desktop-action');
+  let offeredUpdate=null;
+  async function approveUpdate(e){
+    if(!e.isTrusted||e.currentTarget.disabled||nativeDialogs.active()||!offeredUpdate)return;
+    const trigger=e.currentTarget,offer=offeredUpdate;
+    const ok=await nativeDialogs.show({title:'Update and restart FreeMCP?',
+      message:'Install the verified official main revision '+offer.target.slice(0,7)+'.\n\nRunning or pending commands must finish first. Remembered OAuth connections can resume if their credentials remain valid. Temporary device grants reset. Full Access resets unless explicitly saved for the same remembered connections. Your ngrok settings are preserved.',
+      accept:'Update & restart',trigger});
+    if(ok&&offeredUpdate&&offeredUpdate.current===offer.current&&offeredUpdate.target===offer.target&&!trigger.disabled)
+      window.webkit.messageHandlers.freemcpService.postMessage('apply-update:'+offer.current+':'+offer.target);
+  }
+  install.addEventListener('click',approveUpdate);updateNow.addEventListener('click',approveUpdate);
   later.addEventListener('click',e=>{if(e.isTrusted){dismissed=banner.dataset.target;banner.hidden=true;banner.style.display='none';}});
   window.freemcpDesktopUpdateState=(state,busy)=>{
     updateInfo.textContent='Stable · main · '+state.message+(state.current?' · '+state.current.slice(0,7):'');
     lastChecked.textContent='Last check: '+(state.last_checked||'not checked yet');
     const available=state.status==='available';
+    offeredUpdate=available&&!busy&&/^[0-9a-f]{40}$/.test(state.current||'')&&/^[0-9a-f]{40}$/.test(state.target||'')?{current:state.current,target:state.target}:null;
     check.disabled=busy;check.textContent=state.status==='checking'?'Checking…':'Check for Updates';install.hidden=!available;install.disabled=busy;install.textContent=busy&&state.status==='installing'?'Updating…':'Update & Restart';
     banner.dataset.target=state.target||'';
     banner.hidden=!(available&&dismissed!==state.target);banner.style.display=banner.hidden?'none':'';
@@ -188,7 +204,7 @@ def navigation_target(uri):
 
 def allowed_action(uri,verb,offline):
     """No generic execution or HTTP service-control endpoint."""
-    return isinstance(verb,str) and verb in ACTIONS and (
+    return isinstance(verb,str) and (verb in ACTIONS or UPDATE_ACTION.fullmatch(verb) is not None) and (
         (uri==LOCAL and not offline) or (uri==OFFLINE and offline))
 
 
@@ -211,7 +227,7 @@ def main():
     import gi
     gi.require_version("Gtk","3.0")
     gi.require_version("WebKit2","4.1")
-    from gi.repository import Gtk, WebKit2, GLib, Gio
+    from gi.repository import Gtk, Gdk, WebKit2, GLib, Gio
     import webbrowser
 
     class Application(Gtk.Application):
@@ -245,7 +261,12 @@ def main():
             self.screen_helper_id=secrets.token_hex(16)
             self.auto_start=startup_state()
             self.window=Gtk.ApplicationWindow(application=self,title="Free Device to MCP")
-            self.window.set_default_size(620,760)
+            # Prefer the same comfortable desktop size as Windows; the
+            # shared layout still adapts to tiling and narrow windows.
+            display=Gdk.Display.get_default()
+            monitor=(display.get_primary_monitor() or display.get_monitor(0)) if display and display.get_n_monitors() else None
+            work=monitor.get_workarea() if monitor else None
+            self.window.set_default_size(min(900,work.width) if work else 900,min(720,work.height) if work else 720)
             self.window.set_icon_name("free-device-to-mcp")
             self.window.connect("destroy",self.destroyed)
             # Leave standard window-manager decorations, no separate GTK toolbar.
@@ -349,14 +370,11 @@ def main():
             self.update_state={"status":"checking","message":"Checking for updates…"}
             self.update_worker(lambda: stable_update.check(Path(__file__).resolve().parent))
 
-        def apply_update(self):
+        def apply_update(self,current,target):
             if self.update_busy or self.pending is not None or self.update_state.get("status")!="available":return
-            dialog=Gtk.MessageDialog(transient_for=self.window,modal=True,message_type=Gtk.MessageType.WARNING,buttons=Gtk.ButtonsType.OK_CANCEL,text="Update and restart FreeMCP?")
-            dialog.format_secondary_text("Only the official main branch will be installed. Running or pending commands must finish first. Remembered OAuth connections can resume if their credentials remain valid. Temporary device grants reset. Full Access resets unless explicitly configured for startup with the same remembered connections. Your ngrok settings are preserved.")
-            approved=dialog.run()==Gtk.ResponseType.OK
-            dialog.destroy()
-            if not approved:return
-            current,target=self.update_state["current"],self.update_state["target"]
+            # The isolated, trusted-click confirmation is pinned to this offer.
+            # Reject a stale revision even if a new check completed mid-dialog.
+            if (current,target)!=(self.update_state.get("current"),self.update_state.get("target")):return
             self.update_applying=True
             self.update_state={"status":"installing","message":"Downloading and applying update…","current":current,"target":target}
             self.update_worker(lambda: stable_update.apply(Path(__file__).resolve().parent,current,target))
@@ -375,8 +393,9 @@ def main():
                 return
             if verb=="check-updates":
                 self.check_updates();return
-            if verb=="apply-update":
-                self.apply_update();return
+            approved=UPDATE_ACTION.fullmatch(verb)
+            if approved:
+                self.apply_update(*approved.groups());return
             if verb=="refresh":
                 self.auto_start=startup_state()
                 self.error=False

@@ -61,11 +61,12 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual([c.args[1] for c in service.call_args_list],["stop","stop","start"])
 
     def test_native_actions_are_fixed_and_local(self):
-        for verb in ("check-updates","apply-update"):
+        for verb in ("check-updates","apply-update:"+A+":"+B):
             self.assertTrue(allowed_action("http://127.0.0.1:8770/",verb,False))
             self.assertTrue(allowed_action("about:blank",verb,True))
             self.assertFalse(allowed_action("https://foreign.invalid",verb,False))
-        self.assertFalse(allowed_action("http://127.0.0.1:8770/","update-custom-url",False))
+        for invalid in ("update-custom-url","apply-update","apply-update:"+A+":wrong","apply-update:"+A+":"+B+":extra"):
+            self.assertFalse(allowed_action("http://127.0.0.1:8770/",invalid,False))
         self.assertIn("e.isTrusted",CONTROL_SCRIPT)
         self.assertIn("Check for Updates",CONTROL_SCRIPT)
 
