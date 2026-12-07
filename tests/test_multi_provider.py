@@ -133,6 +133,10 @@ class MultiProviderHTTPTests(unittest.TestCase):
             self.assertEqual(status,200)
             first=not tokens
             self.assertEqual('name="screen_access"' in page,first)
+            # Default is a visible form choice, never a grant from page rendering.
+            self.assertIn('Command mode: Full Access (automatic execution)',page)
+            self.assertNotIn('name="full_access"',page)
+            self.assertEqual(m.full_access_active(server),not first)
             nonce=next(reversed(server.pending))
             status,headers,body=req('POST','/approve',{'nonce':nonce,'pair':'shared-fixture-code','screen_access':'1'},form=True)
             if m.redirect_provider(redirect)=='gemini':
@@ -149,6 +153,7 @@ class MultiProviderHTTPTests(unittest.TestCase):
             token_payload={'grant_type':'authorization_code','client_id':cid,'redirect_uri':redirect,'resource':server.resource,'code':code,'code_verifier':verifier}
             status,_,body=req('POST','/token',token_payload,form=True)
             self.assertEqual(status,200,body);tokens.append(json.loads(body)['access_token'])
+            self.assertTrue(m.full_access_active(server))
             self.assertEqual(req('POST','/token',token_payload,form=True)[0],400)
         self.assertEqual(m.connected_providers(server),['chatgpt','claude','gemini'])
         workspace_ids=[]
@@ -162,3 +167,32 @@ class MultiProviderHTTPTests(unittest.TestCase):
         self.assertEqual(screen.state(local=True)['grant']['workspace_id'],workspace_ids[0])
         self.assertEqual(screen.state(local=True)['grant']['remaining_captures'],60)
         self.assertTrue(all(m.principal_is_active(server,cid) for cid in server.paired_providers.values()))
+
+        # Reauthorizing a known client follows the disclosed policy, not a
+        # remotely supplied Full Access flag. An owner can still choose review.
+        def reauthorize(mode=None, change_mode=False):
+            status,_,page=req('GET','/authorize?'+urlencode(query))
+            self.assertEqual(status,200)
+            nonce=next(reversed(server.pending))
+            payload={'nonce':nonce,'pair':'shared-fixture-code','full_access':'1'}
+            if mode:payload['command_mode']=mode
+            status,headers,body=req('POST','/approve',payload,form=True)
+            self.assertEqual(status,200)
+            import html,re
+            target=html.unescape(re.search(r'id="oauth-continue" href="([^"]+)"',body).group(1))
+            code=parse_qs(urlsplit(target).query)['code'][0]
+            if change_mode:
+                # Simulate local owner selecting Need Review before exchange.
+                server.full_until=0
+                server.grant_epoch=getattr(server,'grant_epoch',0)+1
+            status,_,body=req('POST','/token',{**token_payload,'code':code},form=True)
+            self.assertEqual(status,200,body)
+            return page
+
+        self.assertIn('Command mode: Full Access',reauthorize(change_mode=True))
+        self.assertFalse(m.full_access_active(server))
+        self.assertIn('Command mode: Need Review',reauthorize())
+        self.assertFalse(m.full_access_active(server))
+        m.select_full_access(server,None)
+        self.assertIn('Command mode: Full Access',reauthorize(mode='review'))
+        self.assertFalse(m.full_access_active(server))

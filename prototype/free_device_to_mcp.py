@@ -986,10 +986,16 @@ body{background:radial-gradient(ellipse at 0% 0%,#d4e5f7,transparent 50%),radial
 }
 """
 
-def pairing_page(nonce, provider=None, remember=False, access_choice=False, screen_offer=None):
+def pairing_full_access_default(s):
+    """Select a UI preference only; submitting the disclosed pairing form is still required."""
+    return not getattr(s,'paired_providers',{}) or full_access_active(s) or startup_access_enabled(s)
+
+
+def pairing_page(nonce, provider=None, remember=False, access_choice=False, screen_offer=None, full_access_default=True):
     name={'chatgpt':'ChatGPT','claude':'Claude','gemini':'Gemini'}.get(provider,'your selected AI provider')
-    access_html='<section class="permissions"><label><input type="checkbox" name="full_access" value="1"> Full Access (remember if all linked connections are remembered)</label><p class="hint">All linked providers, including those awaiting refresh, may run commands using your account permissions without per-command review. They may read, change or delete accessible files. If all connections are remembered, this choice survives Stop/Start with its original deadline. Leave unchecked for Need Review. You can change the timer or disable Full Access in the local app. No OS elevation; this is not a sandbox.</p></section>' if access_choice else ''
-    remember_html='<label><input type="checkbox" name="remember" value="1" checked> Remember this connection after restart (up to 30 days)</label><p class="hint">If you select Full Access and all linked connections are remembered, that mode is saved too. Disconnect or choose Need Review in the local dashboard to revoke the saved choice.</p>' if remember else ''
+    access_html=('<section class="permissions"><strong>Command mode: '+('Full Access (automatic execution)' if full_access_default else 'Need Review')+'</strong><p class="hint">'+('Authorizing this device enables commands without per-command review. Linked providers may read, change or delete files accessible to your account. If all connections are remembered, the mode survives Stop/Start with its original deadline. You can switch to Need Review in the local app.' if full_access_default else 'Commands require local review. Your existing review choice is preserved.')+' No OS elevation; this is not a sandbox.</p></section>') if access_choice else ''
+    review_button='<button type="submit" name="command_mode" value="review">Authorize in Need Review instead</button>' if access_choice and full_access_default else ''
+    remember_html='<label><input type="checkbox" name="remember" value="1" checked> Remember this connection after restart (up to 30 days)</label><p class="hint">If Full Access applies and all linked connections are remembered, that mode is saved too. Disconnect or choose Need Review in the local dashboard to revoke the saved choice.</p>' if remember else ''
     screen_html=('<section class="permissions"><label><input type="checkbox" name="screen_access" value="1"> Allow on-demand screenshots for this session</label><p class="hint">'+html.escape(screen_offer['scope'])+' may be sent to '+html.escape(name)+' without further prompts (up to 60 snapshots, at least 10 seconds apart). No recording or opening apps. Separate from command access. Revoke in the local dashboard or stop the helper.</p></section>') if screen_offer else ''
     return ('''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1002,12 +1008,12 @@ def pairing_page(nonce, provider=None, remember=False, access_choice=False, scre
 <p>Authorize '''+html.escape(name)+''' to connect to your local device bridge. Continue only if this is the provider you selected.</p>
 <section class="permissions" aria-label="Requested permissions"><strong>What this connection allows</strong><ul>
 <li>Read-only predefined diagnostics</li><li>Individual command requests under your local access settings</li>
-<li>Full Access requires explicit authorization during pairing or in the local app</li><li>No automatic administrator elevation</li></ul></section>
+<li>Command mode follows the disclosed local access policy</li><li>No automatic administrator elevation</li></ul></section>
 <form method="post" action="/approve"><input type="hidden" name="nonce" value="'''
     +html.escape(nonce,quote=True)+'''"><label for="pair">Shared pairing code</label>
 <input id="pair" name="pair" type="password" required autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="pair-help">
 <p class="hint" id="pair-help">Copy the code from your local dashboard. Never use your operating system password.</p>
-'''+remember_html+access_html+screen_html+'''<button type="submit">Authorize device</button></form></section>
+'''+remember_html+access_html+screen_html+'''<button type="submit">Authorize device</button>'''+review_button+'''</form></section>
 <footer>Local execution · You control access</footer></main></body></html>''')
 
 
@@ -1170,8 +1176,9 @@ class Handler(BaseHTTPRequestHandler):
         offer=None
         if hasattr(s,'paired_providers'):
             with s.jobs_lock: offer=screen_access(s).pairing_offer()
-        nonce=secret(); s.pending[nonce]=({**p,'screen_offer':offer},time.monotonic()+300)
-        page=pairing_page(nonce, redirect_provider(redirect),getattr(s,'oauth_sessions',None) is not None,hasattr(s,'paired_providers'),offer)
+        default_access=pairing_full_access_default(s)
+        nonce=secret(); s.pending[nonce]=({**p,'screen_offer':offer,'access_default':default_access,'access_epoch':getattr(s,'grant_epoch',0)},time.monotonic()+300)
+        page=pairing_page(nonce, redirect_provider(redirect),getattr(s,'oauth_sessions',None) is not None,hasattr(s,'paired_providers'),offer,full_access_default=default_access)
         self.send(200,page,page=True)
     def do_DELETE(self):
         if self.path=='/mcp' and self.transport_ok(): self.send(405,headers={'Allow':'POST'})
@@ -1253,7 +1260,7 @@ class Handler(BaseHTTPRequestHandler):
                 print('[AUTH] Approval rejected: incorrect pairing code',flush=True)
                 req=item[0]; self.finish_authorization(req['redirect_uri'],{'error':'access_denied','state':req['state'],'iss':s.base}); return
             if not hasattr(s,'paired_providers'): s.pair_used=True
-            req={**item[0],'remember':p.get('remember')=='1' and getattr(s,'oauth_sessions',None) is not None,'full_access':p.get('full_access')=='1' and hasattr(s,'paired_providers'),'screen_offer':item[0].get('screen_offer') if p.get('screen_access')=='1' else None}; code=secret(); s.codes[digest(code)]=(req,time.monotonic()+120)
+            req={**item[0],'remember':p.get('remember')=='1' and getattr(s,'oauth_sessions',None) is not None,'full_access':bool(item[0].get('access_default',False) and item[0].get('access_epoch')==getattr(s,'grant_epoch',0) and pairing_full_access_default(s) and p.get('command_mode')!='review' and hasattr(s,'paired_providers')),'screen_offer':item[0].get('screen_offer') if p.get('screen_access')=='1' else None}; code=secret(); s.codes[digest(code)]=(req,time.monotonic()+120)
             print('[AUTH] Local pairing approved; authorization code issued',flush=True); audit(s,provider=redirect_provider(req['redirect_uri']),kind='auth',status='approved',detail='Local pairing approved')
             self.finish_authorization(req['redirect_uri'],{'code':code,'state':req['state'],'iss':s.base}); return
         grant=p.get('grant_type')
@@ -1292,7 +1299,7 @@ class Handler(BaseHTTPRequestHandler):
             provider=redirect_provider(req['redirect_uri'])
             if provider is None or provider_for_client(s,cid)!=provider or s.paired_providers.get(provider,cid)!=cid: self.error('invalid_grant'); return
         del s.codes[key]
-        print('[AUTH] PKCE verified',flush=True); self.issue_token(cid,'refresh_token' in c['grants'],remember=req.get('remember',False),pairing_full_access=req.get('full_access',False),pairing_screen_offer=req.get('screen_offer'))
+        print('[AUTH] PKCE verified',flush=True); self.issue_token(cid,'refresh_token' in c['grants'],remember=req.get('remember',False),pairing_full_access=bool(req.get('full_access',False) and req.get('access_epoch')==getattr(s,'grant_epoch',0) and pairing_full_access_default(s)),pairing_screen_offer=req.get('screen_offer'))
     def issue_token(self,cid,with_refresh,refresh_deadline=None,remember=False,old_refresh=None,old_access=None,absolute_exp=None,pairing_full_access=False,pairing_screen_offer=None):
         s=self.server; now=time.monotonic(); wall=int(time.time()); token=secret(); key=digest(token)
         store=getattr(s,'oauth_sessions',None)
@@ -1351,7 +1358,7 @@ class Handler(BaseHTTPRequestHandler):
             if pairing_screen_offer and old_refresh is None and hasattr(s,'paired_providers'):
                 screen_granted=screen_access(s).accept_pairing_offer(pairing_screen_offer,cid,default_workspace(s,cid),s.deadline)
         if screen_granted:audit(s,provider=provider,kind='security',status='granted',detail='Owner selected on-demand screen access during OAuth pairing')
-        if pairing_full_access:audit(s,provider=provider,kind='security',status='full access',detail='Owner selected automatic command access at OAuth pairing')
+        if pairing_full_access:audit(s,provider=provider,kind='security',status='full access',detail='Disclosed default automatic command access applied after successful OAuth pairing')
         result={'access_token':token,'token_type':'Bearer','expires_in':ttl,'scope':SCOPE}
         if refresh:result['refresh_token']=refresh
         print('[AUTH] Access token issued',flush=True); audit(s,provider=provider,kind='auth',status='connected',detail='OAuth token issued'); self.send(200,result)
@@ -1427,7 +1434,7 @@ function accessTimeLabel(state){
  const label=days?days+'d '+hours+'h':hours?hours+'h '+minutes+'m':minutes?minutes+'m '+seconds%60+'s':seconds+'s';
  return state.access_duration===null?'No timer · authorization/session limit: '+label+' left.':label+' left.';
 }
-const previousRender=render;render=function(){previousRender();const full=data.access_mode==='full';txt('access-status',full?'Full Access':'Need Review');el('review-mode').setAttribute('aria-pressed',String(!full));el('full-mode').setAttribute('aria-pressed',String(full));el('full-mode').disabled=!data.connected||full;el('review-mode').disabled=!full&&!data.startup_access;txt('access-detail',full?'Automatic execution enabled for new commands · '+accessTimeLabel(data)+' Returning to review does not stop a command already running.':'New commands require local approval. Existing pending requests remain pending.');};
+const previousRender=render;render=function(){previousRender();const full=data.access_mode==='full';txt('access-status',full?'Full Access':data.startup_access&&!data.connected?'Full Access saved':'Need Review');el('review-mode').setAttribute('aria-pressed',String(!full));el('full-mode').setAttribute('aria-pressed',String(full));el('full-mode').disabled=!data.connected||full;el('review-mode').disabled=!full&&!data.startup_access;txt('access-detail',full?'Automatic execution enabled for new commands · '+accessTimeLabel(data)+' Returning to review does not stop a command already running.':data.startup_access&&!data.connected?'Saved Full Access will resume after a remembered provider reauthorizes within the original deadline. No commands can run while disconnected.':'New commands require local approval. Existing pending requests remain pending.');};
 let fullPreference=null;
 try{const saved=JSON.parse(localStorage.getItem('fdmcp-full-duration')||'null');if(saved===null||Number.isInteger(saved)&&saved>=1&&saved<=1440)fullPreference=saved;}catch(_){}
 const durationLabel=n=>n===null?'No expiration':n+' minutes';

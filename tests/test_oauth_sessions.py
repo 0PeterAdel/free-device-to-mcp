@@ -135,9 +135,26 @@ class OAuthSessionTests(unittest.TestCase):
         self.assertIsNone(s.access_duration)
         self.assertTrue(m.full_access_active(self.state()))
         page=m.pairing_page('fixture','chatgpt',True,True)
-        self.assertIn('name="full_access" value="1">',page)
-        self.assertNotIn('name="full_access" value="1" checked',page)
+        self.assertIn('Command mode: Full Access (automatic execution)',page)
         self.assertIn('without per-command review',page)
+        self.assertIn('Authorize in Need Review instead',page)
+        self.assertNotIn('name="full_access"',page)
+
+    def test_default_selection_does_not_grant_access_or_override_review(self):
+        s=self.state()
+        self.assertTrue(m.pairing_full_access_default(s))
+        self.assertFalse(m.full_access_active(s))
+        self.issue(s,self.cid,remember=True,pairing_full_access=False)
+        self.assertFalse(m.pairing_full_access_default(s))
+        self.assertFalse(m.pairing_full_access_default(self.state()))
+        page=m.pairing_page('fixture','claude',True,True,full_access_default=False)
+        self.assertIn('Command mode: Need Review',page)
+        self.assertNotIn('Authorize in Need Review instead',page)
+        m.select_full_access(s,None)
+        self.assertTrue(m.pairing_full_access_default(s))
+        self.assertTrue(m.pairing_full_access_default(self.state()))
+        m.clear_startup_access(s);s.full_until=0
+        self.assertFalse(m.pairing_full_access_default(self.state()))
 
     def test_failed_persistence_does_not_claim_provider_or_workspace(self):
         from unittest.mock import patch
