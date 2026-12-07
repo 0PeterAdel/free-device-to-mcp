@@ -143,6 +143,59 @@ async def native_dialog_checks(browser,theme):
     await context.close()
 
 
+async def theme_gallery_checks(browser,url):
+    context=await browser.new_context(viewport={'width':900,'height':720},color_scheme='dark',reduced_motion='reduce')
+    page=await context.new_page()
+    errors=[]
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    await page.goto(url)
+    gallery=page.locator('#theme-gallery')
+    trigger=page.locator('#theme-gallery-open')
+    await trigger.focus()
+    await page.keyboard.press('Control+t')
+    await gallery.wait_for(state='visible')
+    cards=gallery.locator('.theme-gallery-card')
+    assert await cards.count()==3
+    assert await gallery.locator('[data-offset="0"]').get_attribute('data-preview')=='system'
+    await page.keyboard.press('ArrowRight')
+    assert await gallery.locator('[data-offset="0"]').get_attribute('data-preview')=='light'
+    assert await page.evaluate("document.documentElement.dataset.theme")=='system'
+    await page.screenshot(path=OUT/'theme-gallery-coverflow.png')
+    for w,h in ((320,400),(640,340),(1920,1080),(900,720)):
+        await page.set_viewport_size({'width':w,'height':h})
+        await contained(page,'#theme-gallery')
+        await no_horizontal_overflow(page)
+        await gallery.get_by_role('button',name='Apply theme').scroll_into_view_if_needed()
+    await page.keyboard.press('Escape')
+    await gallery.wait_for(state='hidden')
+    assert await page.evaluate("document.documentElement.dataset.theme")=='system'
+    assert await trigger.evaluate('el=>document.activeElement===el')
+    await trigger.click()
+    await page.keyboard.press('ArrowLeft')
+    assert await gallery.locator('[data-offset="0"]').get_attribute('data-preview')=='dark'
+    await page.keyboard.press('Enter')
+    await gallery.wait_for(state='hidden')
+    assert await page.evaluate("document.documentElement.dataset.theme")=='dark'
+    await page.reload()
+    assert await page.evaluate("document.documentElement.dataset.theme")=='dark'
+    await page.locator('#session-settings').click()
+    await page.get_by_role('button',name='Browse themes · Ctrl+T').click()
+    await gallery.wait_for(state='visible')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('Enter')
+    assert await page.evaluate("document.documentElement.dataset.theme")=='light'
+    assert await page.locator('#session-editor').is_visible()
+    await page.keyboard.press('Escape')
+    await page.locator('#session-editor').wait_for(state='hidden')
+    # Typing a letter must not open the gallery in an editable field.
+    await page.evaluate("const i=document.createElement('input');i.id='theme-test-input';document.body.append(i);i.focus()")
+    await page.keyboard.press('t')
+    assert not await gallery.is_visible()
+    await page.locator('#theme-test-input').evaluate('el=>el.remove()')
+    assert not errors,errors
+    await context.close()
+
+
 async def main():
     OUT.mkdir(parents=True,exist_ok=True)
     server=HTTPServer(('127.0.0.1',0),m.Dashboard);server.mcp=fixture()
@@ -151,6 +204,7 @@ async def main():
         async with async_playwright() as p:
             engine=os.environ.get('FREEMCP_VISUAL_ENGINE','chromium')
             browser=await getattr(p,engine).launch()
+            await theme_gallery_checks(browser,f'http://127.0.0.1:{server.server_port}/')
             for theme in ('light','dark'):
                 await dashboard_dialog_checks(browser,f'http://127.0.0.1:{server.server_port}/',theme)
                 await native_dialog_checks(browser,theme)
