@@ -133,6 +133,9 @@ class MultiProviderHTTPTests(unittest.TestCase):
             self.assertEqual(status,200)
             first=not tokens
             self.assertEqual('name="screen_access"' in page,first)
+            # Default is a visible form choice, never a grant from page rendering.
+            self.assertEqual('name="full_access" value="1" checked' in page,first)
+            self.assertFalse(m.full_access_active(server))
             nonce=next(reversed(server.pending))
             status,headers,body=req('POST','/approve',{'nonce':nonce,'pair':'shared-fixture-code','screen_access':'1'},form=True)
             if m.redirect_provider(redirect)=='gemini':
