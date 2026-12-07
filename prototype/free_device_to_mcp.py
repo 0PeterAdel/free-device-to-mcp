@@ -2598,29 +2598,31 @@ html[data-theme-preview=true] #events{overflow:hidden}
 """
 
 
-# Shared application header: consistent sizing, grouped native service actions,
-# and a readable keyboard shortcut. No changes to service control handlers.
+# Compact single-row application header. At very narrow widths only the
+# controls strip scrolls; the application itself never overflows horizontally.
 DASHBOARD_CSS += r"""
-body>header{--nav-control-height:40px;display:flex;align-items:center;justify-content:space-between;gap:14px 22px;padding:14px clamp(14px,2vw,30px);min-height:72px;border-bottom:1px solid var(--line);background:var(--glass-surface,var(--surface));box-shadow:inset 0 1px 0 #ffffff16,0 4px 16px #0002}
-body>header .brand{flex:1 1 220px;min-width:0;gap:12px}
-body>header .brand .logo{width:42px;height:42px;border-radius:11px;box-shadow:0 2px 10px #0002}
-body>header .brand strong{font-size:18px;line-height:1.3;letter-spacing:-.35px}
-body>header .brand small{font-size:12px;line-height:1.45;margin-top:2px}
-body>header .header-controls{display:flex;flex:0 1 auto;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;max-width:100%;min-width:0}
-body>header .desktop-service-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;border-inline-end:1px solid var(--line);padding-inline-end:10px;margin-inline-end:2px}
-body>header .header-controls button{display:inline-flex;justify-content:center;align-items:center;min-height:var(--nav-control-height);padding:8px 13px;border-radius:11px;line-height:1.2;font-size:13px;font-weight:550;white-space:nowrap;gap:8px}
-body>header .desktop-service-controls button{min-width:72px}
-body>header .desktop-service-controls .desktop-refresh{min-width:var(--nav-control-height);width:var(--nav-control-height);padding:0;font-size:20px}
+body>header{--nav-control-height:32px;display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;gap:12px;padding:9px clamp(10px,1.6vw,22px);min-height:52px;border-bottom:1px solid var(--line);background:var(--glass-surface,var(--surface));box-shadow:inset 0 1px 0 #ffffff16,0 4px 16px #0002}
+body>header .brand{flex:1 1 180px;min-width:0;gap:9px;white-space:nowrap}
+body>header .brand>div{min-width:0;overflow:hidden}
+body>header .brand .logo{width:34px;height:34px;border-radius:9px;box-shadow:0 2px 8px #0002}
+body>header .brand strong{display:block;font-size:15px;line-height:1.3;letter-spacing:-.2px;overflow:hidden;text-overflow:ellipsis}
+body>header .brand small{font-size:11px;line-height:1.35;margin-top:2px;overflow:hidden;text-overflow:ellipsis}
+body>header .header-controls{display:flex;width:auto;flex:0 1 auto;align-items:center;justify-content:flex-start;flex-wrap:nowrap;gap:5px;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-gutter:auto;padding:3px 2px}
+body>header .header-controls>*{flex:0 0 auto;max-width:none}
+body>header .desktop-service-controls{display:flex;flex:0 0 auto;align-items:center;gap:4px;flex-wrap:nowrap;border-inline-end:1px solid var(--line);padding-inline-end:7px;margin-inline-end:2px;max-width:none}
+body>header .header-controls button{display:inline-flex;flex:none;justify-content:center;align-items:center;min-height:var(--nav-control-height);padding:5px 9px;border-radius:9px;line-height:1.2;font-size:12px;font-weight:550;white-space:nowrap;gap:5px}
+body>header .desktop-service-controls button{min-width:54px}
+body>header .desktop-service-controls .desktop-refresh{min-width:var(--nav-control-height);width:var(--nav-control-height);padding:0;font-size:17px}
 body>header .desktop-service-controls button:disabled{opacity:.48}
-body>header .desktop-service-status{display:inline-flex;align-items:center;gap:6px;min-height:var(--nav-control-height);padding-inline:4px;font-size:12px;font-weight:550;white-space:nowrap}
-body>header .desktop-service-status::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
-body>header .theme-gallery-trigger{gap:10px;padding-inline:12px}
-body>header .theme-trigger-shortcut{font-size:11px;line-height:1.2;padding:4px 6px;border-radius:6px;border-color:var(--line);background:var(--inset);opacity:1;color:var(--muted)}
-body>header #status{display:inline-flex;align-items:center;justify-content:center;min-height:var(--nav-control-height);padding:8px 12px;border-radius:10px;font-size:11px;font-weight:650;letter-spacing:.35px;line-height:1.2}
+body>header .desktop-service-status{display:inline-flex;align-items:center;gap:5px;min-height:var(--nav-control-height);padding-inline:2px;font-size:11px;font-weight:550;white-space:nowrap}
+body>header .desktop-service-status::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+body>header .theme-gallery-trigger{gap:6px;padding-inline:8px}
+body>header .theme-trigger-shortcut{font-size:10px;line-height:1.2;padding:3px 4px;border-radius:5px;border-color:var(--line);background:var(--inset);opacity:1;color:var(--muted)}
+body>header #status{display:inline-flex;align-items:center;justify-content:center;min-height:var(--nav-control-height);padding:5px 8px;border-radius:8px;font-size:10px;font-weight:650;letter-spacing:.2px;line-height:1.2;white-space:nowrap}
 body>header #status.ok{color:var(--success);border-color:var(--success);background:var(--inset)}
-@media(max-width:880px){body>header{gap:12px;padding:12px 16px}body>header .header-controls{flex:1 1 100%;justify-content:flex-start}body>header .desktop-service-controls{padding-inline-end:8px}}
-@media(max-width:520px){body>header{--nav-control-height:36px;padding:12px;gap:10px}body>header .brand .logo{width:36px;height:36px}body>header .brand strong{font-size:16px}body>header .header-controls{gap:6px}body>header .desktop-service-controls{flex:1 1 100%;border-inline-end:0;padding-inline-end:0;margin-inline-end:0}body>header .header-controls button{padding:6px 10px;font-size:12px}body>header #status{padding:6px 9px;letter-spacing:0}}
-@media(pointer:coarse){body>header{--nav-control-height:44px}}
+@media(max-width:880px){body>header{gap:8px;padding:7px 12px}body>header .brand{flex:1 1 150px;gap:7px}body>header .header-controls{flex:0 1 auto;width:auto}body>header .brand strong{font-size:14px}body>header .brand small{font-size:10px}}
+@media(max-width:640px){body>header{--nav-control-height:30px;gap:7px;padding:7px 9px}body>header .brand{flex:0 0 auto}body>header .brand>div{display:none}body>header .brand .logo{width:30px;height:30px}body>header .header-controls{flex:1 1 0;gap:4px}body>header .header-controls button{font-size:11px;padding:4px 7px}body>header .desktop-service-controls button{min-width:48px}body>header .desktop-service-controls{padding-inline-end:5px;margin-inline-end:0}body>header #status{padding:4px 6px;letter-spacing:0}}
+@media(pointer:coarse){body>header{--nav-control-height:40px}}
 @media(forced-colors:active){body>header,body>header .brand .logo{box-shadow:none}body>header .theme-trigger-shortcut{border:1px solid ButtonText}}
 """
 
