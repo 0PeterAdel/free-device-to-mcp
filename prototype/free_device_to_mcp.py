@@ -986,9 +986,14 @@ body{background:radial-gradient(ellipse at 0% 0%,#d4e5f7,transparent 50%),radial
 }
 """
 
-def pairing_page(nonce, provider=None, remember=False, access_choice=False, screen_offer=None):
+def pairing_full_access_default(s):
+    """Select a UI preference only; submitting the disclosed pairing form is still required."""
+    return not getattr(s,'paired_providers',{}) or full_access_active(s) or startup_access_enabled(s)
+
+
+def pairing_page(nonce, provider=None, remember=False, access_choice=False, screen_offer=None, full_access_default=True):
     name={'chatgpt':'ChatGPT','claude':'Claude','gemini':'Gemini'}.get(provider,'your selected AI provider')
-    access_html='<section class="permissions"><label><input type="checkbox" name="full_access" value="1"> Full Access (remember if all linked connections are remembered)</label><p class="hint">All linked providers, including those awaiting refresh, may run commands using your account permissions without per-command review. They may read, change or delete accessible files. If all connections are remembered, this choice survives Stop/Start with its original deadline. Leave unchecked for Need Review. You can change the timer or disable Full Access in the local app. No OS elevation; this is not a sandbox.</p></section>' if access_choice else ''
+    access_html='<section class="permissions"><label><input type="checkbox" name="full_access" value="1"'+(' checked' if full_access_default else '')+'> Full Access (remember if all linked connections are remembered)</label><p class="hint">All linked providers, including those awaiting refresh, may run commands using your account permissions without per-command review. They may read, change or delete accessible files. If all connections are remembered, this choice survives Stop/Start with its original deadline. Authorizing with Full Access selected enables automatic execution. Uncheck it before authorizing to use Need Review instead. You can change the timer or disable Full Access in the local app. No OS elevation; this is not a sandbox.</p></section>' if access_choice else ''
     remember_html='<label><input type="checkbox" name="remember" value="1" checked> Remember this connection after restart (up to 30 days)</label><p class="hint">If you select Full Access and all linked connections are remembered, that mode is saved too. Disconnect or choose Need Review in the local dashboard to revoke the saved choice.</p>' if remember else ''
     screen_html=('<section class="permissions"><label><input type="checkbox" name="screen_access" value="1"> Allow on-demand screenshots for this session</label><p class="hint">'+html.escape(screen_offer['scope'])+' may be sent to '+html.escape(name)+' without further prompts (up to 60 snapshots, at least 10 seconds apart). No recording or opening apps. Separate from command access. Revoke in the local dashboard or stop the helper.</p></section>') if screen_offer else ''
     return ('''<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -1171,7 +1176,7 @@ class Handler(BaseHTTPRequestHandler):
         if hasattr(s,'paired_providers'):
             with s.jobs_lock: offer=screen_access(s).pairing_offer()
         nonce=secret(); s.pending[nonce]=({**p,'screen_offer':offer},time.monotonic()+300)
-        page=pairing_page(nonce, redirect_provider(redirect),getattr(s,'oauth_sessions',None) is not None,hasattr(s,'paired_providers'),offer)
+        page=pairing_page(nonce, redirect_provider(redirect),getattr(s,'oauth_sessions',None) is not None,hasattr(s,'paired_providers'),offer,full_access_default=pairing_full_access_default(s))
         self.send(200,page,page=True)
     def do_DELETE(self):
         if self.path=='/mcp' and self.transport_ok(): self.send(405,headers={'Allow':'POST'})
@@ -1427,7 +1432,7 @@ function accessTimeLabel(state){
  const label=days?days+'d '+hours+'h':hours?hours+'h '+minutes+'m':minutes?minutes+'m '+seconds%60+'s':seconds+'s';
  return state.access_duration===null?'No timer · authorization/session limit: '+label+' left.':label+' left.';
 }
-const previousRender=render;render=function(){previousRender();const full=data.access_mode==='full';txt('access-status',full?'Full Access':'Need Review');el('review-mode').setAttribute('aria-pressed',String(!full));el('full-mode').setAttribute('aria-pressed',String(full));el('full-mode').disabled=!data.connected||full;el('review-mode').disabled=!full&&!data.startup_access;txt('access-detail',full?'Automatic execution enabled for new commands · '+accessTimeLabel(data)+' Returning to review does not stop a command already running.':'New commands require local approval. Existing pending requests remain pending.');};
+const previousRender=render;render=function(){previousRender();const full=data.access_mode==='full';txt('access-status',full?'Full Access':data.startup_access&&!data.connected?'Full Access saved':'Need Review');el('review-mode').setAttribute('aria-pressed',String(!full));el('full-mode').setAttribute('aria-pressed',String(full));el('full-mode').disabled=!data.connected||full;el('review-mode').disabled=!full&&!data.startup_access;txt('access-detail',full?'Automatic execution enabled for new commands · '+accessTimeLabel(data)+' Returning to review does not stop a command already running.':data.startup_access&&!data.connected?'Saved Full Access will resume after a remembered provider reauthorizes within the original deadline. No commands can run while disconnected.':'New commands require local approval. Existing pending requests remain pending.');};
 let fullPreference=null;
 try{const saved=JSON.parse(localStorage.getItem('fdmcp-full-duration')||'null');if(saved===null||Number.isInteger(saved)&&saved>=1&&saved<=1440)fullPreference=saved;}catch(_){}
 const durationLabel=n=>n===null?'No expiration':n+' minutes';
