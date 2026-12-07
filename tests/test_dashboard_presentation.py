@@ -111,6 +111,35 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('textContent',js)
         self.assertNotIn('.innerHTML',js)
 
+    def test_theme_preview_is_static_and_sandboxed(self):
+        for theme in ('system','light','dark'):
+            path='/theme-preview?theme='+theme
+            doc=self.get(path)
+            self.assertIn('data-theme="'+theme+'" data-theme-preview="true"',doc)
+            self.assertNotIn('<script',doc)
+            self.assertNotIn(self.state.local_pair,doc)
+            self.assertNotIn(self.state.ui_nonce,doc)
+            self.assertNotIn(self.state.resource,doc)
+            self.assertIn('href="/style.css"',doc)
+            markup=Markup();markup.feed(doc)
+            for id in ('events','auth','access-status','chat-status'):
+                self.assertIn(id,markup.ids)
+            conn=http.client.HTTPConnection('127.0.0.1',self.http.server_port,timeout=5)
+            try:
+                conn.request('GET',path)
+                res=conn.getresponse()
+                policy=res.getheader('Content-Security-Policy')
+                self.assertIn("sandbox allow-same-origin",policy)
+                self.assertIn("frame-ancestors 'self'",policy)
+                self.assertNotIn('allow-scripts',policy)
+                self.assertNotIn('connect-src',policy)
+                res.read()
+                conn.request('GET','/theme-preview?theme=unknown')
+                res=conn.getresponse()
+                self.assertEqual(res.status,404)
+                res.read()
+            finally:conn.close()
+
     def test_authorization_not_heartbeat(self):
         self.assertFalse(json.loads(self.get('/state'))['connected'])
         self.state.tokens['test']={'exp':time.monotonic()+50}

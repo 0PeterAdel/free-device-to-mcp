@@ -11,12 +11,22 @@ from types import SimpleNamespace
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from prototype import free_device_to_mcp as m
 from desktop_app import CONTROL_SCRIPT, offline_html
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 
 OUT=Path(os.environ.get('FREEMCP_VISUAL_OUT','visual-results'))
 CASES=[(320,400,1),(360,450,1.25),(480,550,1.5),(620,760,1),(640,420,2),(768,500,1),(960,700,1.25),(1280,720,1),(1440,900,1),(1920,1080,1)]
 RESIZES=[(320,300),(280,240),(360,480),(640,340),(1024,500),(1920,1080),(620,760)]
 TABS=['general','access','files','screen','workspaces']
+
+async def wait_for_native_message(page):
+    # Poll from Python rather than using string evaluation in the page's
+    # main world, which is intentionally disallowed by the production CSP.
+    deadline=time.monotonic()+30
+    while time.monotonic()<deadline:
+        if await page.evaluate('() => nativeMessages.length')==1:
+            return
+        await asyncio.sleep(.05)
+    raise AssertionError('Expected one native message before deadline')
 
 def fixture():
     ids=['a','b','c']
@@ -77,7 +87,7 @@ async def dashboard_dialog_checks(browser,url,theme):
         await route.fulfill(status=204,body='')
     await page.route('**/decision',mock_approval)
     await page.goto(url)
-    await page.wait_for_function("document.getElementById('auth').textContent==='Connected'")
+    await expect(page.locator('#auth')).to_have_text('Connected',timeout=30000)
     approve=page.get_by_role('button',name='Approve this command',exact=True)
     await approve.focus();await approve.click()
     modal=page.locator('#dashboard-action-dialog')
@@ -105,7 +115,7 @@ async def dashboard_dialog_checks(browser,url,theme):
     # Settings stays open when a nested confirmation is dismissed.
     await page.locator('#session-settings').click()
     await page.locator('#tab-files').click()
-    await page.wait_for_function("document.getElementById('scope-workspace').value==='default'")
+    await expect(page.locator('#scope-workspace')).to_have_value('default',timeout=30000)
     await page.locator('#scope-grant').click()
     await modal.wait_for(state='visible')
     await modal.get_by_role('button',name='Cancel',exact=True).click()
@@ -138,7 +148,7 @@ async def native_dialog_checks(browser,theme):
     assert await page.evaluate('nativeMessages')==[]
     await update.click()
     await modal.get_by_role('button',name='Update & restart',exact=True).click()
-    await page.wait_for_function('nativeMessages.length===1')
+    await wait_for_native_message(page)
     assert await page.evaluate('nativeMessages')==['apply-update:'+'a'*40+':'+'c'*40]
     await context.close()
 
@@ -149,7 +159,7 @@ async def liquid_glass_checks(browser,url):
     context=await browser.new_context(viewport={'width':1200,'height':800},color_scheme='dark')
     page=await context.new_page()
     await page.goto(url)
-    await page.wait_for_function("document.getElementById('auth').textContent==='Connected'")
+    await expect(page.locator('#auth')).to_have_text('Connected',timeout=30000)
     async def material():
         return await page.evaluate("""() => {
             const panel=document.querySelector('.access-panel'),s=getComputedStyle(panel),root=getComputedStyle(document.documentElement);
@@ -194,6 +204,223 @@ async def liquid_glass_checks(browser,url):
     await context.close()
 
 
+async def navbar_checks(browser,url):
+    # Native controls are injected by the desktop shell. Exercise their shared
+    # layout in both themes without wiring any actual service actions.
+    for theme in ('light','dark'):
+        context=await browser.new_context(viewport={'width':1591,'height':960},color_scheme=theme)
+        page=await context.new_page()
+        await page.goto(url)
+        await page.evaluate("""()=>{
+          const group=document.createElement('div');group.className='desktop-service-controls';
+          for(const [verb,label] of [['start','▶ Start'],['stop','■ Stop'],['refresh','↻']]){
+            const b=document.createElement('button');b.className='desktop-'+verb;b.textContent=label;group.append(b);
+          }
+          const status=document.createElement('span');status.className='desktop-service-status';
+          status.dataset.state='online';status.textContent='Running';group.append(status);
+          document.querySelector('.header-controls').prepend(group);
+        }""")
+        for width,height in ((1591,960),(900,720),(640,400),(320,400)):
+            await page.set_viewport_size({'width':width,'height':height})
+            await no_horizontal_overflow(page)
+            metrics=await page.evaluate("""()=>{
+                const header=document.querySelector('body>header'),r=header.getBoundingClientRect();
+                const strip=header.querySelector('.header-controls'),sr=strip.getBoundingClientRect();
+                const controls=[...strip.querySelectorAll('button,#status')];
+                const boxes=controls.map(b=>b.getBoundingClientRect());
+                return {heights:boxes.map(b=>b.height), centers:boxes.map(b=>b.top+b.height/2),
+                    singleRow:getComputedStyle(header).flexWrap==='nowrap'&&getComputedStyle(strip).flexWrap==='nowrap',
+                    contained:sr.left>=r.left&&sr.right<=r.right+1&&sr.bottom<=r.bottom+1,
+                    scrollable:strip.scrollWidth<=strip.clientWidth+1||getComputedStyle(strip).overflowX==='auto',
+                    shortcut:header.querySelector('.theme-trigger-shortcut').textContent,headerHeight:r.height};
+            }""")
+            assert metrics['contained'] and metrics['shortcut']=='Ctrl+T' and metrics['singleRow'] and metrics['scrollable'],metrics
+            assert max(metrics['heights'])-min(metrics['heights'])<=1,metrics
+            assert max(metrics['centers'])-min(metrics['centers'])<=1,metrics
+            assert 30<=min(metrics['heights'])<=33 and metrics['headerHeight']<=65,metrics
+            await page.locator('#status').evaluate('el=>el.scrollIntoView({block:"nearest",inline:"nearest"})')
+        await page.set_viewport_size({'width':1591,'height':960})
+        await page.screenshot(path=OUT/f'navbar-{theme}.png')
+        await context.close()
+
+
+async def theme_gallery_checks(browser,url):
+    context=await browser.new_context(viewport={'width':900,'height':720},color_scheme='dark',reduced_motion='reduce')
+    page=await context.new_page()
+    errors=[]
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    await page.goto(url)
+    gallery=page.locator('#theme-gallery')
+    trigger=page.locator('#theme-gallery-open')
+    assert await trigger.locator('kbd').inner_text()=='Ctrl+T'
+    await trigger.focus()
+    # Physical key identity must be independent of keyboard layout.
+    for character,modifier in (('ف',True),('е',True),('ف',False)):
+        await page.evaluate("""([key,ctrlKey])=>document.activeElement.dispatchEvent(
+            new KeyboardEvent('keydown',{key,code:'KeyT',ctrlKey,bubbles:true,cancelable:true}))""",[character,modifier])
+        await gallery.wait_for(state='visible')
+        await page.keyboard.press('Escape')
+        await gallery.wait_for(state='detached')
+    await page.evaluate("""()=>document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown',{key:'t',code:'KeyY',ctrlKey:true,bubbles:true,cancelable:true}))""")
+    assert not await gallery.is_visible()
+    layout_width=await page.evaluate('document.documentElement.clientWidth')
+    await page.keyboard.press('Control+t')
+    await gallery.wait_for(state='visible')
+    shell=await gallery.evaluate("""el=>({background:getComputedStyle(el).backgroundColor,
+        border:getComputedStyle(el).borderTopWidth,shadow:getComputedStyle(el).boxShadow,
+        width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height})""")
+    assert shell['background']=='rgba(0, 0, 0, 0)' and shell['border']=='0px' and shell['shadow']=='none',shell
+    # Classic scrollbars can disappear on modal activation, while the fixed
+    # dialog retains the original layout viewport width. Both widths are valid.
+    assert min(layout_width,await page.evaluate('document.documentElement.clientWidth'))-1<=shell['width']<=900 and shell['height']==720,(layout_width,shell)
+    cards=gallery.locator('.theme-gallery-card')
+    assert await cards.count()==7
+    assert not await gallery.locator('.theme-gallery-footer,.theme-gallery-apply,.theme-gallery-hint,.theme-gallery-close').count()
+    await expect(page.locator('#theme-gallery iframe[data-ready=true]')).to_have_count(3,timeout=30000)
+    previews=await gallery.evaluate("""el=>Array.from(el.querySelectorAll('iframe[data-ready=true]'),f=>{
+        const d=f.contentDocument,root=d.documentElement;
+        return {theme:root.dataset.theme,ink:d.defaultView.getComputedStyle(root).getPropertyValue('--ink').trim(),
+            panels:d.querySelectorAll('.panel').length,logos:d.querySelectorAll('.provider-icon svg').length,
+            terminals:d.querySelectorAll('.terminal-entry').length,script:d.querySelectorAll('script').length,
+            sandbox:f.getAttribute('sandbox'),scale:f.style.transform};
+    })""")
+    assert {p['theme'] for p in previews}=={'system','light','dark'},previews
+    assert next(p for p in previews if p['theme']=='light')['ink']!=next(p for p in previews if p['theme']=='dark')['ink'],previews
+    assert all(p['panels']>=3 and p['logos']==3 and p['terminals']==2 and p['script']==0 and p['sandbox']=='allow-same-origin' and p['scale'] for p in previews),previews
+    assert await gallery.locator('[data-offset="0"]').get_attribute('data-preview')=='system'
+    await page.keyboard.press('ArrowRight')
+    assert await gallery.locator('[data-offset="0"]').get_attribute('data-preview')=='light'
+    assert await page.evaluate("document.documentElement.dataset.theme")=='system'
+    await page.screenshot(path=OUT/'theme-gallery-coverflow.png')
+    for w,h in ((320,400),(640,340),(1920,1080),(900,720)):
+        await page.set_viewport_size({'width':w,'height':h})
+        await contained(page,'#theme-gallery')
+        await no_horizontal_overflow(page)
+        for _ in range(3):
+            gap=await gallery.evaluate("""el=>el.querySelector('.theme-gallery-nav').getBoundingClientRect().top-
+                Math.max(...Array.from(el.querySelectorAll('.theme-gallery-card')).filter(c=>getComputedStyle(c).visibility==='visible').map(c=>c.getBoundingClientRect().bottom))""")
+            assert gap>=12,(w,h,gap)
+            await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Escape')
+    await gallery.wait_for(state='hidden')
+    assert await page.evaluate("document.documentElement.dataset.theme")=='system'
+    assert await trigger.evaluate('el=>document.activeElement===el')
+    # Toggle with the same physical shortcut, without applying the preview.
+    for _ in range(3):
+        await page.keyboard.press('Control+t')
+        await gallery.wait_for(state='visible')
+        await page.keyboard.press('Control+t')
+        await gallery.wait_for(state='detached')
+        assert await page.evaluate("document.documentElement.dataset.theme")=='system'
+    # Exercise the exact reported one-open-only sequence, including rapid
+    # keyboard reentry and both explicit/native dismissal paths.
+    for key in ('t','Control+t','t','Control+t','t'):
+        await page.keyboard.press(key)
+        await gallery.wait_for(state='visible')
+        await page.keyboard.press('ArrowRight')
+        await page.keyboard.press('Escape')
+        await gallery.wait_for(state='detached')
+        assert await trigger.evaluate('el=>document.activeElement===el')
+        assert await trigger.get_attribute('aria-expanded')=='false'
+    await page.keyboard.press('t')
+    await gallery.click(position={'x':4,'y':4})
+    await gallery.wait_for(state='detached')
+    await trigger.click()
+    await page.keyboard.press('ArrowLeft')
+    assert await gallery.locator('[data-offset="0"]').get_attribute('data-preview')=='dark'
+    await page.keyboard.press('Enter')
+    await gallery.wait_for(state='hidden')
+    assert await page.evaluate("document.documentElement.dataset.theme")=='dark'
+    await page.reload()
+    assert await page.evaluate("document.documentElement.dataset.theme")=='dark'
+    await page.locator('#session-settings').click()
+    await page.get_by_role('button',name='Browse themes · Ctrl+T').click()
+    await gallery.wait_for(state='visible')
+    await page.keyboard.press('Home')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Enter')
+    assert await page.evaluate("document.documentElement.dataset.theme")=='light'
+    assert await page.locator('#session-editor').is_visible()
+    await page.keyboard.press('Escape')
+    await page.locator('#session-editor').wait_for(state='hidden')
+    # Typing a letter must not open the gallery in an editable field.
+    await page.evaluate("const i=document.createElement('input');i.id='theme-test-input';document.body.append(i);i.focus()")
+    await page.keyboard.press('t')
+    assert not await gallery.is_visible()
+    await page.keyboard.press('Control+t')
+    await gallery.wait_for(state='visible')
+    await page.keyboard.press('Escape')
+    await gallery.wait_for(state='detached')
+    await page.keyboard.press('t')
+    await gallery.wait_for(state='visible')
+    await page.keyboard.press('Escape')
+    await page.locator('#theme-test-input').evaluate('el=>el.remove()')
+    # Motion-enabled regression: reopening must not wait for a suspended
+    # animation. A stale callback must not overwrite the newer selection.
+    await page.emulate_media(reduced_motion='no-preference')
+    await page.evaluate("""() => {
+        window.galleryStaleCallbacks=[];
+        document.startViewTransition=(callback)=>{
+            galleryStaleCallbacks.push(callback);
+            const pending=new Promise(()=>{});
+            return {ready:pending,finished:pending,updateCallbackDone:pending,skipTransition(){}};
+        };
+    }""")
+    await trigger.click()
+    await page.keyboard.press('End')
+    await page.keyboard.press('Enter')
+    await gallery.wait_for(state='hidden')
+    await page.evaluate("window.dispatchEvent(new Event('blur'))")
+    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    assert await page.evaluate("document.documentElement.dataset.theme")=='dark'
+    await trigger.click()
+    await gallery.wait_for(state='visible')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Enter')
+    await gallery.wait_for(state='hidden')
+    await page.evaluate("window.dispatchEvent(new Event('blur'))")
+    assert await page.evaluate("document.documentElement.dataset.theme")=='system'
+    await page.evaluate("galleryStaleCallbacks.forEach(fn=>fn())")
+    assert await page.evaluate("document.documentElement.dataset.theme")=='system'
+    assert not await page.locator('.theme-reveal-veil').count()
+    await trigger.click()
+    await gallery.wait_for(state='visible')
+    await page.keyboard.press('Escape')
+    await page.emulate_media(reduced_motion='reduce')
+    seen=set()
+    for index,theme in enumerate(('aurora','amber','paper','terminal'),start=2):
+        await trigger.click()
+        await page.keyboard.press('Home')
+        for _ in range(index): await page.keyboard.press('ArrowRight')
+        selected=gallery.locator('[data-offset="0"]')
+        assert await selected.get_attribute('data-preview')==theme
+        await selected.locator('iframe[data-ready="true"]').wait_for(state='attached')
+        assert await gallery.locator('iframe[src]').count()==3
+        preview=await selected.evaluate("""el=>{
+          const d=el.querySelector('iframe').contentDocument,s=d.defaultView.getComputedStyle(d.documentElement);
+          return [s.getPropertyValue('--ink').trim(),s.getPropertyValue('--glass-bg').trim()];
+        }""")
+        await page.keyboard.press('Enter')
+        await gallery.wait_for(state='detached')
+        for scheme in ('light','dark'):
+            await page.emulate_media(color_scheme=scheme)
+            assert await page.evaluate("document.documentElement.dataset.theme")==theme
+            actual=await page.evaluate("""()=>{
+              const s=getComputedStyle(document.documentElement);
+              return [s.getPropertyValue('--ink').trim(),s.getPropertyValue('--glass-bg').trim()];
+            }""")
+            assert actual==preview,(theme,actual,preview)
+            await no_horizontal_overflow(page)
+        seen.add(tuple(preview))
+        await page.screenshot(path=OUT/f'theme-{theme}.png')
+        await page.reload()
+        assert await page.evaluate("document.documentElement.dataset.theme")==theme
+    assert len(seen)==4
+    assert not errors,errors
+    await context.close()
+
+
 async def main():
     OUT.mkdir(parents=True,exist_ok=True)
     server=HTTPServer(('127.0.0.1',0),m.Dashboard);server.mcp=fixture()
@@ -202,7 +429,9 @@ async def main():
         async with async_playwright() as p:
             engine=os.environ.get('FREEMCP_VISUAL_ENGINE','chromium')
             browser=await getattr(p,engine).launch()
-            await liquid_glass_checks(browser,f'http://127.0.0.1:{server.server_port}/')
+            await liquid_glass_checks(browser,f"http://127.0.0.1:{server.server_port}/")
+            await navbar_checks(browser,f'http://127.0.0.1:{server.server_port}/')
+            await theme_gallery_checks(browser,f'http://127.0.0.1:{server.server_port}/')
             for theme in ('light','dark'):
                 await dashboard_dialog_checks(browser,f'http://127.0.0.1:{server.server_port}/',theme)
                 await native_dialog_checks(browser,theme)
@@ -215,7 +444,7 @@ async def main():
                     name=f'{w}x{h}-{dpr}-{theme}'
                     print('CHECK',name,flush=True)
                     await page.goto(f'http://127.0.0.1:{server.server_port}/')
-                    await page.wait_for_function("document.getElementById('auth').textContent==='Connected'")
+                    await expect(page.locator('#auth')).to_have_text('Connected',timeout=30000)
                     await page.locator('#approvals').wait_for(state='visible')
                     assert not await page.locator('.permission-overview').is_visible()
                     assert await page.locator('#session-settings').is_visible()
@@ -285,7 +514,7 @@ async def main():
                 context=await browser.new_context(viewport={'width':1591,'height':960},color_scheme=theme)
                 page=await context.new_page()
                 await page.goto(f'http://127.0.0.1:{server.server_port}/')
-                await page.wait_for_function("document.getElementById('access-status').textContent==='Full Access'")
+                await expect(page.locator('#access-status')).to_have_text('Full Access',timeout=30000)
                 assert not await page.locator('#approvals').is_visible()
                 assert await page.locator('#events .terminal-state[data-state="queued"]').count()==1
                 assert await page.locator('#events .terminal-state[data-state="running"]').count()==1

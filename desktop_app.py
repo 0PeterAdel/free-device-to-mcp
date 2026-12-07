@@ -197,6 +197,8 @@ CONTROL_SCRIPT=GLASS_DIALOG_JS+r"""
 def navigation_target(uri):
     if uri==LOCAL:
         return "local"
+    if re.fullmatch(re.escape(LOCAL)+r"theme-preview\?theme=[a-z0-9-]{1,40}",uri or ""):
+        return "preview"
     if uri in (ALLOWED_EXTERNAL,"https://gemini.google.com/devmode","https://claude.ai/"):
         return "external"
     return "block"
@@ -305,7 +307,7 @@ def main():
             uri=action.get_request().get_uri()
             target=navigation_target(uri)
             local_offline=uri==OFFLINE and self.ready is False
-            if (target=="local" or local_offline) and kind==WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+            if (target in ("local","preview") or local_offline) and kind==WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
                 decision.use()
             else:
                 decision.ignore()
