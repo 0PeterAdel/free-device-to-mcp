@@ -11,12 +11,22 @@ from types import SimpleNamespace
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from prototype import free_device_to_mcp as m
 from desktop_app import CONTROL_SCRIPT, offline_html
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 
 OUT=Path(os.environ.get('FREEMCP_VISUAL_OUT','visual-results'))
 CASES=[(320,400,1),(360,450,1.25),(480,550,1.5),(620,760,1),(640,420,2),(768,500,1),(960,700,1.25),(1280,720,1),(1440,900,1),(1920,1080,1)]
 RESIZES=[(320,300),(280,240),(360,480),(640,340),(1024,500),(1920,1080),(620,760)]
 TABS=['general','access','files','screen','workspaces']
+
+async def wait_for_native_message(page):
+    # Poll from Python rather than using string evaluation in the page's
+    # main world, which is intentionally disallowed by the production CSP.
+    deadline=time.monotonic()+30
+    while time.monotonic()<deadline:
+        if await page.evaluate('() => nativeMessages.length')==1:
+            return
+        await asyncio.sleep(.05)
+    raise AssertionError('Expected one native message before deadline')
 
 def fixture():
     ids=['a','b','c']
@@ -77,7 +87,7 @@ async def dashboard_dialog_checks(browser,url,theme):
         await route.fulfill(status=204,body='')
     await page.route('**/decision',mock_approval)
     await page.goto(url)
-    await page.wait_for_function("document.getElementById('auth').textContent==='Connected'")
+    await expect(page.locator('#auth')).to_have_text('Connected',timeout=30000)
     approve=page.get_by_role('button',name='Approve this command',exact=True)
     await approve.focus();await approve.click()
     modal=page.locator('#dashboard-action-dialog')
@@ -105,7 +115,7 @@ async def dashboard_dialog_checks(browser,url,theme):
     # Settings stays open when a nested confirmation is dismissed.
     await page.locator('#session-settings').click()
     await page.locator('#tab-files').click()
-    await page.wait_for_function("document.getElementById('scope-workspace').value==='default'")
+    await expect(page.locator('#scope-workspace')).to_have_value('default',timeout=30000)
     await page.locator('#scope-grant').click()
     await modal.wait_for(state='visible')
     await modal.get_by_role('button',name='Cancel',exact=True).click()
@@ -138,7 +148,7 @@ async def native_dialog_checks(browser,theme):
     assert await page.evaluate('nativeMessages')==[]
     await update.click()
     await modal.get_by_role('button',name='Update & restart',exact=True).click()
-    await page.wait_for_function('nativeMessages.length===1')
+    await wait_for_native_message(page)
     assert await page.evaluate('nativeMessages')==['apply-update:'+'a'*40+':'+'c'*40]
     await context.close()
 
@@ -149,7 +159,7 @@ async def liquid_glass_checks(browser,url):
     context=await browser.new_context(viewport={'width':1200,'height':800},color_scheme='dark')
     page=await context.new_page()
     await page.goto(url)
-    await page.wait_for_function("document.getElementById('auth').textContent==='Connected'")
+    await expect(page.locator('#auth')).to_have_text('Connected',timeout=30000)
     async def material():
         return await page.evaluate("""() => {
             const panel=document.querySelector('.access-panel'),s=getComputedStyle(panel),root=getComputedStyle(document.documentElement);
@@ -267,7 +277,7 @@ async def theme_gallery_checks(browser,url):
     cards=gallery.locator('.theme-gallery-card')
     assert await cards.count()==7
     assert not await gallery.locator('.theme-gallery-footer,.theme-gallery-apply,.theme-gallery-hint,.theme-gallery-close').count()
-    await page.wait_for_function("document.querySelectorAll('#theme-gallery iframe[data-ready=true]').length===3")
+    await expect(page.locator('#theme-gallery iframe[data-ready=true]')).to_have_count(3,timeout=30000)
     previews=await gallery.evaluate("""el=>Array.from(el.querySelectorAll('iframe[data-ready=true]'),f=>{
         const d=f.contentDocument,root=d.documentElement;
         return {theme:root.dataset.theme,ink:d.defaultView.getComputedStyle(root).getPropertyValue('--ink').trim(),
@@ -434,7 +444,7 @@ async def main():
                     name=f'{w}x{h}-{dpr}-{theme}'
                     print('CHECK',name,flush=True)
                     await page.goto(f'http://127.0.0.1:{server.server_port}/')
-                    await page.wait_for_function("document.getElementById('auth').textContent==='Connected'")
+                    await expect(page.locator('#auth')).to_have_text('Connected',timeout=30000)
                     await page.locator('#approvals').wait_for(state='visible')
                     assert not await page.locator('.permission-overview').is_visible()
                     assert await page.locator('#session-settings').is_visible()
@@ -504,7 +514,7 @@ async def main():
                 context=await browser.new_context(viewport={'width':1591,'height':960},color_scheme=theme)
                 page=await context.new_page()
                 await page.goto(f'http://127.0.0.1:{server.server_port}/')
-                await page.wait_for_function("document.getElementById('access-status').textContent==='Full Access'")
+                await expect(page.locator('#access-status')).to_have_text('Full Access',timeout=30000)
                 assert not await page.locator('#approvals').is_visible()
                 assert await page.locator('#events .terminal-state[data-state="queued"]').count()==1
                 assert await page.locator('#events .terminal-state[data-state="running"]').count()==1
