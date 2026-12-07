@@ -2,6 +2,12 @@
 
 Experimental development, not a released installer. Linux setup targets systemd-based Arch/Omarchy and Debian/Ubuntu. Native Windows/macOS installers remain pending. Use a dedicated non-administrative test account.
 
+## Unified setup preflight (experimental)
+
+From the cloned repository, run `python3 setup_wizard.py --check` (Linux/macOS) or `py -3 setup_wizard.py --check` (Windows). Add `--json` for a machine-readable assessment. These commands do not install packages, change settings, launch a tunnel, or request credentials. Run from a regular-user desktop session: the Linux check needs an accessible systemd user manager.
+
+Run `python3 setup_wizard.py` (Linux/macOS) or `py -3 setup_wizard.py` (Windows) for the guided three-step setup: check the device, configure FreeMCP, and finish. Linux delegates to the existing consent-gated desktop setup. Windows and macOS require an installed ngrok agent; the wizard checks its configuration syntax with `ngrok config check` (not account or tunnel verification), accepts the assigned public domain and session duration, preserves existing values when requested, and saves settings only after confirmation. Windows additionally runs its existing prerequisite script. To authenticate ngrok, use its official local instructions, never paste a token into the wizard. Setup does not start a bridge or authorize a provider. macOS and Windows native installation remain separate release gates.
+
 ## Linux setup
 
 Install Git and Python 3.11+ if needed. Open a regular-user terminal and run:
