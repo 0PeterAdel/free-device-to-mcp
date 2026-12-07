@@ -170,6 +170,19 @@ async def theme_gallery_checks(browser,url):
     await gallery.wait_for(state='hidden')
     assert await page.evaluate("document.documentElement.dataset.theme")=='system'
     assert await trigger.evaluate('el=>document.activeElement===el')
+    # Exercise the exact reported one-open-only sequence, including rapid
+    # keyboard reentry and both explicit/native dismissal paths.
+    for key in ('t','Control+t','t','Control+t','t'):
+        await page.keyboard.press(key)
+        await gallery.wait_for(state='visible')
+        await page.keyboard.press('ArrowRight')
+        await page.keyboard.press('Escape')
+        await gallery.wait_for(state='detached')
+        assert await trigger.evaluate('el=>document.activeElement===el')
+        assert await trigger.get_attribute('aria-expanded')=='false'
+    await page.keyboard.press('t')
+    await gallery.get_by_role('button',name='Close theme gallery').click()
+    await gallery.wait_for(state='detached')
     await trigger.click()
     await page.keyboard.press('ArrowLeft')
     assert await gallery.locator('[data-offset="0"]').get_attribute('data-preview')=='dark'
@@ -191,6 +204,13 @@ async def theme_gallery_checks(browser,url):
     await page.evaluate("const i=document.createElement('input');i.id='theme-test-input';document.body.append(i);i.focus()")
     await page.keyboard.press('t')
     assert not await gallery.is_visible()
+    await page.keyboard.press('Control+t')
+    await gallery.wait_for(state='visible')
+    await page.keyboard.press('Escape')
+    await gallery.wait_for(state='detached')
+    await page.keyboard.press('t')
+    await gallery.wait_for(state='visible')
+    await page.keyboard.press('Escape')
     await page.locator('#theme-test-input').evaluate('el=>el.remove()')
     # Motion-enabled regression: reopening must not wait for a suspended
     # animation. A stale callback must not overwrite the newer selection.
