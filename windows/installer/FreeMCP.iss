@@ -43,7 +43,6 @@ ArchitecturesAllowed=x86compatible
 #endif
 
 [Files]
-Source: "dependencies.ps1"; Flags: dontcopy
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
@@ -93,11 +92,42 @@ begin
   Result := True;
 end;
 
-function PrepareDependencies(): String;
+function WebViewPresent(): Boolean;
+var
+  Key, Version: String;
+begin
+  Key := 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  Result :=
+    (RegQueryStringValue(HKCU32, Key, 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0')) or
+    (RegQueryStringValue(HKLM32, Key, 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0'));
+  if IsWin64 and not Result then
+    Result :=
+      (RegQueryStringValue(HKCU64, Key, 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0')) or
+      (RegQueryStringValue(HKLM64, Key, 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0'));
+end;
+
+function NgrokPresent(): Boolean;
+begin
+  Result := (FileSearch('ngrok.exe', GetEnv('PATH')) <> '') or
+    FileExists(ExpandConstant('{localappdata}\Microsoft\WinGet\Links\ngrok.exe')) or
+    FileExists(ExpandConstant('{localappdata}\ngrok\ngrok.exe')) or
+    FileExists(ExpandConstant('{userprofile}\ngrok\ngrok.exe')) or
+    FileExists(ExpandConstant('{commonpf}\ngrok\ngrok.exe'));
+end;
+
+function InstallPackage(const Winget, PackageId: String): Boolean;
 var
   ExitCode: Integer;
-  NeedsPython: Boolean;
-  Shell: String;
+begin
+  Result := Exec(Winget, 'install --id ' + PackageId +
+    ' --exact --source winget --scope user --accept-source-agreements --accept-package-agreements --disable-interactivity',
+    ExpandConstant('{tmp}'), SW_SHOW, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+end;
+
+function PrepareDependencies(): String;
+var
+  NeedsPython, NeedsNgrok, NeedsWebView: Boolean;
+  Winget, List: String;
 begin
   Result := '';
   NeedsPython := not FindPython();
@@ -106,19 +136,37 @@ begin
     if NeedsPython then Result := 'Python 3.11+ is required for unattended installation.';
     exit;
   end;
-  { The dependency script checks the other prerequisites. The user confirms
-    downloads inside it; silent builds never install missing prerequisites. }
-  ExtractTemporaryFile('dependencies.ps1');
-  Shell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
-  if not Exec(Shell, '-NoProfile -File "' + ExpandConstant('{tmp}\dependencies.ps1') +
-    '" -NeedPython ' + IntToStr(Ord(NeedsPython)) + ' -SilentSetup ' + IntToStr(Ord(WizardSilent)),
-    ExpandConstant('{tmp}'), SW_SHOW, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
+  NeedsNgrok := not NgrokPresent();
+  NeedsWebView := not WebViewPresent();
+  if not (NeedsPython or NeedsNgrok or NeedsWebView) then exit;
+  List := '';
+  if NeedsPython then List := List + #13#10 + ' - Python 3.13 (Python Software Foundation)';
+  if NeedsNgrok then List := List + #13#10 + ' - ngrok (ngrok)';
+  if NeedsWebView then List := List + #13#10 + ' - Microsoft WebView2 Runtime (Microsoft)';
+  if MsgBox('FreeMCP needs these free components:' + List + #13#10#13#10 +
+    'Setup will download them through Windows Package Manager, verify packages and install for your user. ' +
+    'By choosing Yes you accept the publishers'' package terms. No elevation is requested.' + #13#10#13#10 +
+    'Download and install now?', mbConfirmation, MB_YESNO) <> IDYES then
   begin
-    Result := 'Required software is not ready. Retry setup after following the instructions in the dependency window.';
+    Result := 'Dependency installation declined. No FreeMCP files were installed.';
     exit;
   end;
-  if not FindPython() then
-    Result := 'Python was installed but could not be detected. Close Setup and run it again.';
+  Winget := ExpandConstant('{localappdata}\Microsoft\WindowsApps\winget.exe');
+  if not FileExists(Winget) then
+  begin
+    Result := 'Windows App Installer (WinGet) is missing. Install or update App Installer from Microsoft Store and retry.';
+    exit;
+  end;
+  if NeedsPython and not InstallPackage(Winget, 'Python.Python.3.13') then
+    Result := 'Python installation failed. Check the package manager message and retry.'
+  else if NeedsNgrok and not InstallPackage(Winget, 'Ngrok.Ngrok') then
+    Result := 'ngrok installation failed. Check the package manager message and retry.'
+  else if NeedsWebView and not InstallPackage(Winget, 'Microsoft.EdgeWebView2Runtime') then
+    Result := 'WebView2 installation failed. Check the package manager message and retry.'
+  else if not FindPython() then
+    Result := 'Python could not be detected after installation. Close Setup and run it again.'
+  else if not NgrokPresent() or not WebViewPresent() then
+    Result := 'A dependency could not be detected after installation. Close Setup and run it again.';
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
