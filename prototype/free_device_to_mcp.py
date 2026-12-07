@@ -2414,6 +2414,47 @@ DASHBOARD_CSS += r"""
 }
 """
 
+# Clear optical glass: avoid compounding opaque tints on the activity panel
+# and its cards. The visible ambient canvas is the backdrop, not a white layer.
+DASHBOARD_CSS += r"""
+:root[data-theme='light']{--surface:rgba(248,245,239,.17);--glass-surface:linear-gradient(142deg,#ffffff40,transparent 36%,#ffffff12 72%,#ffffff24),var(--surface);--glass-bg:radial-gradient(ellipse at 8% 8%,#f3ddcb 0%,transparent 43%),radial-gradient(ellipse at 88% 15%,#849bab 0%,transparent 44%),radial-gradient(ellipse at 82% 69%,#91b4b2 0%,transparent 38%),radial-gradient(ellipse at 26% 90%,#c7ad9c 0%,transparent 44%),linear-gradient(125deg,#e9d6c7,#c9cdcc 48%,#a8b1ba);--glass-edge:inset 0 1px 1px #ffffffe0,inset 1px 0 0 #ffffff7a,inset 0 -1px 1px #ffffff4d,0 8px 22px #29364321;--glass-frost:blur(12px) saturate(1.12);--glass-button:linear-gradient(155deg,#ffffff73,transparent 46%,#ffffff29 84%),#ffffff14;--glass-control-edge:inset 0 1px 1px #ffffffc9,inset 0 -1px 1px #ffffff55,0 2px 7px #34434b28;--terminal-ink:#14282e;--terminal-muted:#32454b;--terminal-line:#ffffff91;--terminal-surface:linear-gradient(142deg,#ffffff38 0%,#ffffff09 40%,#ffffff1c 82%,#ffffff33 100%);--terminal-header:linear-gradient(175deg,#ffffff4a,#ffffff12);--terminal-edge:inset 0 1px 1px #ffffffe6,inset 1px 0 1px #ffffff70,inset 0 -1px 0 #ffffff6b,0 1px 3px #30434c20,0 8px 18px #30434c26;}
+:root[data-theme='light'] .activity-panel{background:linear-gradient(150deg,#ffffff19,#ffffff06 55%,#ffffff14);border-color:#ffffff85;box-shadow:inset 0 1px 1px #ffffff99,0 7px 24px #34434b18;-webkit-backdrop-filter:none;backdrop-filter:none;}
+:root[data-theme='light'] .terminal.terminal-stack{background:transparent;border:0;box-shadow:none;}
+:root[data-theme='light'] .terminal-stack #events{padding:7px 7px 16px;gap:13px;}
+:root[data-theme='light'] .terminal-stack .terminal-entry{position:relative;background:var(--terminal-surface);border:1px solid var(--terminal-line);border-radius:16px;box-shadow:var(--terminal-edge);color:var(--terminal-ink);-webkit-backdrop-filter:blur(9px) saturate(1.15);backdrop-filter:blur(9px) saturate(1.15);}
+:root[data-theme='light'] .terminal-stack .terminal-entry:last-child{border:1px solid var(--terminal-line);}
+:root[data-theme='light'] .terminal-stack .terminal-entry-head{background:var(--terminal-header);border-bottom:1px solid #ffffff65;box-shadow:inset 0 1px 1px #ffffffc9,inset 0 -1px 0 #ffffff26;color:var(--terminal-ink);padding-block:10px;}
+:root[data-theme='light'] .terminal-stack .terminal-entry-body{background:transparent;padding:12px 14px;}
+:root[data-theme='light'] .terminal-stack .terminal-entry::after{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset -1px 0 1px #ffffff5e,inset 0 -1px 2px #ffffff75;}
+:root[data-theme='light'] .terminal-stack .terminal-empty{background:var(--terminal-surface);border-radius:16px;box-shadow:var(--terminal-edge);}
+:root[data-theme='light'] .terminal-stack .terminal-command code{background:transparent;color:var(--terminal-ink);}
+:root[data-theme='light'] .terminal-stack .terminal-output{background:transparent;}
+:root[data-theme='light'] .terminal-stack .terminal-actions button{background:linear-gradient(150deg,#ffffff50,#ffffff0d);border-color:#ffffff91;}
+@media(prefers-color-scheme:light){
+:root:not([data-theme='dark']){--surface:rgba(248,245,239,.17);--glass-surface:linear-gradient(142deg,#ffffff40,transparent 36%,#ffffff12 72%,#ffffff24),var(--surface);--glass-bg:radial-gradient(ellipse at 8% 8%,#f3ddcb 0%,transparent 43%),radial-gradient(ellipse at 88% 15%,#849bab 0%,transparent 44%),radial-gradient(ellipse at 82% 69%,#91b4b2 0%,transparent 38%),radial-gradient(ellipse at 26% 90%,#c7ad9c 0%,transparent 44%),linear-gradient(125deg,#e9d6c7,#c9cdcc 48%,#a8b1ba);--glass-edge:inset 0 1px 1px #ffffffe0,inset 1px 0 0 #ffffff7a,inset 0 -1px 1px #ffffff4d,0 8px 22px #29364321;--glass-frost:blur(12px) saturate(1.12);--glass-button:linear-gradient(155deg,#ffffff73,transparent 46%,#ffffff29 84%),#ffffff14;--glass-control-edge:inset 0 1px 1px #ffffffc9,inset 0 -1px 1px #ffffff55,0 2px 7px #34434b28;--terminal-ink:#14282e;--terminal-muted:#32454b;--terminal-line:#ffffff91;--terminal-surface:linear-gradient(142deg,#ffffff38 0%,#ffffff09 40%,#ffffff1c 82%,#ffffff33 100%);--terminal-header:linear-gradient(175deg,#ffffff4a,#ffffff12);--terminal-edge:inset 0 1px 1px #ffffffe6,inset 1px 0 1px #ffffff70,inset 0 -1px 0 #ffffff6b,0 1px 3px #30434c20,0 8px 18px #30434c26;}
+:root:not([data-theme='dark']) .activity-panel{background:linear-gradient(150deg,#ffffff19,#ffffff06 55%,#ffffff14);border-color:#ffffff85;box-shadow:inset 0 1px 1px #ffffff99,0 7px 24px #34434b18;-webkit-backdrop-filter:none;backdrop-filter:none;}
+:root:not([data-theme='dark']) .terminal.terminal-stack{background:transparent;border:0;box-shadow:none;}
+:root:not([data-theme='dark']) .terminal-stack #events{padding:7px 7px 16px;gap:13px;}
+:root:not([data-theme='dark']) .terminal-stack .terminal-entry{position:relative;background:var(--terminal-surface);border:1px solid var(--terminal-line);border-radius:16px;box-shadow:var(--terminal-edge);color:var(--terminal-ink);-webkit-backdrop-filter:blur(9px) saturate(1.15);backdrop-filter:blur(9px) saturate(1.15);}
+:root:not([data-theme='dark']) .terminal-stack .terminal-entry:last-child{border:1px solid var(--terminal-line);}
+:root:not([data-theme='dark']) .terminal-stack .terminal-entry-head{background:var(--terminal-header);border-bottom:1px solid #ffffff65;box-shadow:inset 0 1px 1px #ffffffc9,inset 0 -1px 0 #ffffff26;color:var(--terminal-ink);padding-block:10px;}
+:root:not([data-theme='dark']) .terminal-stack .terminal-entry-body{background:transparent;padding:12px 14px;}
+:root:not([data-theme='dark']) .terminal-stack .terminal-entry::after{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset -1px 0 1px #ffffff5e,inset 0 -1px 2px #ffffff75;}
+:root:not([data-theme='dark']) .terminal-stack .terminal-empty{background:var(--terminal-surface);border-radius:16px;box-shadow:var(--terminal-edge);}
+:root:not([data-theme='dark']) .terminal-stack .terminal-command code{background:transparent;color:var(--terminal-ink);}
+:root:not([data-theme='dark']) .terminal-stack .terminal-output{background:transparent;}
+:root:not([data-theme='dark']) .terminal-stack .terminal-actions button{background:linear-gradient(150deg,#ffffff50,#ffffff0d);border-color:#ffffff91;}
+}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+ :root[data-theme='light']{--surface:#e2e0dc;--terminal-surface:linear-gradient(145deg,#e0e7e5,#d5dedd);--glass-frost:none}
+ @media(prefers-color-scheme:light){:root:not([data-theme='dark']){--surface:#e2e0dc;--terminal-surface:linear-gradient(145deg,#e0e7e5,#d5dedd);--glass-frost:none}}
+}
+@media(prefers-contrast:more){
+ :root[data-theme='light']{--surface:#f1efea;--terminal-surface:#e5edeb;--terminal-header:#d9e3e0;--line:#52636a;--terminal-line:#52636a}
+ @media(prefers-color-scheme:light){:root:not([data-theme='dark']){--surface:#f1efea;--terminal-surface:#e5edeb;--terminal-header:#d9e3e0;--line:#52636a;--terminal-line:#52636a}}
+}
+"""
+
 
 if __name__=='__main__':
     if hasattr(os,'geteuid') and os.geteuid()==0: raise SystemExit('Do not run as root.')
