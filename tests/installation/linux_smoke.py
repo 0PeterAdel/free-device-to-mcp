@@ -55,6 +55,7 @@ def interactive(argv, prompts, env=None):
 
 
 def main():
+    os.chdir(ROOT)  # A fresh user cannot traverse the runner owner's working directory.
     assert os.geteuid() != 0 and not SOURCE.exists()
     assert not (BIN / "freemcp").exists()
     assert not (HOME / ".config/systemd/user/freemcp.service").exists()
