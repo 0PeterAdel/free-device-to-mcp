@@ -251,9 +251,13 @@ def ensure_gtk():
         command=["sudo","apt-get","install","python3-gi","gir1.2-gtk-3.0","gir1.2-webkit2-4.1"]
     else:
         raise RuntimeError("Install GTK3, Python GI and WebKitGTK 4.1 through your distribution.")
+    say("FreeMCP needs a few system packages to display its desktop window.")
+    say("Your system may ask for your password. This is normal for package installation.")
     say("Missing native desktop dependencies: "+shlex.join(command))
     if not ask("Install these OS packages now?"):
         raise RuntimeError("Native desktop prerequisites not installed.")
+    if command[1]=="apt-get":
+        check(["sudo","apt-get","update"])
     check(command)
     if not gtk_ready():
         raise RuntimeError("System Python cannot load GTK/WebKitGTK.")
@@ -367,12 +371,14 @@ def main():
             raise RuntimeError("Run ./setup as a regular Linux user, not root.")
         if not sys.stdin.isatty():
             raise RuntimeError("Interactive terminal required.")
-        say("FreeMCP  /  Local desktop setup")
+        say("FreeMCP / Local desktop setup")
+        say("Step 1 of 3: Prepare your computer.")
         check([str(PYTHON),"-c","import sys; assert sys.version_info >= (3,11)"])
         check(["systemctl","--user","daemon-reload"])
         ensure_gtk()
         ngrok=ensure_ngrok()
         say("ngrok found: "+str(ngrok))
+        say("Step 2 of 3: Connect your free ngrok account.")
         existing=start.matching_origins(start.read_tunnels())
         config=start.load_config()
         origin=config.get("origin")
@@ -391,13 +397,14 @@ def main():
         start.save_config(origin,minutes)
         wrapper="#!/bin/sh\n"+MARK+"\nexec "+shlex.quote(str(PYTHON))+" "+shlex.quote(str(ROOT/"freemcp.py"))+' "$@"\n'
         unit=service_text(ROOT,PYTHON,ngrok)
+        say("Step 3 of 3: Register FreeMCP in your application menu.")
         say("Validating systemd service configuration")
         verify_unit(unit)
         write_managed(BIN,wrapper,0o700)
         write_managed(UNIT,unit)
         install_launcher.install(data_root(),str(BIN))
         check(["systemctl","--user","daemon-reload"])
-        say("Setup complete. Open Free Device to MCP from your app menu and click Start.")
+        say("Setup complete! Search for Free Device to MCP in your app menu and click Start.")
         say("Or run freemcp run, then freemcp app. Open Connect and copy the Server URL.")
         say("Search Free Device to MCP in the application menu. No automatic startup enabled.")
         if str(BIN.parent) not in os.environ.get("PATH","").split(os.pathsep):
