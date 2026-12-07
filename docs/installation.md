@@ -1,6 +1,6 @@
 # Installation and platform status
 
-Experimental development, not a released installer. Linux setup targets systemd-based Arch/Omarchy and Debian/Ubuntu. Native Windows/macOS installers remain pending. Use a dedicated non-administrative test account.
+Experimental development, not a released installer. Linux setup targets systemd-based Arch/Omarchy and Debian/Ubuntu. Native Windows installer is an experimental CI artifact; macOS native installer remains pending. Use a dedicated non-administrative test account.
 
 ## Unified setup preflight (experimental)
 
@@ -69,7 +69,7 @@ It does not stop or remove independent ngrok services. No manual cleanup is need
 
 ## Portable development mode
 
-Windows and macOS currently have a **portable experimental runtime**, not a native FreeMCP desktop installer. A working Python launcher is not proof of end-to-end provider support. See [validation](validation.md). Do not run as administrator or root.
+Windows and macOS support a **portable experimental runtime**; the Windows native installer preview is documented separately below. A working Python launcher is not proof of end-to-end provider support. See [validation](validation.md). Do not run as administrator or root.
 
 ### Before you start
 
@@ -93,11 +93,21 @@ The launcher saves the origin and duration in `%APPDATA%\free-device-to-mcp\laun
 
 Windows private persistence now uses built-in Windows APIs through Python ctypes, with no pywin32 requirement. Current-user DPAPI, private NTFS ACLs and the existing `%LOCALAPPDATA%/FreeMCP-private-v1` layout are preserved. If native storage is unavailable, no plaintext fallback is used. Do not run as administrator. Real-device validation remains in #59.
 
+#### Native Windows installer preview (CI artifact, not a published release)
+
+Builds for x64, x86 and ARM64 use the self-contained native desktop executable and an explicit runtime payload. Install from a verified `FreeMCP-Setup-<rid>.exe` artifact produced by the official repository's Windows package workflow; compare the file size and SHA-256 against its accompanying JSON. These are unsigned development artifacts, not official stable release downloads. Do not bypass Windows security warnings.
+
+Install Python 3.11+ including the `py` launcher, ngrok, and Microsoft Edge WebView2 Runtime from their official sources first. The installer does not need Git or the .NET SDK, does not request elevation, and does not download dependencies. It installs to the current user's LocalAppData Programs directory, registers Free Device to MCP and Configure FreeMCP in the Start Menu, and registers an uninstall entry. Open Configure FreeMCP to set the assigned ngrok domain and session duration using the unified wizard. Open the desktop separately and click Start. No tunnel, bridge, sign-in startup, or provider access is enabled by installation.
+
+To uninstall, stop the desktop and any bridge you started from its installed payload, then use Windows Installed Apps. The uninstaller checks a sign-in shortcut against the existing exact-identity helper before removing it; if it cannot verify the shortcut, disable sign-in in its owning app first. User OAuth, saved command mode, ngrok credentials and job-history configuration outside the installed payload remain intact. Installed packages use verified replacement installers rather than source Git updates. Do not install over a manually managed folder.
+
+The hosted CI smoke tests verify installation, shortcut targets, installed executable self-test, read-only wizard, and uninstall/state retention for x64 and x86. ARM64 is compiled only unless a native runner is added. Regular-user real-device WebView2, clean prerequisites, signed publication and provider lifecycle remain release gates.
+
 #### Optional native Windows desktop source preview
 
 The regular portable command remains supported. The default Windows launcher checks the source-pinned native package manifest. Once official release assets and their exact SHA-256 pins have been published, `py -3 start.py` offers a one-time verified self-contained executable download (cached in the current user's LocalAppData). No .NET SDK is then required. Missing package, failed verification, declined download, or missing WebView2 uses the existing browser mode; the missing WebView2 prompt offers Microsoft's current-user installer with explicit local consent and Windows Authenticode verification; no elevation is requested. `--browser` explicitly keeps browser mode, and `--no-app` / `--screen-helper` preserve the portable behavior. Until the manifest is populated and release assets are published, the native source preview remains opt-in. For a standalone Windows window with WebView2, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), then from the checkout run `powershell -File windows/run.ps1` as a regular user. The developer command builds the source preview (NuGet restore requires network access). Do not start it while another FreeMCP bridge owns ports 8769/8770. Enter the assigned ngrok origin on first start, choose a bridge duration, and use native Start/Stop/Refresh. Close the window to stop the launcher it owns. Existing OAuth/DPAPI files remain unchanged; no screenshot helper is automatically launched. The preview requires a Python launcher and ngrok installed first. If an executable is not found on PATH, use the normal portable troubleshooting steps.
 
-The preview includes per-monitor DPI-aware sizing, local offline state, and guarded source Update & Restart. Sign-in startup is explicitly opt-in. Native binary servicing, installer and Windows/macOS service parity are not yet claimed. Actual Windows WebView2 rendering, native DPI transitions and real provider lifecycle need device validation. The Chrome/Edge portable fallback lets the browser/window manager choose its geometry on Windows. All variants use the same responsive HTML dashboard.
+The preview includes per-monitor DPI-aware sizing, local offline state, and guarded source Update & Restart. Sign-in startup is explicitly opt-in. Native binary servicing, stable installer publication and Windows/macOS service parity are not yet claimed. Actual Windows WebView2 rendering, native DPI transitions and real provider lifecycle need device validation. The Chrome/Edge portable fallback lets the browser/window manager choose its geometry on Windows. All variants use the same responsive HTML dashboard.
 
 ### macOS
 

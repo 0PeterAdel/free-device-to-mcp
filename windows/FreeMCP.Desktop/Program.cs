@@ -541,7 +541,15 @@ internal sealed class DesktopWindow : Form
     {
         if (checkingUpdates || updating || busy || closing || updateConfirming) return;
         checkingUpdates=true; updateRequested=false; lastUpdateCheck=DateTime.UtcNow;
-        updateCurrent=updateTarget=null; updateStatus.Text="Checking updates…"; UpdateButtons();
+        updateCurrent=updateTarget=null;
+        if (File.Exists(Path.Combine(root,"package-managed.txt")))
+        {
+            // Installer-managed payload is intentionally not a Git checkout.
+            // Do not present a misleading source update button.
+            updateStatus.Text="Installer-managed · install a newer verified package to update";
+            checkingUpdates=false; UpdateButtons(); return;
+        }
+        updateStatus.Text="Checking updates…"; UpdateButtons();
         try
         {
             var result=await LifecycleAsync("check");

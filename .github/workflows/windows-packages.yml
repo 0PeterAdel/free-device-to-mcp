@@ -37,6 +37,23 @@ jobs:
         run: |
           $p = Start-Process -FilePath (Resolve-Path "release-assets/FreeMCP.Desktop-${{ matrix.rid }}.exe") -ArgumentList '--self-test' -Wait -PassThru
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build native per-user installer
+        shell: pwsh
+        run: |
+          & windows/installer/build.ps1 -Rid ${{ matrix.rid }} -DesktopExe "release-assets/FreeMCP.Desktop-${{ matrix.rid }}.exe" -OutputDirectory installer-assets -Version 0.3.3
+      - name: Install and uninstall packaged runtime (hosted Windows smoke)
+        if: matrix.rid != 'win-arm64'
+        shell: pwsh
+        run: |
+          & windows/installer/smoke.ps1 -Installer "installer-assets/FreeMCP-Setup-${{ matrix.rid }}.exe" -Rid ${{ matrix.rid }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-${{ matrix.rid }}
+          path: installer-assets/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: windows-desktop-${{ matrix.rid }}
