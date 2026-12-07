@@ -34,7 +34,7 @@ Use the AI you already have. FreeMCP is free and open source, and requires no ex
 
 ## Install FreeMCP
 
-Choose your computer. FreeMCP is currently an experimental preview; official signed release installers are not yet published.
+Choose your computer. FreeMCP is currently an experimental preview; official signed release installers are not yet published. Windows, macOS and Linux do not yet have identical feature coverage; real-device validation remains in progress.
 
 | Your computer | Get started |
 | --- | --- |
