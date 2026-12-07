@@ -1,0 +1,73 @@
+import contextlib
+import io
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+from windows import first_run
+from installers.linux import setup_local
+import start
+
+
+class FirstRunTests(unittest.TestCase):
+    def test_same_direct_dashboard_links(self):
+        self.assertEqual(first_run.TOKEN_PAGE, setup_local.TOKEN_PAGE)
+        self.assertEqual(first_run.DOMAIN_PAGE, setup_local.DOMAIN_PAGE)
+        self.assertEqual(first_run.DOMAINS_PAGE, setup_local.DOMAINS_FALLBACK)
+
+    def test_hidden_input_and_automatic_open(self):
+        opener = Mock()
+        run = Mock()
+        run.return_value.returncode = 0
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertTrue(first_run.configure_agent(
+                "ngrok.exe", ask=Mock(return_value="yes"),
+                hidden=Mock(side_effect=["o", "ngrok config add-authtoken fixture_token"]),
+                open_help=opener, run=run, probe=lambda _: False))
+        self.assertEqual(opener.call_count, 2)
+        self.assertTrue(all(c.args == (first_run.TOKEN_PAGE,) for c in opener.call_args_list))
+        self.assertEqual(run.call_args.args[0], ["ngrok.exe", "config", "add-authtoken", "fixture_token"])
+        self.assertNotIn("fixture_token", output.getvalue())
+
+    def test_refusal_does_not_save_token(self):
+        run = Mock()
+        self.assertFalse(first_run.configure_agent(
+            "ngrok.exe", ask=Mock(return_value="no"), hidden=Mock(return_value="fixture_token"),
+            open_help=Mock(), run=run, probe=lambda _: False))
+        run.assert_not_called()
+
+    def test_existing_saved_configuration_is_preserved(self):
+        opener, hidden, run = Mock(), Mock(), Mock()
+        self.assertTrue(first_run.configure_agent(
+            "ngrok.exe", ask=Mock(return_value=""), hidden=hidden,
+            open_help=opener, run=run, probe=lambda _: True, saved=True))
+        opener.assert_not_called()
+        hidden.assert_not_called()
+        run.assert_not_called()
+
+    def test_fresh_user_can_keep_existing_ngrok(self):
+        opener, run = Mock(), Mock()
+        self.assertTrue(first_run.configure_agent(
+            "ngrok.exe", hidden=Mock(return_value="skip"), open_help=opener,
+            run=run, probe=lambda _: True))
+        opener.assert_called_once_with(first_run.TOKEN_PAGE)
+        run.assert_not_called()
+
+    def test_token_parser_rejects_extra_commands(self):
+        for text in ("fixture; whoami", "--help", "ngrok config add-authtoken token --config x"):
+            with self.assertRaises(ValueError):
+                first_run.token_value(text)
+
+    def test_winget_ngrok_is_found_without_path_refresh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "Microsoft" / "WinGet" / "Links" / "ngrok.exe"
+            path.parent.mkdir(parents=True)
+            path.touch()
+            self.assertEqual(start.ngrok_binary(platform="nt", environ={"LOCALAPPDATA": str(root)},
+                                                home=root, which=lambda _: None), str(path))
+
+
+if __name__ == "__main__":
+    unittest.main()

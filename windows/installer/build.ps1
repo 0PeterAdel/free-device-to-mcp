@@ -22,7 +22,7 @@ try {
     # cached credentials, local configuration or other working-tree content.
     $files = @('start.py','setup_wizard.py','windows_lifecycle.py','stable_update.py',
         'freemcp.py','desktop_app.py','native_screen.py','portable_screen.py',
-        'LICENSE','README.md','windows/setup.ps1','windows/desktop-packages.json',
+        'LICENSE','README.md','windows/setup.ps1','windows/first_run.py','windows/desktop-packages.json',
         'docs/installation.md','docs/clients.md','docs/execution.md','docs/validation.md',
         'docs/device-workspaces.md')
     $files += @(

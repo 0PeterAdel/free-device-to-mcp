@@ -1,11 +1,19 @@
 # Regular-user prerequisite setup. Private storage uses native Windows APIs.
+param([string]$PythonExecutable)
 $ErrorActionPreference = 'Stop'
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Run setup as a regular user, not Administrator.'
 }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$python = (& py -3 -c 'import sys; assert sys.version_info >= (3, 11); print(sys.executable)')
+if ($PythonExecutable) {
+    if (-not [IO.Path]::IsPathRooted($PythonExecutable) -or -not (Test-Path -LiteralPath $PythonExecutable -PathType Leaf)) {
+        throw 'The supplied Python interpreter must be an existing absolute path.'
+    }
+    $python = (& $PythonExecutable -I -c 'import sys; assert sys.version_info >= (3, 11); print(sys.executable)')
+} else {
+    $python = (& py -3 -I -c 'import sys; assert sys.version_info >= (3, 11); print(sys.executable)')
+}
 if ($LASTEXITCODE -ne 0 -or -not $python -or -not (Test-Path -LiteralPath $python -PathType Leaf)) {
     throw 'Python 3.11 or newer is required.'
 }

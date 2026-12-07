@@ -6,9 +6,25 @@ Experimental development, not a released installer. Linux setup targets systemd-
 
 From the cloned repository, run `python3 setup_wizard.py --check` (Linux/macOS) or `py -3 setup_wizard.py --check` (Windows). Add `--json` for a machine-readable assessment. These commands do not install packages, change settings, launch a tunnel, or request credentials. Run from a regular-user desktop session: the Linux check needs an accessible systemd user manager.
 
-Run `python3 setup_wizard.py` (Linux/macOS) or `py -3 setup_wizard.py` (Windows) for the guided three-step setup: check the device, configure FreeMCP, and finish. Linux delegates to the existing consent-gated desktop setup. Windows and macOS require an installed ngrok agent; the wizard checks its configuration syntax with `ngrok config check` (not account or tunnel verification), accepts the assigned public domain and session duration, preserves existing values when requested, and saves settings only after confirmation. Windows additionally runs its existing prerequisite script. To authenticate ngrok, use its official local instructions, never paste a token into the wizard. Setup does not start a bridge or authorize a provider. macOS and Windows native installation remain separate release gates.
+Run `python3 setup_wizard.py` (Linux/macOS) or `py -3 setup_wizard.py` (Windows) for the guided three-step setup: check the device, configure FreeMCP, and finish. Linux delegates to the existing consent-gated desktop setup. Windows and macOS require an installed ngrok agent; the wizard checks its configuration syntax with `ngrok config check` (not account or tunnel verification), accepts the assigned public domain and session duration, preserves existing values when requested, and saves settings only after confirmation. Windows additionally runs its existing prerequisite script. For portable setup use the official local ngrok instructions. The installed Windows Configure FreeMCP first-run wizard additionally supports hidden local token entry; never share a token in a chat or issue. Setup does not start a bridge or authorize a provider. macOS and Windows native installation remain separate release gates.
 
 ## Linux setup
+
+### Easy installation for new users
+
+Download [install-linux.sh](https://raw.githubusercontent.com/0PeterAdel/free-device-to-mcp/main/install-linux.sh), save it in Downloads, and run:
+
+```sh
+bash ~/Downloads/install-linux.sh
+```
+
+No manual Git commands are needed. The script checks the regular-user systemd session, offers to install Git/Python if missing (only after consent), and downloads the official main checkout into `~/.local/share/FreeMCP/source`. It then opens the unified setup wizard. It refuses to overwrite a different or modified installation. Missing GTK/WebKitGTK packages and the pinned ngrok download require separate confirmation. On Ubuntu, the apt package index is refreshed only after you agree to install the missing dependencies. On Arch, no partial upgrade or unattended system upgrade is performed. If the package manager reports outdated packages, update your system using the normal distribution workflow and rerun the installer.
+
+Ubuntu 24.04+ and current Arch/Omarchy are the initial targets. Older distributions with system Python below 3.11 are not supported by this installer. Sign in to a graphical desktop before running it; a working user systemd manager is required. The setup file does not start a bridge or grant access. Open Free Device to MCP from the app menu when setup completes.
+
+If you already installed from a different checkout, do not install a second copy. Open that checkout and rerun `./setup`. In-app stable updates continue to work from the new official checkout.
+
+### Manual installation from source
 
 Install Git and Python 3.11+ if needed. Open a regular-user terminal and run:
 
@@ -97,11 +113,20 @@ Windows private persistence now uses built-in Windows APIs through Python ctypes
 
 Builds for x64, x86 and ARM64 use the self-contained native desktop executable and an explicit runtime payload. Install from a verified `FreeMCP-Setup-<rid>.exe` artifact produced by the official repository's Windows package workflow; compare the file size and SHA-256 against its accompanying JSON. These are unsigned development artifacts, not official stable release downloads. Do not bypass Windows security warnings.
 
-Install Python 3.11+ including the `py` launcher, ngrok, and Microsoft Edge WebView2 Runtime from their official sources first. The installer does not need Git or the .NET SDK, does not request elevation, and does not download dependencies. It installs to the current user's LocalAppData Programs directory, registers Free Device to MCP and Configure FreeMCP in the Start Menu, and registers an uninstall entry. Open Configure FreeMCP to set the assigned ngrok domain and session duration using the unified wizard. Open the desktop separately and click Start. No tunnel, bridge, sign-in startup, or provider access is enabled by installation.
+##### Install and connect (no manual commands)
+
+1. Open the [Windows package workflow](https://github.com/0PeterAdel/free-device-to-mcp/actions/workflows/windows-packages.yml), select a successful **main** run and download the `windows-installer-win-x64` artifact (most PCs), `windows-installer-win-arm64` (ARM PCs), or `windows-installer-win-x86` (32-bit Windows). GitHub may require sign-in. Extract the ZIP and verify the EXE against the accompanying size and SHA-256 JSON. These are unsigned development artifacts, not official stable release downloads; do not bypass Windows security warnings.
+2. Double-click the installer as a regular user. If Python 3.11+, ngrok or Microsoft WebView2 Runtime is missing, Setup lists the missing components. Choose Yes to allow Windows Package Manager (WinGet) to download and install them with exact package IDs from its official `winget` source and user scope. Setup reuses supported Python installations, including standard per-user Python folders when PATH or the launcher is unavailable. The configuration wizard uses the same interpreter. No hash bypass or elevation is requested. If Windows App Installer is unavailable, update it from Microsoft Store and retry. A failed dependency or declined installation stops Setup rather than installing an incomplete app.
+3. At Finish, leave **Configure your ngrok account** selected. You can also open **Configure FreeMCP** from the Start Menu later. This opens a guided local console, not a separate command you need to type.
+4. FreeMCP opens the exact [Authtoken dashboard](https://dashboard.ngrok.com/get-started/your-authtoken). Sign in or create a free account, copy the Authtoken or full setup command and paste into the hidden local input. Confirm saving it. Existing configured credentials may be retained; enter `o` to reopen the page. Do not share tokens in chat, screenshots or issues.
+5. FreeMCP opens [Share Localhost](https://dashboard.ngrok.com/get-started/share-localhost). Copy your assigned HTTPS domain (or the example command containing `--url`). If the page does not show it, open [Domains](https://dashboard.ngrok.com/domains). Do not run the ngrok command yourself. Choose the session duration and confirm your settings.
+6. Search for **Free Device to MCP** in Start Menu and press **Start**. Open **Connect** and follow the [AI connection guide](clients.md).
+
+The native installer registers the app, configuration shortcut and uninstall entry under the current user; no Git, .NET SDK or pywin32 is needed. Silent staging requires an existing Python and skips dependency downloads and the first-run wizard. No service, tunnel, sign-in startup or provider access is enabled by installation alone.
 
 To uninstall, stop the desktop and any bridge you started from its installed payload, then use Windows Installed Apps. The uninstaller checks a sign-in shortcut against the existing exact-identity helper before removing it; if it cannot verify the shortcut, disable sign-in in its owning app first. User OAuth, saved command mode, ngrok credentials and job-history configuration outside the installed payload remain intact. Installed packages use verified replacement installers rather than source Git updates. Do not install over a manually managed folder.
 
-The hosted CI smoke tests verify installation, shortcut targets, installed executable self-test, read-only wizard, and uninstall/state retention for x64 and x86. ARM64 is compiled only unless a native runner is added. Regular-user real-device WebView2, clean prerequisites, signed publication and provider lifecycle remain release gates.
+Hosted CI verifies installation, shortcut targets, installed executable self-test, read-only wizard, and uninstall/state retention for x64 and x86. A separate hosted WinGet check attempts installation of missing prerequisites when WinGet can run; preinstalled components and unavailable WinGet are explicitly reported as untested. Automated hidden-token and direct-dashboard tests use synthetic inputs, not a real account. ARM64 is compiled only unless a native runner is added. Regular-user real-device WebView2, clean prerequisites, signed publication and provider lifecycle remain release gates.
 
 #### Optional native Windows desktop source preview
 
@@ -133,7 +158,7 @@ On Linux/macOS and Windows with the optional private storage backend, remembered
 
 ## Diagnostics and limitations
 
-Linux fixed-path diagnostics, Windows native memory/uptime, and macOS memory total/uptime are covered by prior CI. Native desktop installation, real ngrok download and WebKit rendering require real-device tests. The Linux service uses the existing tunnel if its local inspection API matches; inspect configuration may capture traffic on independent agents. Disable request inspection in your own ngrok service before sensitive use. This is experimental software, not a secure remote administration product.
+Linux fixed-path diagnostics, Windows native memory/uptime, and macOS memory total/uptime are covered by prior CI. Hosted Linux clean-install CI checks Ubuntu with a real user systemd manager and Arch with an explicit user-manager fixture. Both exercise real desktop dependencies, setup, registration and uninstall with a synthetic ngrok agent. Real Omarchy sessions, ngrok authentication and provider connections remain device-validation tasks. The Linux service uses the existing tunnel if its local inspection API matches; inspect configuration may capture traffic on independent agents. Disable request inspection in your own ngrok service before sensitive use. This is experimental software, not a secure remote administration product.
 
 ## Long commands and reconnecting
 

@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -41,6 +42,11 @@ class SetupWizardTests(unittest.TestCase):
         self.assertEqual(next(c.status for c in plan.checks if c.name == "Native installer"),
                          "attention")
         self.assertFalse(self.plan("Windows", which=lambda name: None).can_continue)
+        seen = []
+        plan = self.plan("Windows", which=lambda name: name if name == "powershell.exe" else None,
+                         run_probe=lambda argv: seen.append(argv) or True)
+        self.assertTrue(plan.can_continue)
+        self.assertEqual(seen[0][0], sys.executable)
 
     def test_macos_portable_setup(self):
         plan = self.plan("Darwin")
@@ -107,7 +113,9 @@ class SetupWizardTests(unittest.TestCase):
             self.assertEqual(result, 0)
             api.save_config.assert_called_once_with("https://demo.ngrok-free.dev", None)
             if system == "Windows":
-                self.assertTrue(execute.call_args.args[0][-1].replace("\\", "/").endswith("/windows/setup.ps1"))
+                args = execute.call_args.args[0]
+                self.assertTrue(args[args.index("-File") + 1].replace("\\", "/").endswith("/windows/setup.ps1"))
+                self.assertEqual(args[-2:], ["-PythonExecutable", sys.executable])
             else:
                 execute.assert_not_called()
 

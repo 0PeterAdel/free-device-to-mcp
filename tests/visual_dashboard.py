@@ -342,11 +342,22 @@ async def theme_gallery_checks(browser,url):
     await page.keyboard.press('Enter')
     assert await page.evaluate("document.documentElement.dataset.theme")=='light'
     assert await page.locator('#session-editor').is_visible()
-    await page.keyboard.press('Escape')
+    # Close Settings and focus a new field in the same task, before the
+    # queued native close event. Focus restoration must not steal typing.
+    await page.evaluate("""() => {
+        const settings=document.getElementById('session-editor');
+        const i=document.createElement('input');i.id='theme-test-input';
+        document.body.append(i);
+        settings.close();
+        i.focus();
+    }""")
     await page.locator('#session-editor').wait_for(state='hidden')
-    # Typing a letter must not open the gallery in an editable field.
-    await page.evaluate("const i=document.createElement('input');i.id='theme-test-input';document.body.append(i);i.focus()")
+    # Locator polling does not evaluate strings through CSP-protected eval.
+    await page.locator('#session-settings[aria-expanded="false"]').wait_for(state='attached')
+    field=page.locator('#theme-test-input')
+    assert await field.evaluate('el=>document.activeElement===el'), 'Settings close stole focus'
     await page.keyboard.press('t')
+    assert await field.input_value()=='t', 'Typing was intercepted by the theme shortcut'
     assert not await gallery.is_visible()
     await page.keyboard.press('Control+t')
     await gallery.wait_for(state='visible')

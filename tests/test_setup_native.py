@@ -356,7 +356,7 @@ const ids=['general','access','files','screen','workspaces'];
 let focused='',opened=false;
 function element(id){return {id,hidden:false,tabIndex:-1,isConnected:true,attrs:{},listeners:{},
  setAttribute(k,v){this.attrs[k]=v;},getAttribute(k){return this.attrs[k];},
- addEventListener(k,fn){this.listeners[k]=fn;},focus(){focused=id;}};}
+ addEventListener(k,fn){this.listeners[k]=fn;},focus(){focused=id;document.activeElement=this;}};}
 const map=Object.fromEntries(ids.flatMap(id=>[['tab-'+id,element('tab-'+id)],['settings-'+id,element('settings-'+id)]]));
 const tabs=ids.map(id=>map['tab-'+id]);
 tabs.forEach(t=>t.attrs['aria-controls']='settings-'+t.id.slice(4));
@@ -367,7 +367,9 @@ Object.defineProperty(sessionEditor,'open',{get:()=>opened});
 const sessionSettings=element('settings-button');
 sessionSettings.onclick=()=>{opened=true;};
 const quick=element('quick-screen');quick.dataset={settingsTab:'screen'};
-const document={querySelectorAll:()=>[quick]};
+const outside=element('outside-input');
+const document={querySelectorAll:()=>[quick],body:element('body'),activeElement:null};
+sessionEditor.contains=target=>tabs.includes(target);
 const el=id=>map[id];
 """
         assertions=r"""
@@ -385,9 +387,26 @@ assert.equal(map['settings-general'].hidden,false);
 quick.listeners.click();
 assert.equal(map['settings-screen'].hidden,false);
 assert.equal(focused,'tab-screen');
+// Native close is delivered only after the open attribute is removed.
+opened=false;
 sessionEditor.listeners.close();
 assert.equal(focused,'quick-screen');
+// A late close event must preserve a newly focused field.
+sessionSettings.onclick();
+opened=false;
+outside.focus();
+sessionEditor.listeners.close();
+assert.equal(focused,'outside-input');
+// A stale close event must also leave a reopened dialog alone.
+sessionSettings.onclick();
+tabs[0].focus();
+sessionEditor.listeners.close();
+assert.equal(focused,'tab-general');
+opened=false;
+sessionEditor.listeners.close();
+assert.equal(focused,'settings-button');
 """
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'tab-test.js';path.write_text(harness+js[start:end]+assertions,encoding='utf-8')
-            subprocess.run([shutil.which('node'),str(path)],check=True,capture_output=True)
+            result=subprocess.run([shutil.which('node'),str(path)],capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
