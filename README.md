@@ -76,7 +76,7 @@ In FreeMCP, open **Connect**, select your assistant and copy your **Server URL**
 | **Claude** | [Claude](https://claude.ai/) → Customize → Connectors → Add custom connector | [Connect Claude](docs/clients.md#claude-web--experimental) |
 | **Gemini** | [Connected Apps](https://gemini.google.com/customize/connectors) → Add custom app | [Connect Gemini](docs/clients.md#gemini-web--experimental) |
 
-Paste the URL, choose OAuth where requested, enter the pairing code shown in FreeMCP, and save the connection. For your first test, **leave Full Access unchecked** on the authorization page to require your approval for commands.
+Paste the URL, choose OAuth where requested, enter the pairing code shown in FreeMCP, and save the connection. **Full Access is preselected on the first pairing page.** Review the disclosure before authorizing; uncheck it to require approval for each command. Existing Need Review selections are not changed merely by opening a new pairing page or restarting the bridge.
 
 Keep FreeMCP running while using your assistant. These connection flows have been exercised on the maintainer's Linux device; availability and supported actions may vary by provider, account and platform.
 
