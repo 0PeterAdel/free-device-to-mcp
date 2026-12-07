@@ -97,6 +97,13 @@ class DashboardTests(unittest.TestCase):
     def test_terminal_and_provider_assets(self):
         css=self.get('/style.css')
         js=self.get('/app.js')
+        html=self.get('/')
+        self.assertNotIn('Local terminal',html)
+        for provider in ('chatgpt','claude','gemini'):
+            self.assertIn('provider-brand-'+provider+'" aria-hidden="true"><svg',html)
+        self.assertIn("node('header','terminal-bar terminal-entry-head')",js)
+        self.assertIn("row.append(head,body)",js)
+        self.assertIn('.terminal-entry-body',css)
         self.assertIn('.terminal-entry',css)
         self.assertIn("provider-status[data-state='on']",css)
         self.assertIn("providerState",js)

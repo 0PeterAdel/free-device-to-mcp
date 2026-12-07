@@ -25,7 +25,9 @@ def fixture():
     state=SimpleNamespace(deadline=float('inf'),audit_lock=threading.Lock(),jobs_lock=threading.Lock(),
         audit=deque([{'id':1,'time':m.stamp(),'provider':'chatgpt','kind':'execution','tool':'request_command',
             'status':'success','command':['fixture','C:/'+('VeryLongFolderName'*20)],
-            'stdout':'Long unbroken output: '+('x'*700)+'\nCompleted synthetic task.','exit_code':0,'duration_ms':15}]),
+            'stdout':'Long unbroken output: '+('x'*700)+'\nCompleted synthetic task.','exit_code':0,'duration_ms':15},
+            {'id':2,'time':m.stamp(),'provider':'claude','kind':'execution','tool':'request_command','status':'failed','command':['fixture-two'],'stderr':'Synthetic error','exit_code':1,'duration_ms':12},
+            {'id':3,'time':m.stamp(),'provider':'gemini','kind':'auth','status':'connected','detail':'Synthetic OAuth event'}]),
         completed=123,tokens={cid:{'exp':now+600,'client_id':cid} for cid in ids},
         jobs={'a'*24:{'id':'a'*24,'status':'awaiting approval','expires':now+3600,'reason':'Synthetic pending command review','argv':['fixture.exe','C:/'+('LongFolderName'*28)],'cwd':'C:/fixture','workspace_id':'default','timeout_seconds':60,'created':m.stamp()}},
         ui_nonce='synthetic-only',resource='https://'+('very-long-fixture-host-'*2)+'demo.ngrok-free.dev/mcp',
@@ -166,6 +168,22 @@ async def main():
                     assert not await page.locator('.permission-overview').is_visible()
                     assert await page.locator('#session-settings').is_visible()
                     await no_horizontal_overflow(page)
+                    cards=page.locator('#events > .terminal-entry')
+                    assert await cards.count()==3
+                    for card in await cards.all():
+                        assert await card.locator('.terminal-bar .terminal-time').count()==1
+                        assert await card.locator('.terminal-bar .terminal-tool').count()==1
+                        assert await card.locator('.terminal-bar .terminal-state').count()==1
+                        assert await card.locator('.terminal-entry-body').is_visible()
+                        assert await card.evaluate("el=>getComputedStyle(el).borderTopWidth")!='0px'
+                    assert await page.locator('.provider-icon svg').count()==3
+                    assert await page.locator('#events .terminal-entry-head').count()==3
+                    await page.locator('#provider-tabs [data-provider="claude"]').click()
+                    assert await cards.count()==1
+                    assert 'Claude' in await cards.first.locator('.terminal-tool').inner_text()
+                    assert 'Synthetic error' in await cards.first.locator('.terminal-entry-body').inner_text()
+                    await page.locator('#provider-tabs [data-provider="all"]').click()
+                    assert await cards.count()==3
                     preview=await page.locator('#jobs pre').evaluate("el=>({height:el.clientHeight,scroll:el.scrollHeight,overflow:getComputedStyle(el).overflowY,bottom:el.getBoundingClientRect().bottom,next:el.nextElementSibling.getBoundingClientRect().top})")
                     assert preview['bottom']<=preview['next']+1,preview
                     assert preview['scroll']<=preview['height']+1 or preview['overflow'] in ('auto','scroll'),preview
@@ -209,12 +227,19 @@ async def main():
                 server.mcp.jobs.clear()
                 server.mcp.full_until=time.monotonic()+28*86400+17*3600
                 server.mcp.access_duration=None
+                for jid,status in (('b'*24,'running'),('c'*24,'queued')):
+                    server.mcp.jobs[jid]={'id':jid,'status':status,'approval':'full_access','expires':time.monotonic()+600,'argv':['fixture.exe','auto-'+status],'cwd':'C:/fixture','reason':'Automatic execution test','workspace_id':'default','timeout_seconds':60,'created':m.stamp(),'stdout':'live output' if status=='running' else ''}
             for theme in ('light','dark'):
                 context=await browser.new_context(viewport={'width':1591,'height':960},color_scheme=theme)
                 page=await context.new_page()
                 await page.goto(f'http://127.0.0.1:{server.server_port}/')
                 await page.wait_for_function("document.getElementById('access-status').textContent==='Full Access'")
                 assert not await page.locator('#approvals').is_visible()
+                assert await page.locator('#events .terminal-state[data-state="queued"]').count()==1
+                assert await page.locator('#events .terminal-state[data-state="running"]').count()==1
+                assert await page.locator('#events .terminal-actions button').count()==2
+                assert await page.get_by_role('button',name='Approve this command',exact=True).count()==0
+                assert 'Automatically approved' in await page.locator('#events').inner_text()
                 assert await page.locator('#full-mode').is_disabled()
                 assert await page.locator('#full-mode').evaluate("el=>getComputedStyle(el).opacity")== '1'
                 detail=await page.locator('#access-detail').inner_text()
