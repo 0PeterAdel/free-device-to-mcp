@@ -1,5 +1,7 @@
 """Local first-time setup for the installed Windows application."""
 import getpass
+import os
+import warnings
 from pathlib import Path
 import subprocess
 import sys
@@ -79,10 +81,16 @@ def configure_agent(binary, *, ask=input, hidden=getpass.getpass,
 
 
 def main():
-    if sys.platform != "win32" or setup_wizard.regular_user("Windows") is not True:
+    if sys.platform != "win32" or not sys.stdin.isatty() or setup_wizard.regular_user("Windows") is not True:
         print("Run Configure FreeMCP as a regular Windows user.")
         return 1
     try:
+        # Explorer/Setup can have an old PATH after a new per-user Python install.
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            launcher = Path(local) / "Programs" / "Python" / "Launcher"
+            if (launcher / "py.exe").is_file():
+                os.environ["PATH"] = str(launcher) + os.pathsep + os.environ.get("PATH", "")
         binary = start.ngrok_binary()
         if not binary:
             print("ngrok is missing. Run the FreeMCP installer again to install dependencies.")
@@ -94,8 +102,10 @@ def main():
             if not windows_desktop.install_runtime():
                 print("WebView2 installation failed. Retry FreeMCP Setup.")
                 return 1
-        if not configure_agent(binary, saved=bool(start.load_config().get("origin"))):
-            return 1
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            if not configure_agent(binary, saved=bool(start.load_config().get("origin"))):
+                return 1
         print("Copy your assigned domain from Share Localhost. Do not run the ngrok command.")
         print("Alternative: " + DOMAINS_PAGE)
         open_page(DOMAIN_PAGE)
@@ -122,7 +132,7 @@ def main():
         if code == 0:
             print("Open Free Device to MCP from the Start Menu and press Start.")
         return code
-    except (OSError, ValueError, EOFError, KeyboardInterrupt, subprocess.SubprocessError):
+    except (OSError, ValueError, EOFError, KeyboardInterrupt, subprocess.SubprocessError, getpass.GetPassWarning):
         print("Setup stopped. Your token was not printed. Retry Configure FreeMCP when ready.")
         return 1
 
