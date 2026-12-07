@@ -2288,19 +2288,21 @@ DASHBOARD_CSS += r"""
 /* Same dialog styles in the dashboard and the isolated native GTK shell. */
 dialog.glass-action-dialog{position:fixed;inset:0;margin:auto;width:min(520px,calc(100% - 24px));max-width:calc(100% - 24px);max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);padding:0;border:1px solid var(--line);border-radius:17px;background:var(--glass-surface,var(--surface));color:var(--ink);box-shadow:var(--glass-edge,none),0 22px 64px #0006;overflow:auto;overscroll-behavior:contain}
 .glass-action-dialog::backdrop{background:#0d14206b;backdrop-filter:blur(6px)}
-.glass-action-content{display:flex;flex-direction:column;min-width:0;gap:0}
-.glass-action-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:18px 20px 12px;border-bottom:1px solid var(--line)}
+.glass-action-content{display:flex;flex-direction:column;min-width:0;gap:0;max-height:calc(100vh - 26px);max-height:calc(100dvh - 26px)}
+.glass-action-head{display:flex;flex-shrink:0;align-items:flex-start;justify-content:space-between;gap:12px;padding:18px 20px 12px;border-bottom:1px solid var(--line)}
 .glass-action-heading{min-width:0;overflow-wrap:anywhere}
 .glass-action-heading h2{font-size:clamp(17px,2.5vw,22px);line-height:1.3;margin:5px 0 0}
 .glass-action-close{flex:none;min-width:36px;min-height:36px;font-size:20px;line-height:1}
-.glass-action-body{padding:16px 20px;min-width:0;overflow-wrap:anywhere}
+.glass-action-body{padding:16px 20px;min-width:0;min-height:52px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
 .glass-action-body .note{font-size:14px;line-height:1.6;margin:0;white-space:pre-wrap}
-.glass-action-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:8px;padding:12px 20px 16px;border-top:1px solid var(--line)}
+.glass-action-actions{display:grid;flex-shrink:0;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:8px;padding:12px 20px 16px;border-top:1px solid var(--line)}
 .glass-action-actions button{min-height:44px;font-size:13px;font-weight:650}
 .glass-action-accept{color:var(--accent);border-color:var(--focus)}
 .glass-action-accept.glass-action-danger{color:var(--danger);border-color:var(--danger)}
 @media(max-width:400px){dialog.glass-action-dialog{width:calc(100% - 16px);max-width:calc(100% - 16px)}.glass-action-head,.glass-action-body,.glass-action-actions{padding-inline:12px}.glass-action-actions{grid-template-columns:minmax(0,1fr)}}
-@media(max-height:450px){dialog.glass-action-dialog{max-height:calc(100vh - 12px);max-height:calc(100dvh - 12px)}.glass-action-head,.glass-action-body,.glass-action-actions{padding-block:9px}.glass-action-body .note{font-size:13px;line-height:1.45}}
+@media(max-height:450px){dialog.glass-action-dialog{max-height:calc(100vh - 12px);max-height:calc(100dvh - 12px)}.glass-action-content{max-height:calc(100vh - 14px);max-height:calc(100dvh - 14px)}.glass-action-head,.glass-action-body,.glass-action-actions{padding-block:9px}.glass-action-body .note{font-size:13px;line-height:1.45}}
+@media(max-height:290px){.glass-action-content{max-height:none}.glass-action-body{overflow:visible}.glass-action-actions{padding-block:6px}}
+dialog.session-editor:not(.tabbed-settings){max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow:auto}
 @media(forced-colors:active){dialog.glass-action-dialog{border:2px solid CanvasText;box-shadow:none}.glass-action-accept{border:2px solid ButtonText}}
 """
 
