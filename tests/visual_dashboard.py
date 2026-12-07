@@ -30,7 +30,7 @@ def fixture():
         jobs={'a'*24:{'id':'a'*24,'status':'awaiting approval','expires':now+3600,'reason':'Synthetic pending command review','argv':['fixture.exe','C:/'+('LongFolderName'*28)],'cwd':'C:/fixture','workspace_id':'default','timeout_seconds':60,'created':m.stamp()}},
         ui_nonce='synthetic-only',resource='https://'+('very-long-fixture-host-'*2)+'demo.ngrok-free.dev/mcp',
         pair_used=False,local_pair='fixture-only',full_until=0,clients=clients,
-        paired_providers=dict(zip(['chatgpt','claude','gemini'],ids)),workspace_owners={},workspaces={})
+        paired_providers=dict(zip(['chatgpt','claude','gemini'],ids)),workspace_owners={'default':'a'},workspaces={'default':{'id':'default','name':'ChatGPT','provider':'chatgpt','created':m.stamp()}})
     return state
 
 async def contained(page,selector):
@@ -96,13 +96,14 @@ async def dashboard_dialog_checks(browser,url,theme):
     assert not requests
     assert await approve.evaluate('el=>el===document.activeElement')
     await approve.click()
-    await modal.get_by_role('button',name='Run command').click()
+    async with page.expect_response('**/decision'):
+        await modal.get_by_role('button',name='Run command').click()
     await modal.wait_for(state='hidden')
     assert requests==[{'id':'a'*24,'decision':'approve'}],requests
     # Settings stays open when a nested confirmation is dismissed.
     await page.locator('#session-settings').click()
     await page.locator('#tab-files').click()
-    await page.locator('#scope-workspace').select_option(index=1)
+    await page.wait_for_function("document.getElementById('scope-workspace').value==='default'")
     await page.locator('#scope-grant').click()
     await modal.wait_for(state='visible')
     await modal.get_by_role('button',name='Cancel',exact=True).click()
@@ -135,6 +136,7 @@ async def native_dialog_checks(browser,theme):
     assert await page.evaluate('nativeMessages')==[]
     await update.click()
     await modal.get_by_role('button',name='Update & restart',exact=True).click()
+    await page.wait_for_function('nativeMessages.length===1')
     assert await page.evaluate('nativeMessages')==['apply-update:'+'a'*40+':'+'c'*40]
     await context.close()
 
