@@ -385,7 +385,7 @@ async def theme_gallery_checks(browser,url):
         for _ in range(index): await page.keyboard.press('ArrowRight')
         selected=gallery.locator('[data-offset="0"]')
         assert await selected.get_attribute('data-preview')==theme
-        await page.wait_for_function("document.querySelector('[data-offset=\"0\"] iframe')?.dataset.ready==='true'")
+        await selected.locator('iframe[data-ready="true"]').wait_for(state='attached')
         assert await gallery.locator('iframe[src]').count()==3
         preview=await selected.evaluate("""el=>{
           const d=el.querySelector('iframe').contentDocument,s=d.defaultView.getComputedStyle(d.documentElement);
