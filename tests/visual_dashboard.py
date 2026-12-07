@@ -192,6 +192,37 @@ async def theme_gallery_checks(browser,url):
     await page.keyboard.press('t')
     assert not await gallery.is_visible()
     await page.locator('#theme-test-input').evaluate('el=>el.remove()')
+    # Motion-enabled regression: reopening must not wait for a suspended
+    # animation. A stale callback must not overwrite the newer selection.
+    await page.emulate_media(reduced_motion='no-preference')
+    await page.evaluate("""() => {
+        window.galleryStaleCallbacks=[];
+        document.startViewTransition=(callback)=>{
+            galleryStaleCallbacks.push(callback);
+            const pending=new Promise(()=>{});
+            return {ready:pending,finished:pending,updateCallbackDone:pending,skipTransition(){}};
+        };
+    }""")
+    await trigger.click()
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Enter')
+    await gallery.wait_for(state='hidden')
+    await page.evaluate("window.dispatchEvent(new Event('blur'))")
+    await page.evaluate("window.dispatchEvent(new Event('focus'))")
+    assert await page.evaluate("document.documentElement.dataset.theme")=='dark'
+    await trigger.click()
+    await gallery.wait_for(state='visible')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Enter')
+    await gallery.wait_for(state='hidden')
+    await page.evaluate("window.dispatchEvent(new Event('blur'))")
+    assert await page.evaluate("document.documentElement.dataset.theme")=='system'
+    await page.evaluate("galleryStaleCallbacks.forEach(fn=>fn())")
+    assert await page.evaluate("document.documentElement.dataset.theme")=='system'
+    assert not await page.locator('.theme-reveal-veil').count()
+    await trigger.click()
+    await gallery.wait_for(state='visible')
+    await page.keyboard.press('Escape')
     assert not errors,errors
     await context.close()
 
