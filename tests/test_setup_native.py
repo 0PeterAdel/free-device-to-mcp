@@ -339,7 +339,7 @@ class SetupTests(unittest.TestCase):
         for control in ('auth','remaining','calls','review-mode','full-mode','jobs','events','connect-more','home-screen-revoke','home-file-status'):
             self.assertNotIn('session-editor',page.nodes[control][1])
         self.assertIn('hidden',page.nodes['approvals'][0])
-        self.assertIn("el('approvals').hidden=pending.length+running.length===0",runtime.DASHBOARD_JS)
+        self.assertIn("el('approvals').hidden=pending.length===0",runtime.DASHBOARD_JS)
         self.assertIn("el('home-screen-revoke').onclick=()=>change('/screen-revoke',{})",runtime.DASHBOARD_JS)
         self.assertIn("savePrefs(['fileMinutes','fileMiB']",runtime.DASHBOARD_JS)
         self.assertIn("savePrefs(['screenMinutes','screenMiB']",runtime.DASHBOARD_JS)
