@@ -1,0 +1,66 @@
+name: Linux clean installation
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Provision Ubuntu desktop dependencies and a new test user
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 desktop-file-utils xvfb dbus-user-session
+          sudo useradd -m -s /bin/bash freemcp-smoke
+          sudo cp -a "$GITHUB_WORKSPACE" /home/freemcp-smoke/candidate
+          sudo chown -R freemcp-smoke:freemcp-smoke /home/freemcp-smoke/candidate
+          uid=$(id -u freemcp-smoke)
+          sudo loginctl enable-linger freemcp-smoke
+          sudo systemctl start "user@$uid.service"
+          sudo -u freemcp-smoke env HOME=/home/freemcp-smoke XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" systemctl --user show --property=Version
+      - name: Fresh regular-user installation and uninstall with real systemd
+        run: |
+          uid=$(id -u freemcp-smoke)
+          sudo -u freemcp-smoke env HOME=/home/freemcp-smoke XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 /home/freemcp-smoke/candidate/tests/installation/linux_smoke.py
+      - name: Stop disposable user manager
+        if: always()
+        run: |
+          if id freemcp-smoke >/dev/null 2>&1; then
+            sudo loginctl disable-linger freemcp-smoke
+            sudo loginctl terminate-user freemcp-smoke || true
+          fi
+  arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:base
+    timeout-minutes: 20
+    steps:
+      - name: Install current Arch desktop dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git python python-gobject gtk3 webkit2gtk-4.1 systemd desktop-file-utils xorg-server-xvfb
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fresh Arch user installation with explicit offline systemd fixture
+        shell: bash
+        run: |
+          useradd -m -s /bin/bash freemcp-smoke
+          cp -a "$GITHUB_WORKSPACE" /home/freemcp-smoke/candidate
+          mkdir -p /home/freemcp-smoke/fixture-bin
+          # No systemd PID 1 in an unprivileged hosted container. Stub only the
+          # exact user-manager operations; systemd-analyze still runs for real.
+          cat > /home/freemcp-smoke/fixture-bin/systemctl <<'EOF'
+          #!/bin/sh
+          case "$*" in
+            '--user show --property=Version'|'--user daemon-reload'|'--user disable --now freemcp.service') exit 0 ;;
+            *) echo 'Unsupported container systemctl operation' >&2; exit 1 ;;
+          esac
+          EOF
+          chmod 755 /home/freemcp-smoke/fixture-bin/systemctl
+          chown -R freemcp-smoke:freemcp-smoke /home/freemcp-smoke
+          runuser -u freemcp-smoke -- env HOME=/home/freemcp-smoke PATH=/home/freemcp-smoke/fixture-bin:/usr/bin FREEMCP_CONTAINER_SMOKE=1 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 /home/freemcp-smoke/candidate/tests/installation/linux_smoke.py

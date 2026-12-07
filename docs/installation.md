@@ -10,6 +10,22 @@ Run `python3 setup_wizard.py` (Linux/macOS) or `py -3 setup_wizard.py` (Windows)
 
 ## Linux setup
 
+### Easy installation for new users
+
+Download [install-linux.sh](https://raw.githubusercontent.com/0PeterAdel/free-device-to-mcp/main/install-linux.sh), save it in Downloads, and run:
+
+```sh
+bash ~/Downloads/install-linux.sh
+```
+
+No manual Git commands are needed. The script checks the regular-user systemd session, offers to install Git/Python if missing (only after consent), and downloads the official main checkout into `~/.local/share/FreeMCP/source`. It then opens the unified setup wizard. It refuses to overwrite a different or modified installation. Missing GTK/WebKitGTK packages and the pinned ngrok download require separate confirmation. On Ubuntu, the apt package index is refreshed only after you agree to install the missing dependencies. On Arch, no partial upgrade or unattended system upgrade is performed. If the package manager reports outdated packages, update your system using the normal distribution workflow and rerun the installer.
+
+Ubuntu 24.04+ and current Arch/Omarchy are the initial targets. Older distributions with system Python below 3.11 are not supported by this installer. Sign in to a graphical desktop before running it; a working user systemd manager is required. The setup file does not start a bridge or grant access. Open Free Device to MCP from the app menu when setup completes.
+
+If you already installed from a different checkout, do not install a second copy. Open that checkout and rerun `./setup`. In-app stable updates continue to work from the new official checkout.
+
+### Manual installation from source
+
 Install Git and Python 3.11+ if needed. Open a regular-user terminal and run:
 
 ```sh
@@ -142,7 +158,7 @@ On Linux/macOS and Windows with the optional private storage backend, remembered
 
 ## Diagnostics and limitations
 
-Linux fixed-path diagnostics, Windows native memory/uptime, and macOS memory total/uptime are covered by prior CI. Native desktop installation, real ngrok download and WebKit rendering require real-device tests. The Linux service uses the existing tunnel if its local inspection API matches; inspect configuration may capture traffic on independent agents. Disable request inspection in your own ngrok service before sensitive use. This is experimental software, not a secure remote administration product.
+Linux fixed-path diagnostics, Windows native memory/uptime, and macOS memory total/uptime are covered by prior CI. Hosted Linux clean-install CI checks Ubuntu with a real user systemd manager and Arch with an explicit user-manager fixture. Both exercise real desktop dependencies, setup, registration and uninstall with a synthetic ngrok agent. Real Omarchy sessions, ngrok authentication and provider connections remain device-validation tasks. The Linux service uses the existing tunnel if its local inspection API matches; inspect configuration may capture traffic on independent agents. Disable request inspection in your own ngrok service before sensitive use. This is experimental software, not a secure remote administration product.
 
 ## Long commands and reconnecting
 
