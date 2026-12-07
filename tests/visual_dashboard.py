@@ -165,7 +165,19 @@ async def liquid_glass_checks(browser,url):
     assert 'rgba' in light['surface'] and light['surface']!=dark['surface'],light
     assert light['bg'].startswith('rgba('),light
     supported=await page.evaluate("CSS.supports('backdrop-filter','blur(1px)')||CSS.supports('-webkit-backdrop-filter','blur(1px)')")
-    if supported: assert 'blur(18px)' in light['blur'],light
+    if supported: assert 'blur(12px)' in light['blur'],light
+    await page.locator('#events .terminal-entry').first.wait_for(state='visible')
+    optical=await page.evaluate("""() => {
+        const card=document.querySelector('#events .terminal-entry'),panel=document.querySelector('.activity-panel');
+        const c=getComputedStyle(card),p=getComputedStyle(panel);
+        return {card:c.backgroundColor,image:c.backgroundImage,position:c.position,blur:c.backdropFilter||c.webkitBackdropFilter,
+            panel:p.backgroundColor,panelBlur:p.backdropFilter||p.webkitBackdropFilter,body:getComputedStyle(card.querySelector('.terminal-entry-body')).backgroundColor};
+    }""")
+    if supported:
+        assert optical['card']=='rgba(0, 0, 0, 0)' and optical['body']=='rgba(0, 0, 0, 0)',optical
+        assert optical['panel']=='rgba(0, 0, 0, 0)' and optical['panelBlur']=='none',optical
+        assert 'blur(9px)' in optical['blur'],optical
+    assert optical['position']=='relative',optical
     await no_horizontal_overflow(page)
     await page.screenshot(path=OUT/'liquid-glass-explicit-light.png',full_page=True)
     await page.locator('#session-settings').click()
