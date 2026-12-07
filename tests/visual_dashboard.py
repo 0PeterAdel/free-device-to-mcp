@@ -211,10 +211,10 @@ async def theme_gallery_checks(browser,url):
     assert shell['background']=='rgba(0, 0, 0, 0)' and shell['border']=='0px' and shell['shadow']=='none',shell
     assert shell['width']==900 and shell['height']==720,shell
     cards=gallery.locator('.theme-gallery-card')
-    assert await cards.count()==3
+    assert await cards.count()==7
     assert not await gallery.locator('.theme-gallery-footer,.theme-gallery-apply,.theme-gallery-hint,.theme-gallery-close').count()
     await page.wait_for_function("document.querySelectorAll('#theme-gallery iframe[data-ready=true]').length===3")
-    previews=await gallery.evaluate("""el=>Array.from(el.querySelectorAll('iframe'),f=>{
+    previews=await gallery.evaluate("""el=>Array.from(el.querySelectorAll('iframe[data-ready=true]'),f=>{
         const d=f.contentDocument,root=d.documentElement;
         return {theme:root.dataset.theme,ink:d.defaultView.getComputedStyle(root).getPropertyValue('--ink').trim(),
             panels:d.querySelectorAll('.panel').length,logos:d.querySelectorAll('.provider-icon svg').length,
@@ -273,7 +273,8 @@ async def theme_gallery_checks(browser,url):
     await page.locator('#session-settings').click()
     await page.get_by_role('button',name='Browse themes · Ctrl+T').click()
     await gallery.wait_for(state='visible')
-    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('Home')
+    await page.keyboard.press('ArrowRight')
     await page.keyboard.press('Enter')
     assert await page.evaluate("document.documentElement.dataset.theme")=='light'
     assert await page.locator('#session-editor').is_visible()
@@ -303,7 +304,7 @@ async def theme_gallery_checks(browser,url):
         };
     }""")
     await trigger.click()
-    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('End')
     await page.keyboard.press('Enter')
     await gallery.wait_for(state='hidden')
     await page.evaluate("window.dispatchEvent(new Event('blur'))")
@@ -322,6 +323,36 @@ async def theme_gallery_checks(browser,url):
     await trigger.click()
     await gallery.wait_for(state='visible')
     await page.keyboard.press('Escape')
+    await page.emulate_media(reduced_motion='reduce')
+    seen=set()
+    for index,theme in enumerate(('aurora','amber','paper','terminal'),start=2):
+        await trigger.click()
+        await page.keyboard.press('Home')
+        for _ in range(index): await page.keyboard.press('ArrowRight')
+        selected=gallery.locator('[data-offset="0"]')
+        assert await selected.get_attribute('data-preview')==theme
+        await page.wait_for_function("document.querySelector('[data-offset=\"0\"] iframe')?.dataset.ready==='true'")
+        assert await gallery.locator('iframe[src]').count()==3
+        preview=await selected.evaluate("""el=>{
+          const d=el.querySelector('iframe').contentDocument,s=d.defaultView.getComputedStyle(d.documentElement);
+          return [s.getPropertyValue('--ink').trim(),s.getPropertyValue('--glass-bg').trim()];
+        }""")
+        await page.keyboard.press('Enter')
+        await gallery.wait_for(state='detached')
+        for scheme in ('light','dark'):
+            await page.emulate_media(color_scheme=scheme)
+            assert await page.evaluate("document.documentElement.dataset.theme")==theme
+            actual=await page.evaluate("""()=>{
+              const s=getComputedStyle(document.documentElement);
+              return [s.getPropertyValue('--ink').trim(),s.getPropertyValue('--glass-bg').trim()];
+            }""")
+            assert actual==preview,(theme,actual,preview)
+            await no_horizontal_overflow(page)
+        seen.add(tuple(preview))
+        await page.screenshot(path=OUT/f'theme-{theme}.png')
+        await page.reload()
+        assert await page.evaluate("document.documentElement.dataset.theme")==theme
+    assert len(seen)==4
     assert not errors,errors
     await context.close()
 
