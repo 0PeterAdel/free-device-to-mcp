@@ -227,12 +227,19 @@ async def main():
                 server.mcp.jobs.clear()
                 server.mcp.full_until=time.monotonic()+28*86400+17*3600
                 server.mcp.access_duration=None
+                for jid,status in (('b'*24,'running'),('c'*24,'queued')):
+                    server.mcp.jobs[jid]={'id':jid,'status':status,'approval':'full_access','expires':time.monotonic()+600,'argv':['fixture.exe','auto-'+status],'cwd':'C:/fixture','reason':'Automatic execution test','workspace_id':'default','timeout_seconds':60,'created':m.stamp(),'stdout':'live output' if status=='running' else ''}
             for theme in ('light','dark'):
                 context=await browser.new_context(viewport={'width':1591,'height':960},color_scheme=theme)
                 page=await context.new_page()
                 await page.goto(f'http://127.0.0.1:{server.server_port}/')
                 await page.wait_for_function("document.getElementById('access-status').textContent==='Full Access'")
                 assert not await page.locator('#approvals').is_visible()
+                assert await page.locator('#events .terminal-state[data-state="queued"]').count()==1
+                assert await page.locator('#events .terminal-state[data-state="running"]').count()==1
+                assert await page.locator('#events .terminal-actions button').count()==2
+                assert await page.get_by_role('button',name='Approve this command',exact=True).count()==0
+                assert 'Automatically approved' in await page.locator('#events').inner_text()
                 assert await page.locator('#full-mode').is_disabled()
                 assert await page.locator('#full-mode').evaluate("el=>getComputedStyle(el).opacity")== '1'
                 detail=await page.locator('#access-detail').inner_text()
