@@ -151,6 +151,7 @@ async def theme_gallery_checks(browser,url):
     await page.goto(url)
     gallery=page.locator('#theme-gallery')
     trigger=page.locator('#theme-gallery-open')
+    assert await trigger.locator('kbd').inner_text()=='Ctrl+T'
     await trigger.focus()
     # Physical key identity must be independent of keyboard layout.
     for character,modifier in (('ف',True),('е',True),('ف',False)):
@@ -171,7 +172,7 @@ async def theme_gallery_checks(browser,url):
     assert shell['width']==900 and shell['height']==720,shell
     cards=gallery.locator('.theme-gallery-card')
     assert await cards.count()==3
-    assert not await gallery.locator('.theme-gallery-footer,.theme-gallery-apply,.theme-gallery-hint').count()
+    assert not await gallery.locator('.theme-gallery-footer,.theme-gallery-apply,.theme-gallery-hint,.theme-gallery-close').count()
     await page.wait_for_function("document.querySelectorAll('#theme-gallery iframe[data-ready=true]').length===3")
     previews=await gallery.evaluate("""el=>Array.from(el.querySelectorAll('iframe'),f=>{
         const d=f.contentDocument,root=d.documentElement;
@@ -192,7 +193,11 @@ async def theme_gallery_checks(browser,url):
         await page.set_viewport_size({'width':w,'height':h})
         await contained(page,'#theme-gallery')
         await no_horizontal_overflow(page)
-        await gallery.locator('[data-offset="0"]').scroll_into_view_if_needed()
+        for _ in range(3):
+            gap=await gallery.evaluate("""el=>el.querySelector('.theme-gallery-nav').getBoundingClientRect().top-
+                Math.max(...Array.from(el.querySelectorAll('.theme-gallery-card')).filter(c=>getComputedStyle(c).visibility==='visible').map(c=>c.getBoundingClientRect().bottom))""")
+            assert gap>=12,(w,h,gap)
+            await page.keyboard.press('ArrowRight')
     await page.keyboard.press('Escape')
     await gallery.wait_for(state='hidden')
     assert await page.evaluate("document.documentElement.dataset.theme")=='system'
@@ -215,7 +220,7 @@ async def theme_gallery_checks(browser,url):
         assert await trigger.evaluate('el=>document.activeElement===el')
         assert await trigger.get_attribute('aria-expanded')=='false'
     await page.keyboard.press('t')
-    await gallery.get_by_role('button',name='Close theme gallery').click()
+    await gallery.click(position={'x':4,'y':4})
     await gallery.wait_for(state='detached')
     await trigger.click()
     await page.keyboard.press('ArrowLeft')
