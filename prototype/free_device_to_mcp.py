@@ -506,8 +506,10 @@ def queue_command(s,a,principal=None):
     audit(s,kind='execution',tool='request_command',run_id=jid,command=argv,status=job['status'])
     if auto:
         schedule_next(s)
-        with s.jobs_lock: status=s.jobs[jid]['status']
-        return {'id':jid,'workspace_id':wid,'bridge_instance':getattr(s,'bridge_instance',None),'status':status,'message':'Command accepted. Poll command_status; do not resubmit.'}
+        with s.jobs_lock:
+            current=s.jobs[jid];status=current['status'];approval=current.get('approval')
+        message=('Automatically approved; waiting for the execution slot. No additional approval is required. Poll command_status; do not resubmit.' if status=='queued' and approval=='full_access' else 'Command accepted. Poll command_status; do not resubmit.' if status!='awaiting approval' else 'Authorization changed before launch. Review locally, then poll command_status.')
+        return {'id':jid,'workspace_id':wid,'bridge_instance':getattr(s,'bridge_instance',None),'status':status,'approval':approval,'message':message}
     return {'id':jid,'workspace_id':wid,'bridge_instance':getattr(s,'bridge_instance',None),'status':'awaiting approval','message':'Review command locally, then poll command_status.'}
 
 
