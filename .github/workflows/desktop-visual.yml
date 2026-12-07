@@ -33,18 +33,41 @@ jobs:
         with:
           name: dashboard-${{ matrix.os }}-${{ matrix.engine }}
           path: visual-results/
-  # Keep both real macOS browser engines on one hosted machine. This
-  # avoids a second runner allocation for the same dashboard suite.
+  # One macOS runner per PR, covering both foundation versions and both
+  # visual engines. This avoids multiple simultaneous runner allocations
+  # while preserving every original test. Foundation CI covers Linux/Windows.
   dashboard-macos:
+    name: macOS foundation and visual (Python 3.11/3.13, Chromium/WebKit)
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Set up Python 3.11
+        id: python311
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: macOS foundation Python 3.11
+        run: |
+          python -c "import sys; assert sys.version_info[:2] == (3,11), sys.version"
+          python -m unittest discover -s tests -v
+      - name: Set up Python 3.13
+        id: python313
+        if: ${{ !cancelled() }}
+        uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python -m pip install playwright==1.56.0
+      - name: macOS foundation Python 3.13
+        if: ${{ !cancelled() && steps.python313.outcome == 'success' }}
+        run: |
+          python -c "import sys; assert sys.version_info[:2] == (3,13), sys.version"
+          python -m unittest discover -s tests -v
+      - name: Install Playwright
+        id: playwright
+        if: ${{ !cancelled() && steps.python313.outcome == 'success' }}
+        run: python -m pip install playwright==1.56.0
       - name: macOS Chromium visual tests
+        if: ${{ !cancelled() && steps.playwright.outcome == 'success' }}
         run: |
           python -m playwright install chromium
           python tests/visual_dashboard.py
@@ -52,9 +75,7 @@ jobs:
           FREEMCP_VISUAL_ENGINE: chromium
           FREEMCP_VISUAL_OUT: visual-results/chromium
       - name: macOS WebKit visual tests
-        # Still exercise WebKit when Chromium fails. A failing step
-        # remains a failing job; neither browser is optional.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.playwright.outcome == 'success' }}
         run: |
           python -m playwright install webkit
           python tests/visual_dashboard.py
