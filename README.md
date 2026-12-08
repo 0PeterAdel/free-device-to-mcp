@@ -34,12 +34,12 @@ Use the AI you already have. FreeMCP is free and open source, and requires no ex
 
 ## Install FreeMCP
 
-Choose your computer. FreeMCP is currently an experimental preview; official signed release installers are not yet published. Windows, macOS and Linux do not yet have identical feature coverage; real-device validation remains in progress.
+Choose your computer. FreeMCP is currently an experimental preview; the [Windows 0.3.5 test preview](https://github.com/0PeterAdel/free-device-to-mcp/releases/tag/v0.3.5-preview.1) is available as unsigned EXE downloads. Signed stable installers are not yet published. Windows, macOS and Linux do not yet have identical feature coverage; real-device validation remains in progress.
 
 | Your computer | Get started |
 | --- | --- |
 | **Linux** | [Easy installation](#linux) — Ubuntu 24.04+ and current Arch/Omarchy targets |
-| **Windows** | [Native installer preview](docs/installation.md#native-windows-installer-preview-ci-artifact-not-a-published-release) |
+| **Windows** | [Native installer preview](docs/installation.md#native-windows-installer-preview) |
 | **macOS** | [Portable instructions](docs/installation.md#macos) |
 
 ### Linux
