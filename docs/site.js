@@ -27,16 +27,29 @@ promo.addEventListener('error', () => promo.parentElement.classList.remove('play
 reducedMotion.addEventListener('change', updatePromo);
 updatePromo();
 
-// Match the hero's silent looping playback, while respecting reduced motion.
-// The separate Open video link remains available for manual playback with controls.
+// The walkthrough plays only when at least a quarter of it is on screen.
+// Do not set native autoplay: the observer owns playback from the first visit.
 const installVideo = document.getElementById('install-video');
+let installVisible = false;
 function updateInstallVideo() {
   installVideo.muted = true;
-  installVideo.autoplay = !reducedMotion.matches;
-  if (reducedMotion.matches) { installVideo.pause(); return; }
+  if (!installVisible || reducedMotion.matches || document.hidden) {
+    installVideo.pause();
+    return;
+  }
   const attempt = installVideo.play();
   if (attempt) attempt.catch(() => {});
 }
+const installObserver = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (entry.target === installVideo) {
+      installVisible = entry.isIntersecting && entry.intersectionRatio >= 0.25;
+      updateInstallVideo();
+    }
+  }
+}, {threshold: [0, 0.25]});
+installObserver.observe(installVideo);
+document.addEventListener('visibilitychange', updateInstallVideo);
 reducedMotion.addEventListener('change', updateInstallVideo);
 updateInstallVideo();
 
