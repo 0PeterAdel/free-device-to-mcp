@@ -132,13 +132,75 @@ begin
     FileExists(ExpandConstant('{commonpf}\ngrok\ngrok.exe'));
 end;
 
-function InstallPackage(const Winget, PackageId: String): Boolean;
+function FindWinget(): String;
 var
+  Candidate: String;
   ExitCode: Integer;
 begin
-  Result := Exec(Winget, 'install --id ' + PackageId +
-    ' --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity',
-    ExpandConstant('{tmp}'), SW_SHOW, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+  Result := '';
+  Candidate := ExpandConstant('{localappdata}\Microsoft\WindowsApps\winget.exe');
+  if not FileExists(Candidate) then Candidate := FileSearch('winget.exe', GetEnv('PATH'));
+  if Candidate = '' then exit;
+  if Exec(Candidate, '--version', ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ExitCode)
+    and (ExitCode = 0) then Result := Candidate;
+end;
+
+function GuideWinget(): String;
+var
+  ErrorCode: Integer;
+begin
+  Result := FindWinget();
+  while Result = '' do
+  begin
+    if MsgBox('Microsoft App Installer is missing or needs an update.' + #13#10#13#10 +
+      'Click Yes to open Microsoft Store. Select Install or Update, wait for it to finish, then return here. ' +
+      'No terminal commands are required.' + #13#10#13#10 +
+      'Open Microsoft App Installer now?', mbConfirmation, MB_YESNO) <> IDYES then exit;
+    if not ShellExec('open', 'ms-windows-store://pdp/?ProductId=9NBLGGH4NNS1', '', '',
+      SW_SHOWNORMAL, ewNoWait, ErrorCode) then
+      ShellExec('open', 'https://aka.ms/getwinget', '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
+    if MsgBox('Install or update App Installer in the window that opened. Then click Retry.' + #13#10#13#10 +
+      'If Microsoft Store is unavailable, click Cancel for the official Microsoft download option.',
+      mbInformation, MB_RETRYCANCEL) = IDCANCEL then
+    begin
+      if MsgBox('Open the official Microsoft App Installer download instead?' + #13#10 +
+        'After installing it, return here and click Retry.', mbConfirmation, MB_YESNO) <> IDYES then exit;
+      ShellExec('open', 'https://aka.ms/getwinget', '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
+      if MsgBox('When App Installer is installed, click Retry. If Windows blocks installation, contact your device administrator.',
+        mbInformation, MB_RETRYCANCEL) = IDCANCEL then exit;
+    end;
+    Result := FindWinget();
+  end;
+end;
+
+function DependencyPresent(const PackageId: String): Boolean;
+begin
+  if PackageId = 'Python.Python.3.13' then Result := FindPython()
+  else if PackageId = 'Ngrok.Ngrok' then Result := NgrokPresent()
+  else if PackageId = 'Microsoft.EdgeWebView2Runtime' then Result := WebViewPresent()
+  else Result := False;
+end;
+
+function InstallPackage(const Winget, PackageId, DisplayName: String): Boolean;
+var
+  ExitCode: Integer;
+  Started: Boolean;
+begin
+  Result := False;
+  repeat
+    if DependencyPresent(PackageId) then begin Result := True; exit; end;
+    ExitCode := -1;
+    Started := Exec(Winget, 'install --id ' + PackageId +
+      ' --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity',
+      ExpandConstant('{tmp}'), SW_SHOW, ewWaitUntilTerminated, ExitCode);
+    if DependencyPresent(PackageId) then begin Result := True; exit; end;
+    if not Started then ExitCode := -1;
+    if MsgBox(DisplayName + ' is not ready yet.' + #13#10 +
+      'Check your internet connection and close any other installer, then click Retry.' + #13#10 +
+      'If your organization blocks installation, ask your device administrator.' + #13#10 +
+      'Setup will not install an incomplete application. Error code: ' + IntToStr(ExitCode),
+      mbError, MB_RETRYCANCEL) = IDCANCEL then exit;
+  until False;
 end;
 
 function PrepareDependencies(): String;
@@ -157,33 +219,31 @@ begin
   NeedsWebView := not WebViewPresent();
   if not (NeedsPython or NeedsNgrok or NeedsWebView) then exit;
   List := '';
-  if NeedsPython then List := List + #13#10 + ' - Python 3.13 (Python Software Foundation)';
-  if NeedsNgrok then List := List + #13#10 + ' - ngrok (ngrok)';
-  if NeedsWebView then List := List + #13#10 + ' - Microsoft WebView2 Runtime (Microsoft)';
+  if NeedsPython then List := List + #13#10 + ' - Python (required runtime)';
+  if NeedsNgrok then List := List + #13#10 + ' - ngrok (secure connection)';
+  if NeedsWebView then List := List + #13#10 + ' - Microsoft WebView2 (desktop display)';
   if MsgBox('FreeMCP needs these free components:' + List + #13#10#13#10 +
-    'Setup will download them through Windows Package Manager, verify packages and install for your user. ' +
-    'By choosing Yes you accept the publishers'' package terms. No elevation is requested.' + #13#10#13#10 +
+    'Setup will download and install them for you using Windows Package Manager. ' +
+    'Choose Yes to accept the publishers'' package terms. No elevation is requested.' + #13#10#13#10 +
     'Download and install now?', mbConfirmation, MB_YESNO) <> IDYES then
   begin
-    Result := 'Dependency installation declined. No FreeMCP files were installed.';
+    Result := 'Setup paused. Run Setup again and choose Yes to install the required components.';
     exit;
   end;
-  Winget := ExpandConstant('{localappdata}\Microsoft\WindowsApps\winget.exe');
-  if not FileExists(Winget) then
+  Winget := GuideWinget();
+  if Winget = '' then
   begin
-    Result := 'Windows App Installer (WinGet) is missing. Install or update App Installer from Microsoft Store and retry.';
+    Result := 'Setup needs Microsoft App Installer. Open https://aka.ms/getwinget, install or update it, then run FreeMCP Setup again.';
     exit;
   end;
-  if NeedsPython and not InstallPackage(Winget, 'Python.Python.3.13') then
-    Result := 'Python installation failed. Check the package manager message and retry.'
-  else if NeedsNgrok and not InstallPackage(Winget, 'Ngrok.Ngrok') then
-    Result := 'ngrok installation failed. Check the package manager message and retry.'
-  else if NeedsWebView and not InstallPackage(Winget, 'Microsoft.EdgeWebView2Runtime') then
-    Result := 'WebView2 installation failed. Check the package manager message and retry.'
-  else if not FindPython() then
-    Result := 'Python could not be detected after installation. Close Setup and run it again.'
-  else if not NgrokPresent() or not WebViewPresent() then
-    Result := 'A dependency could not be detected after installation. Close Setup and run it again.';
+  if NeedsPython and not InstallPackage(Winget, 'Python.Python.3.13', 'Python') then
+    Result := 'Python is required. Run Setup again to retry; installed components will be reused.'
+  else if NeedsNgrok and not InstallPackage(Winget, 'Ngrok.Ngrok', 'ngrok') then
+    Result := 'ngrok is required. Run Setup again to retry; installed components will be reused.'
+  else if NeedsWebView and not InstallPackage(Winget, 'Microsoft.EdgeWebView2Runtime', 'Microsoft WebView2') then
+    Result := 'WebView2 is required. Run Setup again to retry; installed components will be reused.'
+  else if not FindPython() or not NgrokPresent() or not WebViewPresent() then
+    Result := 'A required component is not detected. Restart Windows if a component requested it, then run Setup again.';
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

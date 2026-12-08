@@ -44,7 +44,7 @@ Choose your computer. FreeMCP is currently an experimental preview; official sig
 
 ### Linux
 
-Open the [FreeMCP download site](https://0peteradel.github.io/free-device-to-mcp/) when GitHub Pages is enabled, or run this command in Terminal now (requires curl):
+Open the [FreeMCP download site](https://0peteradel.github.io/free-device-to-mcp/) or run this command in Terminal now (requires curl):
 
 ```sh
 bash -c 'f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/0PeterAdel/free-device-to-mcp/main/install-linux.sh -o "$f" && bash "$f"'
@@ -67,12 +67,12 @@ Run `./setup` from your existing checkout. Do not create a second installation. 
 
 ### Windows
 
-1. Open the [Windows installer guide](docs/installation.md#native-windows-installer-preview-ci-artifact-not-a-published-release) and download the verified installer preview for your PC (x64, x86 or ARM64).
+1. Open the [FreeMCP download website](https://0peteradel.github.io/free-device-to-mcp/#windows), choose your computer type and download the public preview EXE when available.
 2. Double-click Setup. If Python, ngrok or WebView2 is missing, approve the dependency installation through Windows Package Manager (WinGet).
 3. At Finish, choose **Configure your ngrok account**. FreeMCP opens the official Authtoken and Share Localhost dashboards; copy the two values as directed.
 4. Open **Free Device to MCP** in Start Menu and press **Start**.
 
-No manual Git commands or .NET SDK are needed. WinGet must be available; if it is missing or a download fails, Setup explains how to retry. The current unsigned CI packages are experimental artifacts, not official stable release downloads.
+No manual Git commands or .NET SDK are needed. If WinGet is missing, Setup opens the official Microsoft App Installer and lets you retry without leaving the installer. The public preview is unsigned, not a stable release; do not bypass security warnings.
 
 ## Connect your AI
 
