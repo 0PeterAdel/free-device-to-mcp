@@ -189,6 +189,10 @@ def gui_save(data, *, config_api=start, run=subprocess.run, run_probe=setup_wiza
 def gui_command(action):
     import json
     try:
+        if action == "--offline-html":
+            from desktop_app import offline_html
+            print(offline_html())
+            return 0
         if sys.platform != "win32" or setup_wizard.regular_user("Windows") is not True:
             raise ValueError("Run FreeMCP as a regular Windows user.")
         if action == "--gui-status":
@@ -196,9 +200,7 @@ def gui_command(action):
         elif action == "--gui-save":
             result = gui_save(json.loads(sys.stdin.read(8192)))
         else:
-            from desktop_app import offline_html
-            print(offline_html())
-            return 0
+            raise ValueError("Unsupported setup action.")
         print(json.dumps(result))
         return 0
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):

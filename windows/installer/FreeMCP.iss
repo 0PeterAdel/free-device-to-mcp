@@ -236,7 +236,8 @@ begin
   Log('FreeMCP dependency probes completed (Python, ngrok, WebView2).');
   if WizardSilent then
   begin
-    if NeedsPython then Result := 'Python 3.11+ is required for unattended installation.';
+    if NeedsPython or NeedsNgrok or NeedsWebView then
+      Result := 'Unattended Setup requires Python, ngrok and WebView2. Run interactive Setup to install missing components.';
     exit;
   end;
   if not (NeedsPython or NeedsNgrok or NeedsWebView) then exit;

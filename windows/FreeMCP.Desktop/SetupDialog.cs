@@ -100,7 +100,7 @@ internal sealed class SetupDialog : Form
         }
         foreach(var c in items) Paint(c);
     }
-    internal SetupDialog(string python,string root,SetupState state)
+    internal SetupDialog(string python,string root,SetupState state,bool openTokenPage=true)
     {
         this.python=python;this.root=root;this.state=state;
         Text="FreeMCP · Connect your ngrok account";
@@ -127,7 +127,24 @@ internal sealed class SetupDialog : Form
         save.Click+=async (_,_)=>await SaveAsync();
         FormClosing+=(_,e)=>{if(saving)e.Cancel=true;};
         Controls.Add(layout);ApplyPalette(this);
-        Shown+=(_,_)=>{if(state.Agent && !state.Configured) OpenPage(TokenPage);};
+        Shown+=(_,_)=>{if(openTokenPage && state.Agent && !state.Configured) OpenPage(TokenPage);};
+    }
+    internal static void SelfTest()
+    {
+        // Exercise real controls, without opening the browser, saving a token or starting an agent.
+        using var fresh = new SetupDialog("", "", new("",60,true,false,true,false),false);
+        fresh.Show();
+        Application.DoEvents();
+        if (!fresh.token.Visible || !fresh.token.UseSystemPasswordChar ||
+            !fresh.domain.Visible || !fresh.save.Visible || !fresh.save.Enabled ||
+            fresh.keep.Enabled || !fresh.screenCapture.Checked)
+            throw new InvalidOperationException("Fresh graphical setup controls are incorrect.");
+        fresh.Close();
+        using var missing = new SetupDialog("", "", new("",60,false,false,true,false),false);
+        if (missing.save.Enabled) throw new InvalidOperationException("Missing dependency can be accepted.");
+        using var saved = new SetupDialog("", "", new("https://fixture.ngrok-free.dev",60,true,true,true,true),false);
+        if (!saved.keep.Checked || saved.domain.Text != "https://fixture.ngrok-free.dev")
+            throw new InvalidOperationException("Existing setup is not preserved.");
     }
     private async Task SaveAsync()
     {

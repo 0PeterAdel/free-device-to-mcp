@@ -46,6 +46,11 @@ try {
     if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Wizard Python not found.' }
     $p = Start-Process -FilePath (Join-Path $root 'FreeMCP.Desktop.exe') -ArgumentList '--self-test' -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw 'Installed executable self-test failed.' }
+    $p = Start-Process -FilePath (Join-Path $root 'FreeMCP.Desktop.exe') -ArgumentList '--setup-ui-self-test' -Wait -PassThru
+    if ($p.ExitCode -ne 0) { throw 'Installed graphical setup self-test failed.' }
+    $offline = & $python -X utf8 -B (Join-Path $root 'windows/first_run.py') --offline-html
+    if ($LASTEXITCODE -ne 0 -or ($offline -join "`n") -notmatch 'Bridge offline' -or ($offline -join "`n") -notmatch 'Local device bridge') { throw 'Installed shared offline HTML is missing.' }
+    Write-Host 'GRAPHICAL SETUP AND SHARED OFFLINE DOCUMENT PASS'
     # Read-only check may legitimately report blocked ngrok/regular-user
     # prerequisites on the hosted runner. Assert valid JSON, not readiness.
     $assessmentJson = & $python -B (Join-Path $root 'setup_wizard.py') --json
