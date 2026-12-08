@@ -19,7 +19,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 $packages = @(
     @{Id='Python.Python.3.13'; Present={ & py -3 -I -c 'import sys; assert sys.version_info >= (3,11)' 2>$null; $LASTEXITCODE -eq 0 }},
-    @{Id='Ngrok.Ngrok'; Present={ & python -c 'import start,sys; sys.exit(0 if start.ngrok_binary() else 1)'; $LASTEXITCODE -eq 0 }},
+    @{Id='Ngrok.Ngrok'; Present={ & python -c 'import start,sys,setup_wizard; p=start.ngrok_binary(); sys.exit(0 if p and setup_wizard.probe([p, "version"]) else 1)'; $LASTEXITCODE -eq 0 }},
     @{Id='Microsoft.EdgeWebView2Runtime'; Present={ & python -c 'from prototype.windows_desktop import runtime_present; import sys; sys.exit(0 if runtime_present() else 1)'; $LASTEXITCODE -eq 0 }}
 )
 foreach ($package in $packages) {
@@ -31,7 +31,8 @@ foreach ($package in $packages) {
         continue
     }
     & $winget install --id $package.Id --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
-    if ($LASTEXITCODE -ne 0) { throw "WinGet install failed: $($package.Id) ($LASTEXITCODE)" }
+    $code = $LASTEXITCODE
+    if ($code -ne 0 -and $code -ne -1978335189) { throw "WinGet install failed: $($package.Id) ($code)" }
     # The existing process PATH is deliberately not refreshed.
     if (-not (& $package.Present)) { throw "Installed component not detectable: $($package.Id)" }
     Note "INSTALLED AND DETECTED: $($package.Id)"

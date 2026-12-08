@@ -19,7 +19,7 @@ AppPublisher=FreeMCP
 AppPublisherURL=https://github.com/0PeterAdel/free-device-to-mcp
 DefaultDirName={localappdata}\Programs\FreeMCP
 DefaultGroupName=FreeMCP
-DisableDirPage=auto
+DisableDirPage=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 UninstallDisplayIcon={app}\FreeMCP.Desktop.exe
@@ -136,18 +136,48 @@ begin
     ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
 end;
 
+function ProbeNgrokPackages(const Root: String): Boolean;
+var
+  Entry: TFindRec;
+begin
+  Result := False;
+  if Root = '' then exit;
+  if FindFirst(Root + '\Ngrok.Ngrok_*', Entry) then
+  begin
+    try
+      repeat
+        if (Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+          Result := ProbeNgrok(Root + '\' + Entry.Name + '\ngrok.exe');
+      until Result or not FindNext(Entry);
+    finally
+      FindClose(Entry);
+    end;
+  end;
+end;
+
 function NgrokPresent(): Boolean;
 var
-  Profile, Local, ProgramFiles: String;
+  Profile, Local, ProgramFiles, Pf64, Pf32: String;
 begin
   Profile := GetEnv('USERPROFILE');
   Local := ExpandConstant('{localappdata}');
   ProgramFiles := ExpandConstant('{commonpf}');
+  Pf64 := GetEnv('ProgramW6432');
+  Pf32 := GetEnv('ProgramFiles(x86)');
   Result := ProbeNgrok(FileSearch('ngrok.exe', GetEnv('PATH'))) or
     ProbeNgrok(Local + '\Microsoft\WinGet\Links\ngrok.exe') or
+    ProbeNgrok(Local + '\Microsoft\WindowsApps\ngrok.exe') or
     ProbeNgrok(Local + '\ngrok\ngrok.exe') or
     ProbeNgrok(ProgramFiles + '\ngrok\ngrok.exe') or
-    ProbeNgrok(ProgramFiles + '\WinGet\Links\ngrok.exe');
+    ProbeNgrok(ProgramFiles + '\WinGet\Links\ngrok.exe') or
+    ProbeNgrokPackages(Local + '\Microsoft\WinGet\Packages') or
+    ProbeNgrokPackages(ProgramFiles + '\WinGet\Packages');
+  if (not Result) and (Pf64 <> '') then
+    Result := ProbeNgrok(Pf64 + '\WinGet\Links\ngrok.exe') or
+      ProbeNgrok(Pf64 + '\ngrok\ngrok.exe') or ProbeNgrokPackages(Pf64 + '\WinGet\Packages');
+  if (not Result) and (Pf32 <> '') then
+    Result := ProbeNgrok(Pf32 + '\WinGet\Links\ngrok.exe') or
+      ProbeNgrok(Pf32 + '\ngrok\ngrok.exe') or ProbeNgrokPackages(Pf32 + '\WinGet\Packages');
   if (not Result) and (Profile <> '') then
     Result := ProbeNgrok(Profile + '\ngrok\ngrok.exe') or
       ProbeNgrok(Profile + '\scoop\shims\ngrok.exe');
@@ -206,8 +236,11 @@ function InstallPackage(const Winget, PackageId, DisplayName: String): Boolean;
 var
   ExitCode: Integer;
   Started: Boolean;
+  Detail: String;
+  StoreOpened: Boolean;
 begin
   Result := False;
+  StoreOpened := False;
   repeat
     if DependencyPresent(PackageId) then begin Result := True; exit; end;
     ExitCode := -1;
@@ -216,8 +249,25 @@ begin
       ExpandConstant('{tmp}'), SW_SHOW, ewWaitUntilTerminated, ExitCode);
     if DependencyPresent(PackageId) then begin Result := True; exit; end;
     if not Started then ExitCode := -1;
+    Detail := 'Check the component installation and click Retry.';
+    if ExitCode = -1978335189 then
+    begin
+      Detail := 'Windows Package Manager reports no applicable update. The installed component could not be run.';
+      if (PackageId = 'Ngrok.Ngrok') and not StoreOpened then
+      begin
+        if MsgBox(Detail + #13#10#13#10 +
+          'Open the official ngrok download page for the Microsoft Store installation or repair option? ' +
+          'After completing it, return to Setup. Existing ngrok settings are not removed.',
+          mbConfirmation, MB_YESNO) = IDYES then
+        begin
+          StoreOpened := True;
+          ShellExec('open', 'https://ngrok.com/download/windows', '', '', SW_SHOWNORMAL, ewNoWait, ExitCode);
+        end;
+      end;
+      ExitCode := -1978335189;
+    end;
     if MsgBox(DisplayName + ' is not ready yet.' + #13#10 +
-      'Check your internet connection and close any other installer, then click Retry.' + #13#10 +
+      Detail + #13#10 +
       'If your organization blocks installation, ask your device administrator.' + #13#10 +
       'Setup will not install an incomplete application. Error code: ' + IntToStr(ExitCode),
       mbError, MB_RETRYCANCEL) = IDCANCEL then exit;
@@ -269,34 +319,59 @@ begin
     Result := 'A required component is not detected. Restart Windows if a component requested it, then run Setup again.';
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function DirectoryAllowed(const AppDir: String): Boolean;
 var
   Entry: TFindRec;
-  AppDir: String;
   HasFiles: Boolean;
 begin
-  Result := '';
-  AppDir := ExpandConstant('{app}');
-  if not DirExists(AppDir) then
-  begin
-    Result := PrepareDependencies();
-    exit;
-  end;
+  Result := not FileExists(AppDir);
+  if not Result or not DirExists(AppDir) then exit;
   HasFiles := False;
   if FindFirst(AppDir + '\*', Entry) then
   begin
     try
       repeat
-        if (Entry.Name <> '.') and (Entry.Name <> '..') then
-          HasFiles := True;
+        if (Entry.Name <> '.') and (Entry.Name <> '..') then HasFiles := True;
       until HasFiles or not FindNext(Entry);
     finally
       FindClose(Entry);
     end;
   end;
-  if HasFiles and not (FileExists(AppDir + '\package-managed.txt') and
-    FileExists(AppDir + '\unins000.exe')) then
-    Result := 'The target directory contains files not managed by FreeMCP Setup. Choose a new empty directory. No files were overwritten.'
+  Result := not HasFiles or (FileExists(AppDir + '\package-managed.txt') and
+    FileExists(AppDir + '\unins000.exe'));
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Candidate, Base: String;
+  Index: Integer;
+begin
+  Result := True;
+  if CurPageID <> wpSelectDir then exit;
+  if DirectoryAllowed(WizardDirValue()) then exit;
+  Result := False;
+  if WizardSilent then exit;
+  Base := ExpandConstant('{localappdata}\Programs\FreeMCP-Recovered');
+  Candidate := Base;
+  Index := 1;
+  while DirExists(Candidate) or FileExists(Candidate) do
+  begin
+    Candidate := Base + '-' + IntToStr(Index);
+    Index := Index + 1;
+  end;
+  if MsgBox('The selected folder contains an older or unmanaged installation. ' +
+    'Setup will preserve every existing file.' + #13#10#13#10 +
+    'Use this new folder instead?' + #13#10 + Candidate + #13#10#13#10 +
+    'Your saved account settings remain in their existing location.',
+    mbConfirmation, MB_YESNO) = IDYES then
+    WizardForm.DirEdit.Text := Candidate;
+  { Stay on this page so the normal destination validation runs again. }
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  if not DirectoryAllowed(ExpandConstant('{app}')) then
+    Result := 'The target directory contains files not managed by FreeMCP Setup. No files were overwritten. Restart Setup and accept a new empty folder.'
   else
     Result := PrepareDependencies();
 end;

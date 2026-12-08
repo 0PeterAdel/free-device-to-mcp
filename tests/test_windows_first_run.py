@@ -86,6 +86,27 @@ class FirstRunTests(unittest.TestCase):
         self.assertLess(block.index("NeedsNgrok := not NgrokPresent()"), block.index("if WizardSilent then"))
         self.assertIn("--configure", source)
 
+    def test_store_alias_and_portable_package_without_path_refresh(self):
+        for relative in ("Microsoft/WindowsApps/ngrok.exe",
+                         "Microsoft/WinGet/Packages/Ngrok.Ngrok_fixture/ngrok.exe",
+                         "WinGet/Packages/Ngrok.Ngrok_fixture/ngrok.exe"):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                path = root / relative
+                path.parent.mkdir(parents=True)
+                path.touch()
+                self.assertEqual(start.ngrok_binary(platform="nt", environ={"LOCALAPPDATA": str(root), "ProgramW6432": str(root)}, home=root, which=lambda _: None), str(path))
+
+    def test_installer_recovery_contract(self):
+        source = (Path(__file__).resolve().parents[1] / "windows/installer/FreeMCP.iss").read_text(encoding="utf-8")
+        self.assertIn("DisableDirPage=no", source)
+        self.assertIn("function NextButtonClick", source)
+        self.assertIn("FreeMCP-Recovered", source)
+        self.assertIn("-1978335189", source)
+        self.assertIn("ProbeNgrokPackages", source)
+        self.assertIn("WindowsApps", source)
+        self.assertNotIn("DelTree(", source)
+
     def test_winget_ngrok_is_found_without_path_refresh(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

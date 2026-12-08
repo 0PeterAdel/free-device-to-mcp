@@ -48,11 +48,18 @@ def ngrok_binary(platform=None, environ=None, home=None, which=None):
     if platform == "nt":
         roots = [home / "ngrok", home / "scoop" / "shims",
                  home / "AppData" / "Local" / "ngrok",
-                 home / "AppData" / "Local" / "Microsoft" / "WinGet" / "Links"]
+                 home / "AppData" / "Local" / "Microsoft" / "WinGet" / "Links",
+                 home / "AppData" / "Local" / "Microsoft" / "WindowsApps"]
+        packages = [home / "AppData" / "Local" / "Microsoft" / "WinGet" / "Packages"]
         if environ.get("LOCALAPPDATA"):
-            roots.append(Path(environ["LOCALAPPDATA"]) / "Microsoft" / "WinGet" / "Links")
-        if environ.get("PROGRAMFILES"):
-            roots.append(Path(environ["PROGRAMFILES"]) / "WinGet" / "Links")
+            local = Path(environ["LOCALAPPDATA"]) / "Microsoft"
+            roots.extend([local / "WinGet" / "Links", local / "WindowsApps"])
+            packages.append(local / "WinGet" / "Packages")
+        for key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "ProgramW6432"):
+            if environ.get(key):
+                pf = Path(environ[key])
+                roots.extend([pf / "WinGet" / "Links", pf / "ngrok"])
+                packages.append(pf / "WinGet" / "Packages")
         for key in ("LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"):
             value = environ.get(key)
             if value:
@@ -64,6 +71,11 @@ def ngrok_binary(platform=None, environ=None, home=None, which=None):
         if system_drive:
             roots.append(Path(system_drive + "\\") / "ngrok")
         candidates = [root / "ngrok.exe" for root in roots]
+        for folder in dict.fromkeys(packages):
+            try:
+                candidates.extend(p / "ngrok.exe" for p in sorted(folder.glob("Ngrok.Ngrok_*")))
+            except OSError:
+                continue
     else:
         candidates = [home / ".local" / "bin" / "ngrok"]
     for candidate in candidates:
