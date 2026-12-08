@@ -58,11 +58,27 @@ def main():
 
         video = page.locator("#install-video")
         expect(video).not_to_have_attribute("controls", "")
+        expect(video).not_to_have_attribute("autoplay", "")
         assert video.evaluate("el => el.muted && el.loop && !el.controls && el.paused")
+        # With normal motion enabled, the actual local MP4 must remain at
+        # its first frame until scrolling it into view, then advance.
+        page.evaluate("window.scrollTo(0, 0)")
+        page.wait_for_function("document.getElementById('install-video').getBoundingClientRect().top >= innerHeight")
         page.emulate_media(reduced_motion="no-preference")
-        expect(video).to_have_attribute("autoplay", "")
-        assert video.evaluate("el => el.muted && el.loop && !el.controls")
+        page.wait_for_function("document.getElementById('install-video').paused")
+        assert video.evaluate("el => el.currentTime === 0")
+        video.scroll_into_view_if_needed()
+        page.wait_for_function("""() => {
+            const v = document.getElementById('install-video');
+            return !v.paused && v.currentTime > 0;
+        }""", timeout=30000)
+        page.evaluate("window.scrollTo(0, 0)")
+        page.wait_for_function("document.getElementById('install-video').paused")
+        # Re-entering the section resumes playback; reduced motion stops it.
+        video.scroll_into_view_if_needed()
+        page.wait_for_function("!document.getElementById('install-video').paused", timeout=30000)
         page.emulate_media(reduced_motion="reduce")
+        page.wait_for_function("document.getElementById('install-video').paused")
         expect(video.locator("source")).to_have_attribute("src", "images/freemcp-installation.mp4")
         assert box(page, ".install-walkthrough .steps")["x"] + box(page, ".install-walkthrough .steps")["width"] <= box(page, ".install-demo")["x"]
         assert box(page, ".install-demo")["y"] > box(page, ".command-box")["y"]
