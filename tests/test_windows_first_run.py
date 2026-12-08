@@ -97,6 +97,18 @@ class FirstRunTests(unittest.TestCase):
                 path.touch()
                 self.assertEqual(start.ngrok_binary(platform="nt", environ={"LOCALAPPDATA": str(root), "ProgramW6432": str(root)}, home=root, which=lambda _: None), str(path))
 
+    def test_bad_path_alias_does_not_hide_working_portable_agent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bad = root / "ngrok" / "ngrok.exe"
+            good = root / "Microsoft" / "WinGet" / "Packages" / "Ngrok.Ngrok_fixture" / "ngrok.exe"
+            for path in (bad, good):
+                path.parent.mkdir(parents=True)
+                path.touch()
+            self.assertEqual(start.ngrok_binary(platform="nt", environ={"LOCALAPPDATA": str(root)},
+                                                home=root, which=lambda _: str(bad),
+                                                probe=lambda candidate: candidate == str(good)), str(good))
+
     def test_installer_recovery_contract(self):
         source = (Path(__file__).resolve().parents[1] / "windows/installer/FreeMCP.iss").read_text(encoding="utf-8")
         self.assertIn("DisableDirPage=no", source)

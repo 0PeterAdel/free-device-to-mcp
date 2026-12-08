@@ -18,3 +18,7 @@ Before another public Windows release: build a new immutable version; test a fre
 ### Code signing
 
 No signing certificate is configured yet. Use a publicly trusted Authenticode signing identity (and timestamp) for the desktop EXE, Setup and uninstaller. Verify signatures before release, then generate checksums from final signed bytes. Self-signed certificates and disabling Windows security are not substitutes. SignPath Foundation may support eligible open-source projects; acceptance and owner verification are not guaranteed. Review https://signpath.org/terms and https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation. Even a valid signature may initially show a reputation warning. Do not claim that SmartScreen has been solved until verified.
+
+## 0.3.6 recovery candidate
+
+Real-device 0.3.5 testing reported an unmanaged destination and WinGet decimal -1978335189 (0x8A15002B, no applicable update). The candidate makes destination selection visible and proposes a separate empty recovery directory, retaining all old files and per-user state. The installer and runtime also check Store aliases and WinGet package directories; a broken PATH executable must not hide a working portable executable. An already-installed/no-update code is not sufficient by itself: ngrok must actually run. If not, offer official ngrok repair guidance. No force overwrite, forced uninstall, or security bypass. Validate the interactive recovery on a real device before claiming it resolved.

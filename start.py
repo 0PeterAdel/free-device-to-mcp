@@ -36,14 +36,29 @@ def config_path(platform=None, environ=None, home=None):
     return legacy if legacy.exists() and not native.exists() else native
 
 
-def ngrok_binary(platform=None, environ=None, home=None, which=None):
-    """Find ngrok on PATH plus common Windows install locations."""
+def ngrok_binary(platform=None, environ=None, home=None, which=None, probe=None):
+    """Find ngrok; native Windows calls reject broken aliases before returning.
+
+    Explicit platform overrides support offline location fixtures; tests may
+    inject a probe to exercise broken-executable recovery without executing it.
+    """
+    native_windows = platform is None and os.name == "nt"
     platform = os.name if platform is None else platform
+    if probe is None and native_windows:
+        def probe(path):
+            try:
+                return subprocess.run([str(path), "version"], stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      timeout=8, check=False, creationflags=subprocess.CREATE_NO_WINDOW).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                return False
+    def usable(path):
+        return bool(path) and (probe is None or probe(path))
     environ = os.environ if environ is None else environ
     home = Path.home() if home is None else Path(home)
     which = shutil.which if which is None else which
     found = which("ngrok")
-    if found:
+    if usable(found):
         return found
     if platform == "nt":
         roots = [home / "ngrok", home / "scoop" / "shims",
@@ -79,7 +94,7 @@ def ngrok_binary(platform=None, environ=None, home=None, which=None):
     else:
         candidates = [home / ".local" / "bin" / "ngrok"]
     for candidate in candidates:
-        if candidate.is_file():
+        if candidate.is_file() and usable(str(candidate)):
             return str(candidate)
     return None
 
