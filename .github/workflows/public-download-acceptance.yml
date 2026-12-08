@@ -1,0 +1,88 @@
+name: Public download acceptance
+on:
+  push:
+    branches: [test/public-download-acceptance]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download the actual public Linux installer and verify website link
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 https://0peteradel.github.io/free-device-to-mcp/ -o /tmp/freemcp-site.html
+          grep -F 'href="downloads/install-linux.sh" download="install-linux.sh"' /tmp/freemcp-site.html
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 https://0peteradel.github.io/free-device-to-mcp/downloads/install-linux.sh -o /tmp/freemcp-public.sh
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 https://raw.githubusercontent.com/0PeterAdel/free-device-to-mcp/main/install-linux.sh -o /tmp/freemcp-raw.sh
+          cmp /tmp/freemcp-public.sh /tmp/freemcp-raw.sh
+          cmp /tmp/freemcp-public.sh install-linux.sh
+          bash -n /tmp/freemcp-public.sh
+          sha256sum /tmp/freemcp-public.sh
+          echo "PUBLIC LINUX DOWNLOAD PASS"
+      - name: Prepare disposable desktop user
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 desktop-file-utils xvfb dbus-user-session
+          sudo useradd -m -s /bin/bash freemcp-smoke
+          sudo cp -a "$GITHUB_WORKSPACE" /home/freemcp-smoke/candidate
+          sudo cp /tmp/freemcp-public.sh /home/freemcp-smoke/candidate/install-linux.sh
+          sudo chown -R freemcp-smoke:freemcp-smoke /home/freemcp-smoke/candidate
+          uid=$(id -u freemcp-smoke)
+          sudo loginctl enable-linger freemcp-smoke
+          sudo systemctl start "user@$uid.service"
+      - name: Exercise downloaded installer with real systemd and synthetic ngrok
+        run: |
+          uid=$(id -u freemcp-smoke)
+          sudo -u freemcp-smoke env HOME=/home/freemcp-smoke XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 /home/freemcp-smoke/candidate/tests/installation/linux_smoke.py
+      - name: Stop disposable user manager
+        if: always()
+        run: |
+          if id freemcp-smoke >/dev/null 2>&1; then
+            sudo loginctl disable-linger freemcp-smoke
+            sudo loginctl terminate-user freemcp-smoke || true
+          fi
+  windows:
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        rid: [win-x64, win-x86, win-arm64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Download public release and verify pinned digest
+        shell: pwsh
+        run: |
+          $rid = '${{ matrix.rid }}'
+          $base = 'https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.4-preview.1'
+          $hashes = @{
+            'win-x64' = '99a5e50409279140134e15fc8577c4fb15a4160facb93aaf3b687bcd47ea59cd'
+            'win-x86' = '2fc595949b418d747f19de1f60501971f09ffd5f3750b75929474d418c5caf76'
+            'win-arm64' = '781b23347c494c9fe9a3bd7509bc5d94ca3ba2c88f173b705c23cf0110b69277'
+          }
+          $name = "FreeMCP-Setup-$rid"
+          curl.exe --fail --silent --show-error --location --retry 3 --max-time 180 "$base/$name.exe" -o "$name.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Public EXE download failed" }
+          curl.exe --fail --silent --show-error --location --retry 3 --max-time 60 "$base/$name.json" -o "$name.json"
+          if ($LASTEXITCODE -ne 0) { throw "Manifest download failed" }
+          $manifest = Get-Content "$name.json" -Raw | ConvertFrom-Json
+          $hash = (Get-FileHash "$name.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $hashes[$rid] -or $hash -ne $manifest.sha256 -or $manifest.rid -ne $rid -or (Get-Item "$name.exe").Length -ne $manifest.size) { throw "Public release integrity check failed" }
+          Write-Host "PUBLIC WINDOWS DOWNLOAD PASS $rid $hash"
+      - name: Install and uninstall actual downloaded EXE on hosted Windows
+        if: matrix.rid != 'win-arm64'
+        shell: pwsh
+        run: |
+          & windows/installer/smoke.ps1 -Installer "FreeMCP-Setup-${{ matrix.rid }}.exe" -Rid "${{ matrix.rid }}"
