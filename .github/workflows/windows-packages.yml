@@ -48,7 +48,7 @@ jobs:
       - name: Build native per-user installer
         shell: pwsh
         run: |
-          & windows/installer/build.ps1 -Rid ${{ matrix.rid }} -DesktopExe "release-assets/FreeMCP.Desktop-${{ matrix.rid }}.exe" -OutputDirectory installer-assets -Version 0.3.5
+          & windows/installer/build.ps1 -Rid ${{ matrix.rid }} -DesktopExe "release-assets/FreeMCP.Desktop-${{ matrix.rid }}.exe" -OutputDirectory installer-assets -Version 0.3.6
       - name: Install and uninstall packaged runtime (hosted Windows smoke)
         if: matrix.rid != 'win-arm64'
         shell: pwsh

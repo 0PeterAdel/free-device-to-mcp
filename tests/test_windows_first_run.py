@@ -86,6 +86,50 @@ class FirstRunTests(unittest.TestCase):
         self.assertLess(block.index("NeedsNgrok := not NgrokPresent()"), block.index("if WizardSilent then"))
         self.assertIn("--configure", source)
 
+    def test_store_alias_and_portable_package_without_path_refresh(self):
+        for relative in ("Microsoft/WindowsApps/ngrok.exe",
+                         "Microsoft/WinGet/Packages/Ngrok.Ngrok_fixture/ngrok.exe",
+                         "WinGet/Packages/Ngrok.Ngrok_fixture/ngrok.exe"):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                path = root / relative
+                path.parent.mkdir(parents=True)
+                path.touch()
+                self.assertEqual(start.ngrok_binary(platform="nt", environ={"LOCALAPPDATA": str(root), "ProgramW6432": str(root)}, home=root, which=lambda _: None), str(path))
+
+    def test_bad_path_alias_does_not_hide_working_portable_agent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bad = root / "ngrok" / "ngrok.exe"
+            good = root / "Microsoft" / "WinGet" / "Packages" / "Ngrok.Ngrok_fixture" / "ngrok.exe"
+            for path in (bad, good):
+                path.parent.mkdir(parents=True)
+                path.touch()
+            self.assertEqual(start.ngrok_binary(platform="nt", environ={"LOCALAPPDATA": str(root)},
+                                                home=root, which=lambda _: str(bad),
+                                                probe=lambda candidate: candidate == str(good)), str(good))
+
+    def test_installer_recovery_contract(self):
+        source = (Path(__file__).resolve().parents[1] / "windows/installer/FreeMCP.iss").read_text(encoding="utf-8")
+        self.assertIn("WizardStyle=modern dynamic", source)
+        self.assertIn("WizardSmallImageFile={#StageDir}", source)
+        self.assertIn("function SetupPrompt", source)
+        self.assertIn("Step 1 of 3", source)
+        self.assertIn("DisableDirPage=yes", source)
+        self.assertIn("DisableWelcomePage=yes", source)
+        self.assertIn("UsePreviousAppDir=yes", source)
+        self.assertIn("ignoreversion", source)
+        self.assertIn("Repairing existing FreeMCP package in place", source)
+        self.assertIn("Repairing recognizable legacy FreeMCP files in place", source)
+        self.assertIn("CacheResidueOnly", source)
+        self.assertIn("FILE_ATTRIBUTE_REPARSE_POINT", source)
+        self.assertIn("repair --id Ngrok.Ngrok", source)
+        self.assertNotIn("FreeMCP-Recovered", source)
+        self.assertIn("-1978335189", source)
+        self.assertIn("ProbeNgrokPackages", source)
+        self.assertIn("WindowsApps", source)
+        self.assertNotIn("DelTree(", source)
+
     def test_winget_ngrok_is_found_without_path_refresh(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -36,23 +36,45 @@ def config_path(platform=None, environ=None, home=None):
     return legacy if legacy.exists() and not native.exists() else native
 
 
-def ngrok_binary(platform=None, environ=None, home=None, which=None):
-    """Find ngrok on PATH plus common Windows install locations."""
+def ngrok_binary(platform=None, environ=None, home=None, which=None, probe=None):
+    """Find ngrok; native Windows calls reject broken aliases before returning.
+
+    Explicit platform overrides support offline location fixtures; tests may
+    inject a probe to exercise broken-executable recovery without executing it.
+    """
+    native_windows = platform is None and os.name == "nt"
     platform = os.name if platform is None else platform
+    if probe is None and native_windows:
+        def probe(path):
+            try:
+                return subprocess.run([str(path), "version"], stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      timeout=8, check=False, creationflags=subprocess.CREATE_NO_WINDOW).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                return False
+    def usable(path):
+        return bool(path) and (probe is None or probe(path))
     environ = os.environ if environ is None else environ
     home = Path.home() if home is None else Path(home)
     which = shutil.which if which is None else which
     found = which("ngrok")
-    if found:
+    if usable(found):
         return found
     if platform == "nt":
         roots = [home / "ngrok", home / "scoop" / "shims",
                  home / "AppData" / "Local" / "ngrok",
-                 home / "AppData" / "Local" / "Microsoft" / "WinGet" / "Links"]
+                 home / "AppData" / "Local" / "Microsoft" / "WinGet" / "Links",
+                 home / "AppData" / "Local" / "Microsoft" / "WindowsApps"]
+        packages = [home / "AppData" / "Local" / "Microsoft" / "WinGet" / "Packages"]
         if environ.get("LOCALAPPDATA"):
-            roots.append(Path(environ["LOCALAPPDATA"]) / "Microsoft" / "WinGet" / "Links")
-        if environ.get("PROGRAMFILES"):
-            roots.append(Path(environ["PROGRAMFILES"]) / "WinGet" / "Links")
+            local = Path(environ["LOCALAPPDATA"]) / "Microsoft"
+            roots.extend([local / "WinGet" / "Links", local / "WindowsApps"])
+            packages.append(local / "WinGet" / "Packages")
+        for key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "ProgramW6432"):
+            if environ.get(key):
+                pf = Path(environ[key])
+                roots.extend([pf / "WinGet" / "Links", pf / "ngrok"])
+                packages.append(pf / "WinGet" / "Packages")
         for key in ("LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"):
             value = environ.get(key)
             if value:
@@ -64,10 +86,15 @@ def ngrok_binary(platform=None, environ=None, home=None, which=None):
         if system_drive:
             roots.append(Path(system_drive + "\\") / "ngrok")
         candidates = [root / "ngrok.exe" for root in roots]
+        for folder in dict.fromkeys(packages):
+            try:
+                candidates.extend(p / "ngrok.exe" for p in sorted(folder.glob("Ngrok.Ngrok_*")))
+            except OSError:
+                continue
     else:
         candidates = [home / ".local" / "bin" / "ngrok"]
     for candidate in candidates:
-        if candidate.is_file():
+        if candidate.is_file() and usable(str(candidate)):
             return str(candidate)
     return None
 
