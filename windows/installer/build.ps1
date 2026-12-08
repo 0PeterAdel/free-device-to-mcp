@@ -39,6 +39,11 @@ try {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
         Copy-Item -LiteralPath $source -Destination $dest
     }
+    # Reuse the actual shared dashboard logo, rather than a generic Setup icon.
+    $source = Get-Content -LiteralPath (Join-Path $root 'prototype/free_device_to_mcp.py') -Raw
+    $match = [regex]::Match($source, "ICON_PNG=base64\\.b64decode\\('([A-Za-z0-9+/=]+)'\\)")
+    if (-not $match.Success) { throw 'Shared FreeMCP logo not found' }
+    [IO.File]::WriteAllBytes((Join-Path $stage 'FreeMCP-brand.png'), [Convert]::FromBase64String($match.Groups[1].Value))
     Copy-Item -LiteralPath $desktop -Destination (Join-Path $stage 'FreeMCP.Desktop.exe')
     Set-Content -LiteralPath (Join-Path $stage 'package-managed.txt') -Value "FreeMCP installer-managed $Version $Rid" -Encoding ascii
     & $iscc "/DRid=$Rid" "/DStageDir=$stage" "/DOutputDir=$out" "/DVersion=$Version" (Join-Path $PSScriptRoot 'FreeMCP.iss')

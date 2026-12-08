@@ -111,6 +111,10 @@ class FirstRunTests(unittest.TestCase):
 
     def test_installer_recovery_contract(self):
         source = (Path(__file__).resolve().parents[1] / "windows/installer/FreeMCP.iss").read_text(encoding="utf-8")
+        self.assertIn("WizardStyle=modern dynamic", source)
+        self.assertIn("WizardSmallImageFile={#StageDir}", source)
+        self.assertIn("function SetupPrompt", source)
+        self.assertIn("Step 1 of 3", source)
         self.assertIn("DisableDirPage=yes", source)
         self.assertIn("DisableWelcomePage=yes", source)
         self.assertIn("UsePreviousAppDir=yes", source)

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing.Drawing2D;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -87,15 +88,17 @@ internal sealed class SetupDialog : Form
         try { dark=(int?)Microsoft.Win32.Registry.GetValue(
             @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
             "AppsUseLightTheme",0)==0; } catch {}
-        Color canvas=dark?Color.FromArgb(26,28,35):Color.FromArgb(244,248,252);
-        Color surface=dark?Color.FromArgb(37,41,51):Color.FromArgb(229,237,248);
-        Color ink=dark?Color.FromArgb(242,243,248):Color.FromArgb(32,51,78);
+        Color canvas=dark?Color.FromArgb(16,17,22):Color.FromArgb(216,216,213);
+        Color surface=dark?Color.FromArgb(37,41,51):Color.FromArgb(244,243,239);
+        Color ink=dark?Color.FromArgb(242,243,248):Color.FromArgb(32,41,46);
         void Paint(Control c)
         {
             if(c is Microsoft.Web.WebView2.WinForms.WebView2) return;
-            c.BackColor=c is Button or TextBox or ComboBox?surface:canvas;
+            c.BackColor=c is Button or TextBox or ComboBox or SetupCard?surface:canvas;
+            if (c.Parent is SetupCard && c is Label or CheckBox) c.BackColor=Color.Transparent;
             c.ForeColor=ink;
             if(c is Button b){b.FlatStyle=FlatStyle.Flat;b.UseVisualStyleBackColor=false;b.FlatAppearance.BorderColor=dark?Color.FromArgb(85,89,101):Color.FromArgb(187,203,220);}
+            if(c is Button primary && primary.Name=="setup-primary") { primary.BackColor=dark?Color.FromArgb(193,218,255):Color.FromArgb(51,75,98); primary.ForeColor=dark?Color.FromArgb(16,17,22):Color.White; }
             foreach(Control child in c.Controls) Paint(child);
         }
         foreach(var c in items) Paint(c);
@@ -103,21 +106,44 @@ internal sealed class SetupDialog : Form
     internal SetupDialog(string python,string root,SetupState state,bool openTokenPage=true)
     {
         this.python=python;this.root=root;this.state=state;
-        Text="FreeMCP · Connect your ngrok account";
+        Text="FreeMCP | Setup";
         AutoScaleMode=AutoScaleMode.Dpi;StartPosition=FormStartPosition.CenterParent;
-        Font=SystemFonts.MessageBoxFont;Size=new Size(560,470);
+        Font=SystemFonts.MessageBoxFont;Size=new Size(600,620);MinimumSize=new Size(360,420);
         var layout=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=1,AutoScroll=true,Padding=new Padding(18)};
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         void Add(Control c) {int row=layout.RowCount++;layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.Controls.Add(c,0,row);}
-        Add(new Label{Text="Connect your ngrok account",AutoSize=true,Font=new Font(Font.FontFamily,Font.Size+5,FontStyle.Bold)});
-        Add(new Label{Text="1. Sign in to ngrok and copy your Authtoken. It stays on this device.",AutoSize=true,MaximumSize=new Size(470,0)});
-        var tokenPage=new Button{Text="Open Authtoken page",AutoSize=true};tokenPage.Click+=(_,_)=>OpenPage(TokenPage);Add(tokenPage);
-        Add(token);
-        keep.Enabled=state.Configured;keep.Checked=state.Configured && state.Origin.Length>0;Add(keep);
-        Add(new Label{Text="2. Copy your assigned ngrok domain (not /mcp).",AutoSize=true});
-        var domainPage=new Button{Text="Open ngrok domains",AutoSize=true};domainPage.Click+=(_,_)=>OpenPage(DomainPage);Add(domainPage);
-        domain.Text=state.Origin;Add(domain);
+        // Glass-inspired native cards keep the same palette even before a
+        // tunnel exists. The token stays in a masked native control.
+        Add(new Label{Text="FREE MCP   /   STEP 03",AutoSize=true});
+        var brand=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};
+        string logoPath=Path.Combine(root,"FreeMCP-brand.png");
+        if(File.Exists(logoPath))
+        {
+            using var source=Image.FromFile(logoPath);
+            var logo=new PictureBox{Size=new Size(42,42),SizeMode=PictureBoxSizeMode.Zoom,Image=new Bitmap(source)};
+            logo.Disposed+=(_,_)=>logo.Image?.Dispose();
+            brand.Controls.Add(logo);
+        }
+        brand.Controls.Add(new Label{Text="Connect your AI",AutoSize=true,Font=new Font(Font.FontFamily,Font.Size+8,FontStyle.Bold)});
+        Add(brand);
+        Add(new Label{Text="Connect your ngrok account once. We will remember your settings.",AutoSize=true,MaximumSize=new Size(520,0)});
+        SetupCard Card(string title)
+        {
+            var card=new SetupCard{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Dock=DockStyle.Fill,ColumnCount=1,Padding=new Padding(14),Margin=new Padding(0,5,0,5)};
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            card.AddRow(new Label{Text=title,AutoSize=true,Font=new Font(Font.FontFamily,Font.Size+2,FontStyle.Bold)});
+            Add(card);return card;
+        }
+        var account=Card("01   Authtoken");
+        account.AddRow(new Label{Text="Copy your token from ngrok. It stays on this device.",AutoSize=true,MaximumSize=new Size(480,0)});
+        var tokenPage=new Button{Text="Open Authtoken page",AutoSize=true};tokenPage.Click+=(_,_)=>OpenPage(TokenPage);account.AddRow(tokenPage);
+        account.AddRow(token);
+        keep.Enabled=state.Configured;keep.Checked=state.Configured && state.Origin.Length>0;account.AddRow(keep);
+        var address=Card("02   Assigned domain");
+        var domainPage=new Button{Text="Open ngrok domains",AutoSize=true};domainPage.Click+=(_,_)=>OpenPage(DomainPage);address.AddRow(domainPage);
+        domain.Text=state.Origin;address.AddRow(domain);
         screenCapture.Checked=!state.ScreenCapture;screenCapture.Visible=!state.ScreenCapture;Add(screenCapture);
+        save.Name="setup-primary";
         status.Text=state.Agent && state.WebView?"Save the configuration, then select Start in FreeMCP.":"A required component is missing. Close this window and retry FreeMCP Setup.";
         Add(status);
         var buttons=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};
@@ -127,6 +153,7 @@ internal sealed class SetupDialog : Form
         save.Click+=async (_,_)=>await SaveAsync();
         FormClosing+=(_,e)=>{if(saving)e.Cancel=true;};
         Controls.Add(layout);ApplyPalette(this);
+        Load+=(_,_)=>{var area=Screen.FromControl(this).WorkingArea;Size=new Size(Math.Min(Width,area.Width),Math.Min(Height,area.Height));};
         Shown+=(_,_)=>{if(openTokenPage && state.Agent && !state.Configured) OpenPage(TokenPage);};
     }
     internal static void SelfTest()
@@ -159,5 +186,26 @@ internal sealed class SetupDialog : Form
         }
         catch {status.Text="Could not save setup. Check your token, assigned ngrok domain and installed ngrok agent.";}
         finally {saving=false;if(!IsDisposed)save.Enabled=true;}
+    }
+}
+
+internal sealed class SetupCard : TableLayoutPanel
+{
+    internal SetupCard(){DoubleBuffered=true;}
+    internal void AddRow(Control control)
+    {
+        int row=RowCount++;
+        RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        Controls.Add(control,0,row);
+    }
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        if(SystemInformation.HighContrast || ClientRectangle.Width<1 || ClientRectangle.Height<1)
+        { base.OnPaintBackground(e);return; }
+        var tint=BackColor.GetBrightness()<.5f?Color.FromArgb(51,58,75):Color.FromArgb(255,255,255);
+        using var fill=new LinearGradientBrush(ClientRectangle,tint,BackColor,125f);
+        e.Graphics.FillRectangle(fill,ClientRectangle);
+        using var edge=new Pen(Color.FromArgb(120,BackColor.GetBrightness()<.5f?Color.LightSteelBlue:Color.White));
+        e.Graphics.DrawRectangle(edge,0,0,Width-1,Height-1);
     }
 }

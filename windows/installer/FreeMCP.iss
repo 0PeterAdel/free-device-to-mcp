@@ -30,7 +30,11 @@ OutputDir={#OutputDir}
 OutputBaseFilename=FreeMCP-Setup-{#Rid}
 Compression=lzma2
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dynamic
+WizardSmallImageFile={#StageDir}\FreeMCP-brand.png
+WizardSmallImageFileDynamicDark={#StageDir}\FreeMCP-brand.png
+WizardImageFile=
+WizardImageFileDynamicDark=
 AppMutex=Local\FreeMCP.Desktop
 CloseApplications=no
 RestartApplications=no
@@ -68,6 +72,116 @@ Root: HKCU; Subkey: "Software\FreeMCP\Installer"; ValueType: string; ValueName: 
 [Code]
 var
   PythonPath: String;
+
+procedure SetupStatus(const Text: String);
+begin
+  if not WizardSilent then
+  begin
+    WizardForm.PreparingLabel.Caption := Text;
+    WizardForm.PreparingLabel.Update;
+  end;
+end;
+
+procedure InitializeWizard();
+begin
+  WizardForm.Caption := 'FreeMCP | Setup';
+  WizardForm.PageNameLabel.Font.Style := [fsBold];
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = wpReady then
+  begin
+    WizardForm.PageNameLabel.Caption := 'Install FreeMCP';
+    WizardForm.PageDescriptionLabel.Caption := 'Your AI assistant. Your computer.';
+    WizardForm.ReadyLabel.Caption := 'Install or update FreeMCP in one step.' + #13#10#13#10 +
+      'Setup will prepare your device, replace old application files and keep your saved accounts.';
+    WizardForm.ReadyLabel.AutoSize := False;
+    WizardForm.ReadyLabel.WordWrap := True;
+    WizardForm.ReadyLabel.Height := ScaleY(92);
+  end
+  else if CurPageID = wpPreparing then
+  begin
+    WizardForm.PageNameLabel.Caption := 'Preparing your device';
+    WizardForm.PageDescriptionLabel.Caption := 'Step 1 of 3 | Check and prepare';
+  end
+  else if CurPageID = wpInstalling then
+  begin
+    WizardForm.PageNameLabel.Caption := 'Installing FreeMCP';
+    WizardForm.PageDescriptionLabel.Caption := 'Step 2 of 3 | Install or update';
+    WizardForm.FilenameLabel.Visible := False;
+  end
+  else if CurPageID = wpFinished then
+  begin
+    WizardForm.FinishedHeadingLabel.Caption := 'FreeMCP is installed';
+    WizardForm.FinishedLabel.Caption := 'Step 3 of 3 | Connect your AI' + #13#10#13#10 +
+      'Open FreeMCP to configure ngrok or reuse your saved account.';
+  end;
+end;
+
+{ Before WebView2 is available, use an accessible native dialog with the same
+  light/dark wizard style. Keep Windows security dialogs untouched. }
+function SetupPrompt(const Text: String; Kind: TMsgBoxType; Buttons: Integer): Integer;
+var
+  F: TSetupForm;
+  Heading, Body: TNewStaticText;
+  Accept, Cancel: TNewButton;
+begin
+  if WizardSilent or ((Buttons <> MB_YESNO) and (Buttons <> MB_RETRYCANCEL)) then
+  begin
+    Result := MsgBox(Text, Kind, Buttons);
+    exit;
+  end;
+  F := CreateCustomForm(ScaleX(440), ScaleY(280), True, True);
+  try
+    F.Caption := 'FreeMCP | Setup';
+    F.BorderStyle := bsDialog;
+    F.CenterOnShow := True;
+    Heading := TNewStaticText.Create(F);
+    Heading.Parent := F;
+    Heading.SetBounds(ScaleX(20), ScaleY(18), ScaleX(400), ScaleY(25));
+    Heading.Font.Size := 15;
+    Heading.Font.Style := [fsBold];
+    if Kind = mbError then Heading.Caption := 'Let us fix this'
+    else Heading.Caption := 'Prepare your device';
+    Body := TNewStaticText.Create(F);
+    Body.Parent := F;
+    Body.AutoSize := False;
+    Body.WordWrap := True;
+    Body.SetBounds(ScaleX(20), ScaleY(57), ScaleX(400), ScaleY(174));
+    Body.Caption := Text;
+    Accept := TNewButton.Create(F);
+    Accept.Parent := F;
+    Accept.SetBounds(ScaleX(204), ScaleY(239), ScaleX(102), ScaleY(30));
+    Cancel := TNewButton.Create(F);
+    Cancel.Parent := F;
+    Cancel.SetBounds(ScaleX(316), ScaleY(239), ScaleX(104), ScaleY(30));
+    if Buttons = MB_YESNO then
+    begin
+      Accept.Caption := 'Continue';
+      Accept.ModalResult := IDYES;
+      Cancel.Caption := 'Not now';
+      Cancel.ModalResult := IDNO;
+    end
+    else
+    begin
+      Accept.Caption := 'Retry';
+      Accept.ModalResult := IDRETRY;
+      Cancel.Caption := 'Cancel';
+      Cancel.ModalResult := IDCANCEL;
+    end;
+    Cancel.Cancel := True;
+    Cancel.Default := True;
+    F.ActiveControl := Cancel;
+    Result := F.ShowModal;
+    if (Result <> IDYES) and (Result <> IDRETRY) then
+    begin
+      if Buttons = MB_YESNO then Result := IDNO else Result := IDCANCEL;
+    end;
+  finally
+    F.Free;
+  end;
+end;
 
 function ProbePython(const Candidate, Prefix: String): Boolean;
 var
@@ -212,21 +326,21 @@ begin
   Result := FindWinget();
   while Result = '' do
   begin
-    if MsgBox('Microsoft App Installer is missing or needs an update.' + #13#10#13#10 +
+    if SetupPrompt('Microsoft App Installer is missing or needs an update.' + #13#10#13#10 +
       'Click Yes to open Microsoft Store. Select Install or Update, wait for it to finish, then return here. ' +
       'No terminal commands are required.' + #13#10#13#10 +
       'Open Microsoft App Installer now?', mbConfirmation, MB_YESNO) <> IDYES then exit;
     if not ShellExec('open', 'ms-windows-store://pdp/?ProductId=9NBLGGH4NNS1', '', '',
       SW_SHOWNORMAL, ewNoWait, ErrorCode) then
       ShellExec('open', 'https://aka.ms/getwinget', '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
-    if MsgBox('Install or update App Installer in the window that opened. Then click Retry.' + #13#10#13#10 +
+    if SetupPrompt('Install or update App Installer in the window that opened. Then click Retry.' + #13#10#13#10 +
       'If Microsoft Store is unavailable, click Cancel for the official Microsoft download option.',
       mbInformation, MB_RETRYCANCEL) = IDCANCEL then
     begin
-      if MsgBox('Open the official Microsoft App Installer download instead?' + #13#10 +
+      if SetupPrompt('Open the official Microsoft App Installer download instead?' + #13#10 +
         'After installing it, return here and click Retry.', mbConfirmation, MB_YESNO) <> IDYES then exit;
       ShellExec('open', 'https://aka.ms/getwinget', '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
-      if MsgBox('When App Installer is installed, click Retry. If Windows blocks installation, contact your device administrator.',
+      if SetupPrompt('When App Installer is installed, click Retry. If Windows blocks installation, contact your device administrator.',
         mbInformation, MB_RETRYCANCEL) = IDCANCEL then exit;
     end;
     Result := FindWinget();
@@ -254,6 +368,7 @@ begin
   repeat
     if DependencyPresent(PackageId) then begin Result := True; exit; end;
     ExitCode := -1;
+    SetupStatus('Installing ' + DisplayName + ' automatically...');
     Started := Exec(Winget, 'install --id ' + PackageId +
       ' --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity',
       ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ExitCode);
@@ -262,6 +377,7 @@ begin
     if (ExitCode = -1978335189) and (PackageId = 'Ngrok.Ngrok') and not RepairTried then
     begin
       RepairTried := True;
+      SetupStatus('Repairing ngrok automatically...');
       Log('Trying official WinGet repair for the existing ngrok package.');
       Exec(Winget, 'repair --id Ngrok.Ngrok --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity',
         ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ExitCode);
@@ -274,7 +390,7 @@ begin
       Detail := 'Windows Package Manager reports no applicable update. The installed component could not be run.';
       if (PackageId = 'Ngrok.Ngrok') and not StoreOpened then
       begin
-        if MsgBox(Detail + #13#10#13#10 +
+        if SetupPrompt(Detail + #13#10#13#10 +
           'Open the official ngrok download page for the Microsoft Store installation or repair option? ' +
           'After completing it, return to Setup. Existing ngrok settings are not removed.',
           mbConfirmation, MB_YESNO) = IDYES then
@@ -285,7 +401,7 @@ begin
       end;
       ExitCode := -1978335189;
     end;
-    if MsgBox(DisplayName + ' is not ready yet.' + #13#10 +
+    if SetupPrompt(DisplayName + ' is not ready yet.' + #13#10 +
       Detail + #13#10 +
       'If your organization blocks installation, ask your device administrator.' + #13#10 +
       'Setup will not install an incomplete application. Error code: ' + IntToStr(ExitCode),
@@ -299,6 +415,7 @@ var
   Winget, List: String;
 begin
   Result := '';
+  SetupStatus('Checking installed components and existing FreeMCP files...');
   NeedsPython := not FindPython();
   NeedsNgrok := not NgrokPresent();
   NeedsWebView := not WebViewPresent();
@@ -314,7 +431,7 @@ begin
   if NeedsPython then List := List + #13#10 + ' - Python (required runtime)';
   if NeedsNgrok then List := List + #13#10 + ' - ngrok (secure connection)';
   if NeedsWebView then List := List + #13#10 + ' - Microsoft WebView2 (desktop display)';
-  if MsgBox('FreeMCP needs these free components:' + List + #13#10#13#10 +
+  if SetupPrompt('FreeMCP needs these free components:' + List + #13#10#13#10 +
     'FreeMCP will install everything needed automatically. ' +
     'Choose Yes to accept the component publishers'' terms.' + #13#10#13#10 +
     'Continue?', mbConfirmation, MB_YESNO) <> IDYES then
