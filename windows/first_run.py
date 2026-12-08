@@ -142,8 +142,10 @@ def gui_status(*, config_api=start, run_probe=setup_wizard.probe, runtime=window
     binary = config_api.ngrok_binary()
     agent = bool(binary and run_probe([binary, "version"]))
     configured = bool(agent and run_probe([binary, "config", "check"]))
+    import importlib.util
     return {"origin": origin, "minutes": minutes, "agent": agent,
-            "configured": configured, "webview": bool(runtime())}
+            "configured": configured, "webview": bool(runtime()),
+            "screen_capture": importlib.util.find_spec("PIL") is not None}
 
 
 def gui_save(data, *, config_api=start, run=subprocess.run, run_probe=setup_wizard.probe):
@@ -159,15 +161,25 @@ def gui_save(data, *, config_api=start, run=subprocess.run, run_probe=setup_wiza
     raw = data.get("token", "")
     if not isinstance(raw, str):
         raise ValueError("Invalid Authtoken.")
-    if raw.strip():
-        token = token_value(raw)
+    # Validate token syntax before optional network/package changes.
+    token = token_value(raw) if raw.strip() else None
+    if token is None and data.get("keep") is not True:
+        raise ValueError("Enter your Authtoken or explicitly keep your existing ngrok configuration.")
+    if data.get("screen_capture") is True:
+        import importlib.util
+        if importlib.util.find_spec("PIL") is None:
+            args = [sys.executable, "-m", "pip", "--isolated", "install", "--only-binary=:all:", "--index-url", "https://pypi.org/simple", "Pillow"]
+            if sys.prefix == sys.base_prefix:
+                args.append("--user")
+            result = run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180, check=False)
+            if result.returncode != 0 or not run_probe([sys.executable, "-c", "import PIL"]):
+                raise ValueError("Optional screen capture setup failed. Retry or uncheck it.")
+    if token is not None:
         result = run([binary, "config", "add-authtoken", token],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, timeout=30, check=False)
         if result.returncode != 0:
             raise ValueError("Could not save the ngrok Authtoken.")
-    elif data.get("keep") is not True:
-        raise ValueError("Enter your Authtoken or explicitly keep your existing ngrok configuration.")
     if not run_probe([binary, "config", "check"]):
         raise ValueError("ngrok configuration could not be verified locally.")
     config_api.save_config(origin, minutes)

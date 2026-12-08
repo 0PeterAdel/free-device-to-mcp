@@ -223,6 +223,7 @@ internal sealed class DesktopWindow : Form
         start.Enabled = false;
         Shown += async (_, _) => { ClampToWorkArea(true); await InitializeBrowserAsync();
             if (ready) await ConfigureIfNeededAsync(configure, signIn);
+            if (!string.IsNullOrWhiteSpace(initialOrigin)) origin.Text=initialOrigin;
             if (ready && (signIn || !string.IsNullOrWhiteSpace(initialOrigin)) && !string.IsNullOrWhiteSpace(origin.Text)) await StartAsync();
             await RefreshStartupAsync(); await RefreshStorageAsync(); await CheckUpdatesAsync(); };
         DpiChanged += (_, _) => BeginInvoke(new Action(() => ClampToWorkArea(false)));

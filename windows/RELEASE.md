@@ -8,3 +8,13 @@
 6. Keep WebView2 Evergreen security updates enabled. Rebuild and publish new pins for .NET/WebView2 SDK security updates. Code signing, native installer, safe in-app update application and actual ARM64 lifecycle validation are separate release gates.
 
 Validate the new Start at sign-in switch, removal of its exact current-user Startup folder shortcut, real sign-in/reboot, account restoration and original Full Access deadline across source updates, and native Update & Restart for both running and offline bridges. Verify refusal for active jobs, foreign startup entry, dirty checkout, and rollback/restart failure. No first-time permission is silently granted.
+
+## Release gate after real-device report (2026-12-08)
+
+The public `v0.3.4-preview.1` is a historical unsigned preview, not a clean-install recommendation. The reported interactive Setup failure was `Unknown constant "userprofile"`, and the old desktop displayed a blank/native fallback when startup could not establish port availability. Hosted silent smoke did not exercise all interactive dependency probes.
+
+Before another public Windows release: build a new immutable version; test a fresh regular-user Windows 10/11 desktop without Python/ngrok and, where possible, without WebView2/WinGet; exercise the graphical ngrok token and domain flow, real dependency installation, Start/Stop/Restart, offline and connected shared dashboard, upgrade/uninstall, and provider connection. Use a dedicated consenting test account; never put credentials in issues, logs, screenshots or CI. Verify ARM64 on ARM64 hardware. Record results rather than interpreting skipped hosted tests as passes.
+
+### Code signing
+
+No signing certificate is configured yet. Use a publicly trusted Authenticode signing identity (and timestamp) for the desktop EXE, Setup and uninstaller. Verify signatures before release, then generate checksums from final signed bytes. Self-signed certificates and disabling Windows security are not substitutes. SignPath Foundation may support eligible open-source projects; acceptance and owner verification are not guaranteed. Review https://signpath.org/terms and https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation. Even a valid signature may initially show a reputation warning. Do not claim that SmartScreen has been solved until verified.

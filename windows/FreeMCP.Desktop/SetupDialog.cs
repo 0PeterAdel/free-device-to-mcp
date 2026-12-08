@@ -30,7 +30,7 @@ internal static class LocalPorts
     }
 }
 
-internal sealed record SetupState(string Origin, int? Minutes, bool Agent, bool Configured, bool WebView)
+internal sealed record SetupState(string Origin, int? Minutes, bool Agent, bool Configured, bool WebView, bool ScreenCapture)
 {
     internal bool Ready => Origin.Length > 0 && Agent && Configured && WebView;
 }
@@ -43,6 +43,7 @@ internal sealed class SetupDialog : Form
     private readonly TextBox domain = new() { Dock=DockStyle.Fill };
     private readonly CheckBox keep = new() { Text="Keep my existing ngrok configuration", AutoSize=true };
     private readonly Button save = new() { Text="Save & continue", AutoSize=true };
+    private readonly CheckBox screenCapture = new() { Text="Install optional screen capture support (Pillow)", AutoSize=true };
     private readonly Label status = new() { AutoSize=true, MaximumSize=new Size(470,0) };
     private readonly string python, root;
     private readonly SetupState state;
@@ -51,7 +52,9 @@ internal sealed class SetupDialog : Form
     internal static async Task<string> HelperAsync(string python, string root, string action, string? payload=null)
     {
         var info=new ProcessStartInfo(python) { WorkingDirectory=root, UseShellExecute=false,
-            CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true, RedirectStandardInput=true };
+            CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true, RedirectStandardInput=true,
+            StandardOutputEncoding=System.Text.Encoding.UTF8, StandardErrorEncoding=System.Text.Encoding.UTF8 };
+        info.ArgumentList.Add("-X"); info.ArgumentList.Add("utf8");
         info.ArgumentList.Add(Path.Combine(root,"windows","first_run.py"));
         info.ArgumentList.Add(action);
         using var proc=Process.Start(info) ?? throw new InvalidOperationException();
@@ -70,7 +73,7 @@ internal sealed class SetupDialog : Form
         var v=doc.RootElement;
         return new(v.GetProperty("origin").GetString()??"",
             v.GetProperty("minutes").ValueKind==JsonValueKind.Null?null:v.GetProperty("minutes").GetInt32(),
-            v.GetProperty("agent").GetBoolean(),v.GetProperty("configured").GetBoolean(),v.GetProperty("webview").GetBoolean());
+            v.GetProperty("agent").GetBoolean(),v.GetProperty("configured").GetBoolean(),v.GetProperty("webview").GetBoolean(),v.GetProperty("screen_capture").GetBoolean());
     }
     private static void OpenPage(string url)
     {
@@ -89,11 +92,10 @@ internal sealed class SetupDialog : Form
         Color ink=dark?Color.FromArgb(242,243,248):Color.FromArgb(32,51,78);
         void Paint(Control c)
         {
+            if(c is Microsoft.Web.WebView2.WinForms.WebView2) return;
             c.BackColor=c is Button or TextBox or ComboBox?surface:canvas;
             c.ForeColor=ink;
             if(c is Button b){b.FlatStyle=FlatStyle.Flat;b.UseVisualStyleBackColor=false;b.FlatAppearance.BorderColor=dark?Color.FromArgb(85,89,101):Color.FromArgb(187,203,220);}
-            // Do not touch the WebView's own rendering or its descendants.
-            if(c is Microsoft.Web.WebView2.WinForms.WebView2) return;
             foreach(Control child in c.Controls) Paint(child);
         }
         foreach(var c in items) Paint(c);
@@ -115,6 +117,7 @@ internal sealed class SetupDialog : Form
         Add(new Label{Text="2. Copy your assigned ngrok domain (not /mcp).",AutoSize=true});
         var domainPage=new Button{Text="Open ngrok domains",AutoSize=true};domainPage.Click+=(_,_)=>OpenPage(DomainPage);Add(domainPage);
         domain.Text=state.Origin;Add(domain);
+        screenCapture.Checked=!state.ScreenCapture;screenCapture.Visible=!state.ScreenCapture;Add(screenCapture);
         status.Text=state.Agent && state.WebView?"Save the configuration, then select Start in FreeMCP.":"A required component is missing. Close this window and retry FreeMCP Setup.";
         Add(status);
         var buttons=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};
@@ -124,6 +127,7 @@ internal sealed class SetupDialog : Form
         save.Click+=async (_,_)=>await SaveAsync();
         FormClosing+=(_,e)=>{if(saving)e.Cancel=true;};
         Controls.Add(layout);ApplyPalette(this);
+        Shown+=(_,_)=>{if(state.Agent && !state.Configured) OpenPage(TokenPage);};
     }
     private async Task SaveAsync()
     {
@@ -131,7 +135,7 @@ internal sealed class SetupDialog : Form
         saving=true;save.Enabled=false;status.Text="Saving and verifying local ngrok configuration…";
         try
         {
-            var payload=JsonSerializer.Serialize(new {origin=domain.Text,minutes=state.Minutes,token=token.Text,keep=keep.Checked});
+            var payload=JsonSerializer.Serialize(new {origin=domain.Text,minutes=state.Minutes,token=token.Text,keep=keep.Checked,screen_capture=screenCapture.Checked && !state.ScreenCapture});
             await HelperAsync(python,root,"--gui-save",payload);
             token.Clear();
             saving=false;DialogResult=DialogResult.OK;Close();

@@ -78,6 +78,14 @@ class FirstRunTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             first_run.gui_save({**data, "token": ""}, config_api=api, run=run, run_probe=lambda _: True)
 
+    def test_installer_probes_all_dependencies_even_when_silent(self):
+        source = (Path(__file__).resolve().parents[1] / "windows/installer/FreeMCP.iss").read_text(encoding="utf-8")
+        self.assertNotIn("{userprofile}", source)
+        self.assertIn("GetEnv(\'USERPROFILE\')", source)
+        block = source.split("function PrepareDependencies(): String;", 1)[1]
+        self.assertLess(block.index("NeedsNgrok := not NgrokPresent()"), block.index("if WizardSilent then"))
+        self.assertIn("--configure", source)
+
     def test_winget_ngrok_is_found_without_path_refresh(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
