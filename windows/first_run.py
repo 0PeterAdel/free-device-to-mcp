@@ -130,7 +130,75 @@ def main():
         return 1
 
 
+def gui_status(*, config_api=start, run_probe=setup_wizard.probe, runtime=windows_desktop.runtime_present):
+    """Return only public configuration and prerequisite state, never credentials."""
+    try:
+        cfg = config_api.load_config()
+        origin = config_api.ngrok_origin(cfg.get("origin"))
+        minutes = cfg.get("minutes", 60)
+        config_api.duration_arguments(minutes)
+    except (OSError, ValueError, TypeError):
+        origin, minutes = "", 60
+    binary = config_api.ngrok_binary()
+    agent = bool(binary and run_probe([binary, "version"]))
+    configured = bool(agent and run_probe([binary, "config", "check"]))
+    return {"origin": origin, "minutes": minutes, "agent": agent,
+            "configured": configured, "webview": bool(runtime())}
+
+
+def gui_save(data, *, config_api=start, run=subprocess.run, run_probe=setup_wizard.probe):
+    """Fixed local action. Read token via stdin; never return/log it."""
+    if not isinstance(data, dict):
+        raise ValueError("Invalid configuration.")
+    origin = config_api.ngrok_origin(data.get("origin"))
+    minutes = data.get("minutes", 60)
+    config_api.duration_arguments(minutes)
+    binary = config_api.ngrok_binary()
+    if not binary or not run_probe([binary, "version"]):
+        raise ValueError("ngrok is missing or cannot run. Retry FreeMCP Setup.")
+    raw = data.get("token", "")
+    if not isinstance(raw, str):
+        raise ValueError("Invalid Authtoken.")
+    if raw.strip():
+        token = token_value(raw)
+        result = run([binary, "config", "add-authtoken", token],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, timeout=30, check=False)
+        if result.returncode != 0:
+            raise ValueError("Could not save the ngrok Authtoken.")
+    elif data.get("keep") is not True:
+        raise ValueError("Enter your Authtoken or explicitly keep your existing ngrok configuration.")
+    if not run_probe([binary, "config", "check"]):
+        raise ValueError("ngrok configuration could not be verified locally.")
+    config_api.save_config(origin, minutes)
+    return {"ok": True}
+
+
+def gui_command(action):
+    import json
+    try:
+        if sys.platform != "win32" or setup_wizard.regular_user("Windows") is not True:
+            raise ValueError("Run FreeMCP as a regular Windows user.")
+        if action == "--gui-status":
+            result = gui_status()
+        elif action == "--gui-save":
+            result = gui_save(json.loads(sys.stdin.read(8192)))
+        else:
+            from desktop_app import offline_html
+            print(offline_html())
+            return 0
+        print(json.dumps(result))
+        return 0
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        # Do not print exception details: a subprocess exception can contain a token.
+        print(json.dumps({"ok": False, "error": "Configuration could not be saved or verified. Check the token, assigned domain and ngrok installation."}))
+        return 1
+
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 2 and sys.argv[1] in ("--gui-status", "--gui-save", "--offline-html"):
+        raise SystemExit(gui_command(sys.argv[1]))
     result = main()
     if sys.stdin.isatty():
         try:

@@ -25,8 +25,10 @@ try {
     if ($p.ExitCode -eq 0 -or (Get-Content -LiteralPath $foreignMarker -Raw).Trim() -ne 'unmanaged' -or (Test-Path -LiteralPath (Join-Path $foreign 'FreeMCP.Desktop.exe'))) { throw 'Unmanaged directory protection failed.' }
     Remove-Item -LiteralPath $foreignMarker -Force
     Remove-Item -LiteralPath $foreign
-    $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$root`"" -Wait -PassThru
+    $log = Join-Path $env:RUNNER_TEMP ("freemcp-install-" + [Guid]::NewGuid().ToString("N") + ".log")
+    $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$root`" /LOG=`"$log`"" -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Installer exited $($p.ExitCode)" }
+    if (-not (Select-String -LiteralPath $log -SimpleMatch "FreeMCP dependency probes completed" -Quiet)) { throw "Dependency probes were skipped" }
     foreach ($file in @('FreeMCP.Desktop.exe','start.py','setup_wizard.py','windows/first_run.py','windows_lifecycle.py','prototype/free_device_to_mcp.py','package-managed.txt','unins000.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) { throw "Missing installed file: $file" }
     }
@@ -39,13 +41,14 @@ try {
     if ($desktop.TargetPath -ne (Join-Path $root 'FreeMCP.Desktop.exe') -or
         $desktop.WorkingDirectory -ne $root -or
         $desktop.Arguments -notlike "*$root*") { throw 'Incorrect desktop shortcut.' }
-    if ($wizard.Arguments -notlike "*first_run.py*" -or $wizard.WorkingDirectory -ne $root) { throw 'Incorrect wizard shortcut.' }
-    if (-not (Test-Path -LiteralPath $wizard.TargetPath -PathType Leaf)) { throw 'Wizard Python not found.' }
+    if ($wizard.TargetPath -ne (Join-Path $root 'FreeMCP.Desktop.exe') -or $wizard.Arguments -notlike '*--configure*' -or $wizard.WorkingDirectory -ne $root) { throw 'Incorrect graphical wizard shortcut.' }
+    $python = (Get-ItemProperty -LiteralPath 'HKCU:\Software\FreeMCP\Installer' -Name PythonPath).PythonPath
+    if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Wizard Python not found.' }
     $p = Start-Process -FilePath (Join-Path $root 'FreeMCP.Desktop.exe') -ArgumentList '--self-test' -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw 'Installed executable self-test failed.' }
     # Read-only check may legitimately report blocked ngrok/regular-user
     # prerequisites on the hosted runner. Assert valid JSON, not readiness.
-    $assessmentJson = & $wizard.TargetPath -B (Join-Path $root 'setup_wizard.py') --json
+    $assessmentJson = & $python -B (Join-Path $root 'setup_wizard.py') --json
     $assessmentCode = $LASTEXITCODE
     if ($assessmentCode -notin @(0,1)) { throw "Unexpected wizard exit $assessmentCode" }
     $assessment = $assessmentJson | ConvertFrom-Json
@@ -53,7 +56,7 @@ try {
     $uninstaller = Join-Path $root 'unins000.exe'
     # A foreign same-named startup link must not be removed or allow teardown.
     $foreignLink = $shell.CreateShortcut($startup)
-    $foreignLink.TargetPath = $wizard.TargetPath
+    $foreignLink.TargetPath = $python
     $foreignLink.Arguments = '--version'
     $foreignLink.WorkingDirectory = $root
     $foreignLink.Save()
@@ -66,7 +69,7 @@ try {
     # Simulate an exact owner-enabled startup registration without starting it.
     $owned = $shell.CreateShortcut($startup)
     $owned.TargetPath = Join-Path $root 'FreeMCP.Desktop.exe'
-    $owned.Arguments = '"' + $wizard.TargetPath + '" "' + $root + '" --sign-in'
+    $owned.Arguments = '"' + $python + '" "' + $root + '" --sign-in'
     $owned.WorkingDirectory = $root
     $owned.Save()
     $p = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru

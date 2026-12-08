@@ -59,6 +59,25 @@ class FirstRunTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 first_run.token_value(text)
 
+    def test_graphical_save_validates_before_writing_and_does_not_return_token(self):
+        api = Mock()
+        api.ngrok_binary.return_value = "ngrok.exe"
+        api.ngrok_origin.side_effect = start.ngrok_origin
+        api.duration_arguments.side_effect = start.duration_arguments
+        run = Mock()
+        run.return_value.returncode = 0
+        data = {"origin": "fixture.ngrok-free.dev", "minutes": 60, "token": "fixture_token"}
+        self.assertEqual(first_run.gui_save(data, config_api=api, run=run, run_probe=lambda _: True), {"ok": True})
+        api.save_config.assert_called_once_with("https://fixture.ngrok-free.dev", 60)
+        run.assert_called_once()
+        self.assertNotIn("fixture_token", repr(first_run.gui_save({**data, "token": "", "keep": True}, config_api=api, run=run, run_probe=lambda _: True)))
+        run.reset_mock()
+        with self.assertRaises(ValueError):
+            first_run.gui_save({**data, "origin": "https://invalid.example"}, config_api=api, run=run, run_probe=lambda _: True)
+        run.assert_not_called()
+        with self.assertRaises(ValueError):
+            first_run.gui_save({**data, "token": ""}, config_api=api, run=run, run_probe=lambda _: True)
+
     def test_winget_ngrok_is_found_without_path_refresh(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
