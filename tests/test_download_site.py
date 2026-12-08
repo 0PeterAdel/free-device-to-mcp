@@ -1,6 +1,7 @@
 """Keep the public Pages download in sync with the real installer."""
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +22,7 @@ class DownloadPage(HTMLParser):
         for key in ("src", "href"):
             url = attrs.get(key, "")
             if url and not url.startswith(("https://", "#")):
-                self.local.append(url)
+                self.local.append(urlsplit(url).path)
 
 
 class DownloadSiteTests(unittest.TestCase):
