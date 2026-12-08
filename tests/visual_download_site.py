@@ -29,7 +29,7 @@ def main():
         expect(trigger).to_be_visible()
         expect(page.locator("#windows-arch")).to_be_hidden()
         expect(download).to_have_attribute("href", BASE + "FreeMCP-Setup-win-x64.exe")
-        assert box(page, ".hero .preview")["x"] < box(page, ".hero .intro")["x"]
+        assert box(page, ".hero .intro")["x"] + box(page, ".hero .intro")["width"] <= box(page, ".hero .preview")["x"]
         actions = page.locator(".platform-action").all()
         positions = [item.bounding_box() for item in actions]
         assert len(positions) == 3 and all(positions)
@@ -59,13 +59,14 @@ def main():
         video = page.locator("#install-video")
         expect(video).to_have_attribute("controls", "")
         expect(video.locator("source")).to_have_attribute("src", "images/freemcp-installation.mp4")
-        assert box(page, ".install-demo")["x"] < box(page, ".install-walkthrough .steps")["x"]
+        assert box(page, ".install-walkthrough .steps")["x"] + box(page, ".install-walkthrough .steps")["width"] <= box(page, ".install-demo")["x"]
         assert box(page, ".install-demo")["y"] > box(page, ".command-box")["y"]
         page.locator("#connect").scroll_into_view_if_needed()
         page.screenshot(path=OUT / "site-installation-walkthrough.png")
 
         page.set_viewport_size({"width": 390, "height": 844})
-        assert box(page, ".install-demo")["y"] < box(page, ".install-walkthrough .steps")["y"]
+        assert box(page, ".install-walkthrough .steps")["y"] < box(page, ".install-demo")["y"]
+        assert box(page, ".hero .intro")["y"] < box(page, ".hero .preview")["y"]
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         page.locator("#connect").scroll_into_view_if_needed()
         page.screenshot(path=OUT / "site-installation-mobile.png")

@@ -3,10 +3,10 @@
 .promo-media{position:relative;background:#0b1115}.promo-media .promo-fallback img{display:block;width:100%;height:auto}.promo-media video{display:none;width:100%;height:auto;pointer-events:none;object-fit:contain}.promo-media.playing video{display:block}.promo-media.playing .promo-fallback{display:none}.promo-media video::-webkit-media-controls{display:none!important}.windows label{display:block;font-size:13px;color:var(--muted);margin-bottom:5px}.windows select{font:inherit;color:var(--text);background:#0b1115;border:1px solid var(--line);border-radius:8px;width:100%;padding:9px;margin-bottom:12px}.windows details summary{font-size:13px;color:var(--accent);cursor:pointer}.windows details p{margin-top:10px}@media(prefers-reduced-motion:reduce){.promo-media video{display:none!important}.promo-media .promo-fallback{display:block!important}}
 
 
-/* Large demo on the left, readable introduction on the right. */
+/* Readable introduction on the left, large demo on the right. */
 main.wrap{max-width:1600px;padding-inline:clamp(20px,3.5vw,48px)}
 main.wrap>.section{max-width:1240px;margin-inline:auto}
-.hero{grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);align-items:center;gap:clamp(24px,3.5vw,56px);padding-block:clamp(36px,5vw,76px)}
+.hero{direction:ltr;grid-template-columns:minmax(0,1fr) minmax(0,1.65fr);align-items:center;gap:clamp(24px,3.5vw,56px);padding-block:clamp(36px,5vw,76px)}
 .hero .preview{width:100%;max-width:none;min-width:0;margin:0}
 .hero .intro{min-width:0;text-align:left}
 .hero h1{font-size:clamp(32px,3.6vw,60px);line-height:1.08}
@@ -44,7 +44,7 @@ main.wrap>.section{max-width:1240px;margin-inline:auto}
 .arch-tick{visibility:hidden;color:var(--accent)}
 .arch-options [aria-selected=true] .arch-tick{visibility:visible}
 /* Keep the existing hero orientation and the aligned download-card tracks. */
-.install-walkthrough{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);align-items:center;gap:24px;margin-top:24px}
+.install-walkthrough{direction:ltr;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);align-items:center;gap:24px;margin-top:24px}
 .install-demo{margin:0;min-width:0;border:1px solid var(--line);border-radius:16px;background:var(--surface);overflow:hidden}
 .install-demo video{display:block;width:100%;height:auto;background:#0b1115}
 .install-walkthrough .steps{grid-template-columns:minmax(0,1fr);gap:12px;margin:0}
