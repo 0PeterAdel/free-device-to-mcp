@@ -11,8 +11,11 @@ class DownloadPage(HTMLParser):
         super().__init__()
         self.downloads = []
         self.local = []
+        self.videos = []
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == "video":
+            self.videos.append(attrs)
         if tag == "a" and "download" in attrs:
             self.downloads.append((attrs.get("href"), attrs["download"]))
         for key in ("src", "href"):
@@ -32,6 +35,21 @@ class DownloadSiteTests(unittest.TestCase):
         self.assertIn(("downloads/install-linux.sh", "install-linux.sh"), page.downloads)
         for target in page.local:
             self.assertTrue((ROOT / "docs" / target).exists(), target)
+
+    def test_promo_and_windows_download_contract(self):
+        page = DownloadPage()
+        html = (ROOT / "docs/index.html").read_text(encoding="utf-8")
+        page.feed(html)
+        self.assertEqual(len(page.videos), 1)
+        for attr in ("autoplay", "muted", "loop", "playsinline"):
+            self.assertIn(attr, page.videos[0])
+        self.assertNotIn("controls", page.videos[0])
+        self.assertIn("images/freemcp-promo-hq.webp", html)
+        self.assertIn('id="windows-direct" hidden', html)
+        self.assertNotIn("/actions/workflows/windows-packages.yml", html)
+        js = (ROOT / "docs/site.js").read_text(encoding="utf-8")
+        self.assertIn("releases/tags/v0.3.4-preview.1", js)
+        self.assertIn("rids.every", js)
 
     def test_command_matches_docs(self):
         import html
