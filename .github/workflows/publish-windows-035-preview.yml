@@ -1,0 +1,88 @@
+name: Publish reviewed Windows 0.3.5 test preview
+on:
+  push:
+    branches: [release/windows-0.3.5-preview.1]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: freemcp-release-v0-3-5-preview-1
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: ae0726b0b6387bba7aedce5dda404a8fe9a67221
+      RUN_ID: '48182921134'
+      TAG: v0.3.5-preview.1
+    steps:
+      - name: Verify reviewed source and successful main build
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = 0PeterAdel/free-device-to-mcp
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" > run.json
+          python3 - <<'PY'
+          import json, os
+          r=json.load(open("run.json"))
+          assert r["head_sha"]==os.environ["TARGET"]
+          assert r["head_branch"]=="main" and r["event"]=="push"
+          assert r["conclusion"]=="success"
+          PY
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing replacement." >&2
+            exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48182921134'
+          pattern: windows-installer-*
+          merge-multiple: true
+          path: installers
+      - name: Verify exact bytes against build logs and manifests
+        run: |
+          python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          expected = {
+            "win-x64": (35820040, "6206348a9eee25f65a9921609e19fb36417c7716e17b864c356c99a0a719eeec"),
+            "win-x86": (32890462, "1beb425cc6b1ec81e1b2c4a609a41f5ab25afd045824ff345ce793840517ccd9"),
+            "win-arm64": (32722822, "ffffd420b0a6040200968b6bd899b40f312a6ea3dcedc3cdfadeef7354480769"),
+          }
+          root = Path("installers")
+          assert {p.name for p in root.iterdir()} == {f"FreeMCP-Setup-{rid}.{ext}" for rid in expected for ext in ("exe","json")}
+          for rid,(size,digest) in expected.items():
+              exe=root/f"FreeMCP-Setup-{rid}.exe"
+              manifest=json.loads(exe.with_suffix(".json").read_text(encoding="utf-8-sig"))
+              assert manifest["rid"]==rid and manifest["version"]=="0.3.5"
+              assert manifest["size"]==size and manifest["sha256"]==digest
+              assert exe.stat().st_size==size
+              with exe.open("rb") as f:
+                  assert f.read(2)==b"MZ"
+                  f.seek(0)
+                  assert hashlib.file_digest(f,"sha256").hexdigest()==digest
+              print("VERIFIED",rid,size,digest)
+          PY
+      - name: Publish immutable versioned test preview
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          ## Windows 0.3.5 test preview
+          Replaces the recommended download of the defective 0.3.4 preview, not a stable release.
+          - Fixed invalid Inno Setup userprofile constant and dependency detection.
+          - Added graphical ngrok token/domain setup and shared offline desktop document.
+          - Improved loopback port diagnostics and installer validation.
+          - x64 and x86: hosted install/uninstall, ngrok installation, graphical setup and offline document checks passed. Python/WebView2 were preinstalled on those runners.
+          - ARM64: build and checksum verification only.
+          
+          **Unsigned experimental installer.** SmartScreen may warn; do not disable or bypass Windows security. Clean Windows 10/11 dependency installation, live ngrok/provider setup, full visual parity and trusted signing remain unverified. Use a disposable test environment for evaluation.
+          
+          Source: ae0726b0b6387bba7aedce5dda404a8fe9a67221
+          Build: https://github.com/0PeterAdel/free-device-to-mcp/actions/runs/48182921134
+          EOF
+          gh release create "$TAG" installers/FreeMCP-Setup-*.exe installers/FreeMCP-Setup-*.json --target "$TARGET" --title "FreeMCP 0.3.5 — Windows test preview" --draft --prerelease --notes-file notes.md
+          gh release edit "$TAG" --draft=false
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets
