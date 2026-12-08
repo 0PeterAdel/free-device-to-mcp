@@ -57,7 +57,12 @@ def main():
         expect(options).to_be_hidden()
 
         video = page.locator("#install-video")
-        expect(video).to_have_attribute("controls", "")
+        expect(video).not_to_have_attribute("controls", "")
+        assert video.evaluate("el => el.muted && el.loop && !el.controls && el.paused")
+        page.emulate_media(reduced_motion="no-preference")
+        expect(video).to_have_attribute("autoplay", "")
+        assert video.evaluate("el => el.muted && el.loop && !el.controls")
+        page.emulate_media(reduced_motion="reduce")
         expect(video.locator("source")).to_have_attribute("src", "images/freemcp-installation.mp4")
         assert box(page, ".install-walkthrough .steps")["x"] + box(page, ".install-walkthrough .steps")["width"] <= box(page, ".install-demo")["x"]
         assert box(page, ".install-demo")["y"] > box(page, ".command-box")["y"]

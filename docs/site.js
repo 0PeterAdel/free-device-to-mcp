@@ -27,6 +27,19 @@ promo.addEventListener('error', () => promo.parentElement.classList.remove('play
 reducedMotion.addEventListener('change', updatePromo);
 updatePromo();
 
+// Match the hero's silent looping playback, while respecting reduced motion.
+// The separate Open video link remains available for manual playback with controls.
+const installVideo = document.getElementById('install-video');
+function updateInstallVideo() {
+  installVideo.muted = true;
+  installVideo.autoplay = !reducedMotion.matches;
+  if (reducedMotion.matches) { installVideo.pause(); return; }
+  const attempt = installVideo.play();
+  if (attempt) attempt.catch(() => {});
+}
+reducedMotion.addEventListener('change', updateInstallVideo);
+updateInstallVideo();
+
 // Published, versioned release assets. The x64 link also works without JavaScript.
 const windowsArch = document.getElementById('windows-arch');
 const windowsDownload = document.getElementById('windows-download');
