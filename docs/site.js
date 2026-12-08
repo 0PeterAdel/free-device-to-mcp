@@ -27,26 +27,14 @@ promo.addEventListener('error', () => promo.parentElement.classList.remove('play
 reducedMotion.addEventListener('change', updatePromo);
 updatePromo();
 
-const windowsStatus = document.getElementById('windows-status');
-const windowsDirect = document.getElementById('windows-direct');
+// Published, versioned release assets. The x64 link also works without JavaScript.
 const windowsArch = document.getElementById('windows-arch');
 const windowsDownload = document.getElementById('windows-download');
-const windowsRelease = document.getElementById('windows-release');
 const releaseBase = 'https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.4-preview.1/';
 const rids = ['win-x64','win-x86','win-arm64'];
-async function loadWindowsRelease() {
-  try {
-    const response = await fetch('https://api.github.com/repos/0PeterAdel/free-device-to-mcp/releases/tags/v0.3.4-preview.1', {headers:{Accept:'application/vnd.github+json'}});
-    if (!response.ok) throw new Error('Release unavailable');
-    const release = await response.json();
-    if (release.draft || release.tag_name !== 'v0.3.4-preview.1' || !rids.every(rid => release.assets.some(a => a.name === 'FreeMCP-Setup-'+rid+'.exe' && a.state === 'uploaded' && a.browser_download_url === releaseBase+a.name && a.size > 0))) throw new Error('Incomplete release');
-    function selectDownload() { windowsDownload.href = releaseBase+'FreeMCP-Setup-'+windowsArch.value+'.exe'; }
-    windowsArch.addEventListener('change', selectDownload);
-    selectDownload(); windowsDirect.hidden = false;
-    windowsRelease.href = 'https://github.com/0PeterAdel/free-device-to-mcp/releases/tag/v0.3.4-preview.1';
-    windowsStatus.textContent = 'No GitHub account required. Download the public preview installer for your computer.';
-  } catch {
-    windowsStatus.textContent = 'Direct installer availability could not be confirmed. Open Windows downloads below for the current release status, or use the setup guide for help.';
-  }
+function selectWindowsDownload() {
+  const rid = rids.includes(windowsArch.value) ? windowsArch.value : 'win-x64';
+  windowsDownload.href = releaseBase+'FreeMCP-Setup-'+rid+'.exe';
 }
-loadWindowsRelease();
+windowsArch.addEventListener('change', selectWindowsDownload);
+selectWindowsDownload();
