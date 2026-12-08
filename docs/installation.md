@@ -1,12 +1,12 @@
 # Installation and platform status
 
-Experimental development, not a released installer. Linux setup targets systemd-based Arch/Omarchy and Debian/Ubuntu. Native Windows installer is an experimental CI artifact; macOS native installer remains pending. Use a dedicated non-administrative test account.
+Experimental development, not a released installer. Linux setup targets systemd-based Arch/Omarchy and Debian/Ubuntu. Native Windows installer is an unsigned public test preview; macOS native installer remains pending. Use a dedicated non-administrative test account.
 
 ## Unified setup preflight (experimental)
 
 From the cloned repository, run `python3 setup_wizard.py --check` (Linux/macOS) or `py -3 setup_wizard.py --check` (Windows). Add `--json` for a machine-readable assessment. These commands do not install packages, change settings, launch a tunnel, or request credentials. Run from a regular-user desktop session: the Linux check needs an accessible systemd user manager.
 
-Run `python3 setup_wizard.py` (Linux/macOS) or `py -3 setup_wizard.py` (Windows) for the guided three-step setup: check the device, configure FreeMCP, and finish. Linux delegates to the existing consent-gated desktop setup. Windows and macOS require an installed ngrok agent; the wizard checks its configuration syntax with `ngrok config check` (not account or tunnel verification), accepts the assigned public domain and session duration, preserves existing values when requested, and saves settings only after confirmation. Windows additionally runs its existing prerequisite script. For portable setup use the official local ngrok instructions. The installed Windows Configure FreeMCP first-run wizard additionally supports hidden local token entry; never share a token in a chat or issue. Setup does not start a bridge or authorize a provider. macOS and Windows native installation remain separate release gates.
+Run `python3 setup_wizard.py` (Linux/macOS) or `py -3 setup_wizard.py` (Windows) for the guided three-step setup: check the device, configure FreeMCP, and finish. Linux delegates to the existing consent-gated desktop setup. Windows and macOS require an installed ngrok agent; the wizard checks its configuration syntax with `ngrok config check` (not account or tunnel verification), accepts the assigned public domain and session duration, preserves existing values when requested, and saves settings only after confirmation. Windows additionally runs its existing prerequisite script. For portable setup use the official local ngrok instructions. The installed Windows Configure FreeMCP first-run wizard provides graphical, masked local token entry and an assigned domain field; never share a token in a chat or issue. Setup does not start a bridge or authorize a provider. macOS and Windows native installation remain separate release gates.
 
 ## Linux setup
 
@@ -111,9 +111,9 @@ The launcher saves the origin and duration in `%APPDATA%\free-device-to-mcp\laun
 
 Windows private persistence now uses built-in Windows APIs through Python ctypes, with no pywin32 requirement. Current-user DPAPI, private NTFS ACLs and the existing `%LOCALAPPDATA%/FreeMCP-private-v1` layout are preserved. If native storage is unavailable, no plaintext fallback is used. Do not run as administrator. Real-device validation remains in #59.
 
-#### Native Windows installer preview (CI artifact, not a published release)
+#### Native Windows installer preview
 
-For normal users, open the [FreeMCP website](https://0peteradel.github.io/free-device-to-mcp/#windows), choose your computer type and download the public preview EXE when available. No GitHub sign-in or ZIP extraction is needed for the published preview. Builds for x64, x86 and ARM64 use the self-contained native desktop executable and an explicit runtime payload. Developers may install from a verified `FreeMCP-Setup-<rid>.exe` artifact produced by the official repository's Windows package workflow; compare the file size and SHA-256 against its accompanying JSON. These are unsigned development artifacts, not official stable release downloads. Do not bypass Windows security warnings.
+For normal users, open the [FreeMCP website](https://0peteradel.github.io/free-device-to-mcp/#windows), choose your computer type and download the [0.3.5 test preview EXE](https://github.com/0PeterAdel/free-device-to-mcp/releases/tag/v0.3.5-preview.1). The older 0.3.4 preview has known setup defects; use 0.3.5 for testing instead. The new preview remains unsigned, and clean Windows installation and live account setup are not yet fully validated. No GitHub sign-in or ZIP extraction is needed for the published preview. Builds for x64, x86 and ARM64 use the self-contained native desktop executable and an explicit runtime payload. Developers may install from a verified `FreeMCP-Setup-<rid>.exe` artifact produced by the official repository's Windows package workflow; compare the file size and SHA-256 against its accompanying JSON. These are unsigned development artifacts, not official stable release downloads. Do not bypass Windows security warnings.
 
 ##### Install and connect (no manual commands)
 
