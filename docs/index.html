@@ -6,8 +6,8 @@
 <meta name="description" content="Download FreeMCP and connect your AI assistant to your computer. Guided Linux and Windows installation.">
 <meta name="color-scheme" content="dark">
 <title>FreeMCP — Download &amp; install</title>
-<link rel="stylesheet" href="site.css?v=balanced-hero-3">
-<script src="site.js?v=release-2" defer></script>
+<link rel="stylesheet" href="site.css?v=walkthrough-4">
+<script src="site.js?v=picker-4" defer></script>
 </head>
 <body>
 <a class="skip" href="#download">Skip to downloads</a>
@@ -27,7 +27,16 @@
 </article>
 <article class="platform windows" id="windows">
   <div class="platform-intro"><div class="platform-head"><span class="os-icon" aria-hidden="true">▦</span><span class="tag">Public preview</span></div><h3>Windows</h3><p>Download FreeMCP, open Setup and follow the guided steps. Setup offers to install missing components for you.</p></div>
-  <div class="platform-choice"><label class="choice-label" for="windows-arch">Your computer type</label><select id="windows-arch"><option value="win-x64">64-bit PC (most computers)</option><option value="win-arm64">ARM-based PC (ARM64)</option><option value="win-x86">32-bit PC (x86)</option></select></div>
+  <div class="platform-choice"><span id="windows-arch-label" class="choice-label">Your computer type</span>
+    <select id="windows-arch" aria-labelledby="windows-arch-label"><option value="win-x64">64-bit PC (most computers)</option><option value="win-arm64">ARM-based PC (ARM64)</option><option value="win-x86">32-bit PC (x86)</option></select>
+    <div class="arch-picker" id="arch-picker" hidden>
+      <button type="button" class="arch-trigger" id="arch-trigger" aria-labelledby="windows-arch-label arch-current" aria-haspopup="listbox" aria-expanded="false" aria-controls="arch-options"><span id="arch-current">64-bit PC (most computers)</span><svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m4 6 4 4 4-4"/></svg></button>
+      <div id="arch-options" class="arch-options" role="listbox" aria-labelledby="windows-arch-label" hidden>
+        <div role="option" aria-selected="true" tabindex="-1" data-rid="win-x64">64-bit PC (most computers)<span aria-hidden="true" class="arch-tick">✓</span></div>
+        <div role="option" aria-selected="false" tabindex="-1" data-rid="win-arm64">ARM-based PC (ARM64)<span aria-hidden="true" class="arch-tick">✓</span></div>
+        <div role="option" aria-selected="false" tabindex="-1" data-rid="win-x86">32-bit PC (x86)<span aria-hidden="true" class="arch-tick">✓</span></div>
+      </div>
+    </div></div>
   <a id="windows-download" class="button primary platform-action" href="https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.4-preview.1/FreeMCP-Setup-win-x64.exe">Download Windows setup ↓</a>
   <div class="platform-info"><p class="small">No GitHub account required. Open the EXE, approve missing components, then configure ngrok.</p><a id="windows-release" class="inline" href="https://github.com/0PeterAdel/free-device-to-mcp/releases/tag/v0.3.4-preview.1">Release notes · v0.3.4-preview.1 ↗</a><details><summary>Other versions or need help?</summary><p class="small">Windows Settings → System → About → System type shows your computer type. Direct links: <a href="https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.4-preview.1/FreeMCP-Setup-win-x64.exe">x64</a> · <a href="https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.4-preview.1/FreeMCP-Setup-win-arm64.exe">ARM64</a> · <a href="https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.4-preview.1/FreeMCP-Setup-win-x86.exe">x86</a>. If Setup needs App Installer, follow its Microsoft instructions and retry. This preview is unsigned; do not bypass Windows security warnings. ARM64 runtime validation is pending.</p><a class="inline" href="https://github.com/0PeterAdel/free-device-to-mcp/blob/main/docs/installation.md#native-windows-installer-preview-ci-artifact-not-a-published-release">Windows setup and troubleshooting guide ↗</a></details></div>
 </article>
@@ -40,7 +49,10 @@
 </div>
 <div class="command-box"><div class="command-title"><div><h3>Linux · Install with one command</h3><p class="small">Open Terminal as your normal user. Requires curl and an internet connection. Review the source above before running.</p></div><button id="copy-command" class="button secondary" type="button" hidden>Copy command</button></div><pre><code id="linux-command">bash -c 'f=$(mktemp) &amp;&amp; curl -fsSL https://raw.githubusercontent.com/0PeterAdel/free-device-to-mcp/main/install-linux.sh -o "$f" &amp;&amp; bash "$f"'</code></pre><p id="copy-status" role="status" class="small">Setup downloads the official main source, asks before installing dependencies, and does not start a bridge automatically.</p></div>
 </section>
-<section id="connect" class="section"><p class="eyebrow">THREE SIMPLE STEPS</p><h2>From download to connected.</h2><div class="steps"><article><span>01</span><h3>Install FreeMCP</h3><p>Follow the guided setup. Approve missing dependencies when prompted.</p></article><article><span>02</span><h3>Set up ngrok</h3><p>Sign in to ngrok and copy your Authtoken and assigned domain from the official pages. Keep your token private.</p></article><article><span>03</span><h3>Connect your AI</h3><p>Open the FreeMCP app, press Start, then Connect. Follow the <a href="https://github.com/0PeterAdel/free-device-to-mcp/blob/main/docs/clients.md">AI connection guide</a>.</p></article></div><aside class="notice"><strong>You stay in control.</strong> FreeMCP is not a security sandbox. Full Access can run commands with your account permissions; choose Need Review when you want to approve individual commands. Never share credentials or pairing codes.</aside></section>
+<section id="connect" class="section"><p class="eyebrow">THREE SIMPLE STEPS</p><h2>From download to connected.</h2><div class="install-walkthrough">
+  <figure class="install-demo"><div class="preview-top"><span class="lights" aria-hidden="true">● ● ●</span><span>FreeMCP / Installation walkthrough</span></div><video id="install-video" controls playsinline preload="metadata" aria-label="FreeMCP installation walkthrough"><source src="images/freemcp-installation.mp4" type="video/mp4">Your browser does not support video. <a href="images/freemcp-installation.mp4">Open the installation video.</a></video><figcaption class="preview-caption">Watch the Linux setup, from installation to configuration. <a href="images/freemcp-installation.mp4">Open video ↗</a></figcaption></figure>
+  <div class="steps"><article><span>01</span><h3>Install FreeMCP</h3><p>Follow the guided setup. Approve missing dependencies when prompted.</p></article><article><span>02</span><h3>Set up ngrok</h3><p>Sign in to ngrok and copy your Authtoken and assigned domain from the official pages. Keep your token private.</p></article><article><span>03</span><h3>Connect your AI</h3><p>Open the FreeMCP app, press Start, then Connect. Follow the <a href="https://github.com/0PeterAdel/free-device-to-mcp/blob/main/docs/clients.md">AI connection guide</a>.</p></article></div>
+</div><aside class="notice"><strong>You stay in control.</strong> FreeMCP is not a security sandbox. Full Access can run commands with your account permissions; choose Need Review when you want to approve individual commands. Never share credentials or pairing codes.</aside></section>
 </main>
 <footer class="wrap footer"><span>FreeMCP · Open source under Apache 2.0</span><div><a href="https://github.com/0PeterAdel/free-device-to-mcp/blob/main/docs/installation.md">Documentation</a><a href="https://github.com/0PeterAdel/free-device-to-mcp/issues">Get help</a><a href="https://github.com/0PeterAdel/free-device-to-mcp">GitHub</a></div></footer>
 </body>
