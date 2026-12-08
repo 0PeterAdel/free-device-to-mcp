@@ -33,8 +33,8 @@ SolidCompression=yes
 WizardStyle=modern dynamic
 WizardSmallImageFile={#StageDir}\FreeMCP-brand.png
 WizardSmallImageFileDynamicDark={#StageDir}\FreeMCP-brand.png
-WizardImageFile=
-WizardImageFileDynamicDark=
+WizardImageFile={#StageDir}\FreeMCP-brand.png
+WizardImageFileDynamicDark={#StageDir}\FreeMCP-brand.png
 AppMutex=Local\FreeMCP.Desktop
 CloseApplications=no
 RestartApplications=no
@@ -132,7 +132,7 @@ begin
     Result := MsgBox(Text, Kind, Buttons);
     exit;
   end;
-  F := CreateCustomForm(ScaleX(440), ScaleY(280), True, True);
+  F := CreateCustomForm(440, 280, True, True);
   try
     F.Caption := 'FreeMCP | Setup';
     F.BorderStyle := bsDialog;
