@@ -49,6 +49,12 @@ ArchitecturesAllowed=x86compatible
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+; Remove only regenerable Python bytecode within the application's own cache folders.
+Type: files; Name: "{app}\__pycache__\*.pyc"
+Type: files; Name: "{app}\prototype\__pycache__\*.pyc"
+Type: files; Name: "{app}\windows\__pycache__\*.pyc"
+
 [Icons]
 Name: "{group}\Free Device to MCP"; Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"""; WorkingDir: "{app}"
 Name: "{group}\Configure FreeMCP"; Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"" --configure"; WorkingDir: "{app}"
@@ -430,10 +436,14 @@ var
   Entry: TFindRec;
   HasFiles: Boolean;
   Marker: TArrayOfString;
+  Registered, DisplayName, Key: String;
 begin
   Result := False;
   if not PlainEntries(AppDir) or not PlainEntries(AppDir + '\prototype') or
-    not PlainEntries(AppDir + '\windows') or not PlainEntries(AppDir + '\docs') then exit;
+    not PlainEntries(AppDir + '\windows') or not PlainEntries(AppDir + '\docs') or
+    not PlainEntries(AppDir + '\__pycache__') or
+    not PlainEntries(AppDir + '\prototype\__pycache__') or
+    not PlainEntries(AppDir + '\windows\__pycache__') then exit;
   if DirExists(AppDir + '\.git') or FileExists(AppDir + '\.git') then exit;
   HasFiles := False;
   if FindFirst(AppDir + '\*', Entry) then
@@ -454,6 +464,19 @@ begin
     if Pos('FreeMCP installer-managed ', Marker[0]) = 1 then
     begin
       Log('Repairing existing FreeMCP package in place.');
+      Result := True;
+      exit;
+    end;
+  end;
+  { The exact same AppId can also identify a damaged registered installation. }
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{D388D09A-E481-4F09-A5C6-3162E4C349AC}_is1';
+  if RegQueryStringValue(HKCU, Key, 'InstallLocation', Registered) and
+    RegQueryStringValue(HKCU, Key, 'DisplayName', DisplayName) then
+  begin
+    if (CompareText(RemoveBackslashUnlessRoot(Registered), RemoveBackslashUnlessRoot(AppDir)) = 0) and
+      (Pos('Free Device to MCP', DisplayName) = 1) then
+    begin
+      Log('Repairing registered FreeMCP installation in place.');
       Result := True;
       exit;
     end;
