@@ -12,11 +12,13 @@ Run `python3 setup_wizard.py` (Linux/macOS) or `py -3 setup_wizard.py` (Windows)
 
 ### Easy installation for new users
 
-Download [install-linux.sh](https://raw.githubusercontent.com/0PeterAdel/free-device-to-mcp/main/install-linux.sh), save it in Downloads, and run:
+Open Terminal as a regular user and paste the following command (requires curl). [Review the official setup script](../install-linux.sh) before running it:
 
 ```sh
-bash ~/Downloads/install-linux.sh
+bash -c 'f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/0PeterAdel/free-device-to-mcp/main/install-linux.sh -o "$f" && bash "$f"'
 ```
+
+Alternatively, the [FreeMCP download website](https://0peteradel.github.io/free-device-to-mcp/) (once GitHub Pages is enabled) has a same-origin download button for `install-linux.sh`. Save the file in Downloads and run `bash ~/Downloads/install-linux.sh` (use its actual path if different).
 
 No manual Git commands are needed. The script checks the regular-user systemd session, offers to install Git/Python if missing (only after consent), and downloads the official main checkout into `~/.local/share/FreeMCP/source`. It then opens the unified setup wizard. It refuses to overwrite a different or modified installation. Missing GTK/WebKitGTK packages and the pinned ngrok download require separate confirmation. On Ubuntu, the apt package index is refreshed only after you agree to install the missing dependencies. On Arch, no partial upgrade or unattended system upgrade is performed. If the package manager reports outdated packages, update your system using the normal distribution workflow and rerun the installer.
 

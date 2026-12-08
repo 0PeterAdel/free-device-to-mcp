@@ -1,0 +1,45 @@
+"""Keep the public Pages download in sync with the real installer."""
+from html.parser import HTMLParser
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class DownloadPage(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.downloads = []
+        self.local = []
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "a" and "download" in attrs:
+            self.downloads.append((attrs.get("href"), attrs["download"]))
+        for key in ("src", "href"):
+            url = attrs.get(key, "")
+            if url and not url.startswith(("https://", "#")):
+                self.local.append(url)
+
+
+class DownloadSiteTests(unittest.TestCase):
+    def test_download_is_exact_installer(self):
+        self.assertEqual((ROOT / "install-linux.sh").read_bytes(),
+                         (ROOT / "docs/downloads/install-linux.sh").read_bytes())
+
+    def test_download_link_and_local_assets(self):
+        page = DownloadPage()
+        page.feed((ROOT / "docs/index.html").read_text(encoding="utf-8"))
+        self.assertIn(("downloads/install-linux.sh", "install-linux.sh"), page.downloads)
+        for target in page.local:
+            self.assertTrue((ROOT / "docs" / target).exists(), target)
+
+    def test_command_matches_docs(self):
+        import html
+        command = "bash -c 'f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/0PeterAdel/free-device-to-mcp/main/install-linux.sh -o \"$f\" && bash \"$f\"'"
+        self.assertIn(html.escape(command, quote=False), (ROOT / "docs/index.html").read_text(encoding="utf-8"))
+        for path in ("README.md", "docs/installation.md"):
+            self.assertIn(command, (ROOT / path).read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()
