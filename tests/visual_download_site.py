@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = (ROOT / "docs/index.html").as_uri()
-BASE = "https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.5-preview.1/"
+BASE = "https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.6-preview.1/"
 OUT = ROOT / "visual-results"
 
 
