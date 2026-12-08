@@ -55,7 +55,8 @@ class DownloadSiteTests(unittest.TestCase):
         self.assertIn('id="arch-picker" hidden', html)
         self.assertIn("images/freemcp-promo-hq.webp", html)
         self.assertEqual(html.count("platform-action"), 3)
-        self.assertLess(html.index('<div class="preview">'), html.index('<div class="intro">'))
+        self.assertLess(html.index('<div class="intro">'), html.index('<div class="preview">'))
+        self.assertLess(html.index('<div class="steps">'), html.index('<figure class="install-demo">'))
         for rid in ("win-x64", "win-x86", "win-arm64"):
             self.assertIn("releases/download/v0.3.4-preview.1/FreeMCP-Setup-" + rid + ".exe", html)
         self.assertIn('id="windows-download" class="button primary platform-action" href="https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.4-preview.1/FreeMCP-Setup-win-x64.exe"', html)
