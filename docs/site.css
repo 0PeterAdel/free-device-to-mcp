@@ -29,3 +29,28 @@ main.wrap>.section{max-width:1240px;margin-inline:auto}
  @media(min-width:851px){.platform{grid-template-rows:180px auto auto 1fr}}
 }
 @media(max-width:850px){.hero{grid-template-columns:minmax(0,1fr);gap:24px}.hero .intro{grid-row:1;text-align:center;max-width:680px;margin-inline:auto}.hero .lede{margin-inline:auto}.hero .actions{justify-content:center}.hero .preview{grid-row:2}.hero h1{font-size:clamp(34px,7vw,52px)}.platform{grid-template-rows:auto auto auto 1fr}}
+
+/* The enhanced picker uses the site's own palette, not an OS-native popup. */
+.arch-picker{position:relative;min-width:0}
+.arch-trigger{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#0b1115;color:var(--text);font:inherit;font-size:14px;line-height:22px;text-align:left;cursor:pointer}
+.arch-trigger svg{flex-shrink:0;color:var(--accent);transition:transform .15s ease}
+.arch-trigger[aria-expanded=true]{border-color:var(--accent)}
+.arch-trigger[aria-expanded=true] svg{transform:rotate(180deg)}
+.arch-trigger:focus-visible,.arch-options [role=option]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.arch-options{position:absolute;inset:calc(100% + 6px) 0 auto;z-index:20;display:grid;gap:3px;padding:5px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:0 12px 28px #0008}
+.arch-options [role=option]{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 10px;border-radius:6px;color:var(--text);font-size:14px;line-height:1.4;cursor:pointer}
+.arch-options [role=option]:hover,.arch-options [role=option]:focus-visible{background:#ffffff0d}
+.arch-options [aria-selected=true]{background:#7ce0b71a;color:var(--accent)}
+.arch-tick{visibility:hidden;color:var(--accent)}
+.arch-options [aria-selected=true] .arch-tick{visibility:visible}
+/* Keep the existing hero orientation and the aligned download-card tracks. */
+.install-walkthrough{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);align-items:center;gap:24px;margin-top:24px}
+.install-demo{margin:0;min-width:0;border:1px solid var(--line);border-radius:16px;background:var(--surface);overflow:hidden}
+.install-demo video{display:block;width:100%;height:auto;background:#0b1115}
+.install-walkthrough .steps{grid-template-columns:minmax(0,1fr);gap:12px;margin:0}
+.install-walkthrough .steps article{display:grid;grid-template-columns:32px minmax(0,1fr);column-gap:12px;padding:16px 20px}
+.install-walkthrough .steps article>span{grid-row:span 2;margin:2px 0 0}
+.install-walkthrough .steps h3{font-size:19px;margin:0 0 5px}
+.install-walkthrough .steps p{grid-column:2;font-size:14px}
+@media(max-width:850px){.install-walkthrough{grid-template-columns:minmax(0,1fr);gap:16px}}
+@media(prefers-reduced-motion:reduce){.arch-trigger svg{transition:none}}
