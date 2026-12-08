@@ -25,6 +25,13 @@ try {
     if ($p.ExitCode -eq 0 -or (Get-Content -LiteralPath $foreignMarker -Raw).Trim() -ne 'unmanaged' -or (Test-Path -LiteralPath (Join-Path $foreign 'FreeMCP.Desktop.exe'))) { throw 'Unmanaged directory protection failed.' }
     Remove-Item -LiteralPath $foreignMarker -Force
     Remove-Item -LiteralPath $foreign
+    # Reproduce an interrupted install: valid package marker, stale application
+    # files and user-owned data, but no uninstaller.
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    Set-Content -LiteralPath (Join-Path $root 'package-managed.txt') -Value "FreeMCP installer-managed 0.3.5 $Rid" -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $root 'start.py') -Value '# stale FreeMCP launcher' -Encoding ascii
+    $retained = Join-Path $root 'personal-note.txt'
+    Set-Content -LiteralPath $retained -Value 'keep me' -Encoding ascii
     $log = Join-Path $env:RUNNER_TEMP ("freemcp-install-" + [Guid]::NewGuid().ToString("N") + ".log")
     $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$root`" /LOG=`"$log`"" -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "Installer exited $($p.ExitCode)" }
@@ -32,6 +39,17 @@ try {
     foreach ($file in @('FreeMCP.Desktop.exe','start.py','setup_wizard.py','windows/first_run.py','windows_lifecycle.py','prototype/free_device_to_mcp.py','package-managed.txt','unins000.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) { throw "Missing installed file: $file" }
     }
+    if ((Get-FileHash -LiteralPath (Join-Path $root 'start.py')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../../start.py')).Hash) { throw 'Old launcher was not replaced in place.' }
+    if ((Get-Content -LiteralPath $retained -Raw).Trim() -ne 'keep me') { throw 'Unrelated file was modified.' }
+    if (-not (Select-String -LiteralPath $log -SimpleMatch 'Repairing existing FreeMCP package in place' -Quiet)) { throw 'Interrupted installation recovery was not exercised.' }
+    # Repeat with no marker: actual known launcher and bridge remain. This also
+    # proves that the same directory can be repaired without a second install.
+    Remove-Item -LiteralPath (Join-Path $root 'package-managed.txt')
+    $repairLog = Join-Path $env:RUNNER_TEMP ("freemcp-repair-" + [Guid]::NewGuid().ToString("N") + ".log")
+    $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$root`" /LOG=`"$repairLog`"" -Wait -PassThru
+    if ($p.ExitCode -ne 0 -or -not (Select-String -LiteralPath $repairLog -SimpleMatch 'Repairing recognizable legacy FreeMCP files in place' -Quiet)) { throw 'Markerless legacy repair failed.' }
+    if ((Get-Content -LiteralPath $retained -Raw).Trim() -ne 'keep me') { throw 'Legacy repair lost unrelated data.' }
+    Write-Host 'IN-PLACE INTERRUPTED AND LEGACY INSTALL REPAIR PASS'
     if (Test-Path -LiteralPath (Join-Path $root '.git')) { throw 'Installer must not include a Git checkout.' }
     if (Test-Path -LiteralPath $startup) { throw 'Setup enabled sign-in unexpectedly.' }
     $group = Join-Path ([Environment]::GetFolderPath('Programs')) 'FreeMCP'
@@ -83,6 +101,8 @@ try {
     if (Test-Path -LiteralPath (Join-Path $group 'Free Device to MCP.lnk')) { throw 'Desktop shortcut retained.' }
     if (-not (Test-Path -LiteralPath $marker)) { throw 'Uninstall deleted retained user state.' }
     if (Test-Path -LiteralPath $startup) { throw 'Unexpected sign-in shortcut.' }
+    if (-not (Test-Path -LiteralPath $retained)) { throw 'Uninstall deleted unrelated file.' }
+    Remove-Item -LiteralPath $retained -Force
     Write-Host "INSTALLER SMOKE PASS $Rid"
 } finally {
     Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue

@@ -19,7 +19,10 @@ AppPublisher=FreeMCP
 AppPublisherURL=https://github.com/0PeterAdel/free-device-to-mcp
 DefaultDirName={localappdata}\Programs\FreeMCP
 DefaultGroupName=FreeMCP
-DisableDirPage=no
+DisableDirPage=yes
+DisableWelcomePage=yes
+DirExistsWarning=no
+DisableReadyMemo=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 UninstallDisplayIcon={app}\FreeMCP.Desktop.exe
@@ -237,18 +240,28 @@ var
   ExitCode: Integer;
   Started: Boolean;
   Detail: String;
-  StoreOpened: Boolean;
+  StoreOpened, RepairTried: Boolean;
 begin
   Result := False;
   StoreOpened := False;
+  RepairTried := False;
   repeat
     if DependencyPresent(PackageId) then begin Result := True; exit; end;
     ExitCode := -1;
     Started := Exec(Winget, 'install --id ' + PackageId +
       ' --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity',
-      ExpandConstant('{tmp}'), SW_SHOW, ewWaitUntilTerminated, ExitCode);
+      ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ExitCode);
     if DependencyPresent(PackageId) then begin Result := True; exit; end;
     if not Started then ExitCode := -1;
+    if (ExitCode = -1978335189) and (PackageId = 'Ngrok.Ngrok') and not RepairTried then
+    begin
+      RepairTried := True;
+      Log('Trying official WinGet repair for the existing ngrok package.');
+      Exec(Winget, 'repair --id Ngrok.Ngrok --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity',
+        ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ExitCode);
+      if DependencyPresent(PackageId) then begin Result := True; exit; end;
+      ExitCode := -1978335189;
+    end;
     Detail := 'Check the component installation and click Retry.';
     if ExitCode = -1978335189 then
     begin
@@ -296,9 +309,9 @@ begin
   if NeedsNgrok then List := List + #13#10 + ' - ngrok (secure connection)';
   if NeedsWebView then List := List + #13#10 + ' - Microsoft WebView2 (desktop display)';
   if MsgBox('FreeMCP needs these free components:' + List + #13#10#13#10 +
-    'Setup will download and install them for you using Windows Package Manager. ' +
-    'Choose Yes to accept the publishers'' package terms. No elevation is requested.' + #13#10#13#10 +
-    'Download and install now?', mbConfirmation, MB_YESNO) <> IDYES then
+    'FreeMCP will install everything needed automatically. ' +
+    'Choose Yes to accept the component publishers'' terms.' + #13#10#13#10 +
+    'Continue?', mbConfirmation, MB_YESNO) <> IDYES then
   begin
     Result := 'Setup paused. Run Setup again and choose Yes to install the required components.';
     exit;
@@ -319,13 +332,109 @@ begin
     Result := 'A required component is not detected. Restart Windows if a component requested it, then run Setup again.';
 end;
 
+{ The installer owns only its packaged files. Never remove a whole app folder,
+  execute an old uninstaller, or overwrite a checkout to recover a partial install. }
+function PlainPath(const Path: String): Boolean;
+var
+  Entry: TFindRec;
+  Current, Parent: String;
+begin
+  Result := False;
+  Current := Path;
+  while Current <> '' do
+  begin
+    if FindFirst(Current, Entry) then
+    begin
+      try
+        if (Entry.Attributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then exit;
+      finally
+        FindClose(Entry);
+      end;
+    end;
+    Parent := ExtractFileDir(Current);
+    if CompareText(Current, Parent) = 0 then break;
+    Current := Parent;
+  end;
+  Result := True;
+end;
+
+function PlainEntries(const Path: String): Boolean;
+var
+  Entry: TFindRec;
+begin
+  Result := False;
+  if not PlainPath(Path) or FileExists(Path) then exit;
+  if FindFirst(Path + '\*', Entry) then
+  begin
+    try
+      repeat
+        if (Entry.Name <> '.') and (Entry.Name <> '..') and
+          ((Entry.Attributes and FILE_ATTRIBUTE_REPARSE_POINT) <> 0) then exit;
+      until not FindNext(Entry);
+    finally
+      FindClose(Entry);
+    end;
+  end;
+  Result := True;
+end;
+
+function CacheResidueOnly(const Path: String; InCache: Boolean): Boolean;
+var
+  Entry: TFindRec;
+begin
+  Result := False;
+  if not PlainEntries(Path) then exit;
+  if FindFirst(Path + '\*', Entry) then
+  begin
+    try
+      repeat
+        if (Entry.Name <> '.') and (Entry.Name <> '..') then
+        begin
+          if (Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+          begin
+            if InCache then exit;
+            if CompareText(Entry.Name, '__pycache__') = 0 then
+            begin
+              if not CacheResidueOnly(Path + '\' + Entry.Name, True) then exit;
+            end
+            else if (CompareText(Entry.Name, 'prototype') = 0) or
+              (CompareText(Entry.Name, 'windows') = 0) or
+              (CompareText(Entry.Name, 'docs') = 0) then
+            begin
+              if not CacheResidueOnly(Path + '\' + Entry.Name, False) then exit;
+            end
+            else exit;
+          end
+          else if not InCache or (CompareText(ExtractFileExt(Entry.Name), '.pyc') <> 0) then exit;
+        end;
+      until not FindNext(Entry);
+    finally
+      FindClose(Entry);
+    end;
+  end;
+  Result := True;
+end;
+
+function KnownSource(const FileName, Signature: String): Boolean;
+var
+  Lines: TArrayOfString;
+begin
+  Result := False;
+  if not FileExists(FileName) then exit;
+  if LoadStringsFromFile(FileName, Lines) and (GetArrayLength(Lines) >= 2) then
+    Result := Pos(Signature, Lines[1]) > 0;
+end;
+
 function DirectoryAllowed(const AppDir: String): Boolean;
 var
   Entry: TFindRec;
   HasFiles: Boolean;
+  Marker: TArrayOfString;
 begin
-  Result := not FileExists(AppDir);
-  if not Result or not DirExists(AppDir) then exit;
+  Result := False;
+  if not PlainEntries(AppDir) or not PlainEntries(AppDir + '\prototype') or
+    not PlainEntries(AppDir + '\windows') or not PlainEntries(AppDir + '\docs') then exit;
+  if DirExists(AppDir + '\.git') or FileExists(AppDir + '\.git') then exit;
   HasFiles := False;
   if FindFirst(AppDir + '\*', Entry) then
   begin
@@ -337,41 +446,37 @@ begin
       FindClose(Entry);
     end;
   end;
-  Result := not HasFiles or (FileExists(AppDir + '\package-managed.txt') and
-    FileExists(AppDir + '\unins000.exe'));
-end;
-
-function NextButtonClick(CurPageID: Integer): Boolean;
-var
-  Candidate, Base: String;
-  Index: Integer;
-begin
-  Result := True;
-  if CurPageID <> wpSelectDir then exit;
-  if DirectoryAllowed(WizardDirValue()) then exit;
-  Result := False;
-  if WizardSilent then exit;
-  Base := ExpandConstant('{localappdata}\Programs\FreeMCP-Recovered');
-  Candidate := Base;
-  Index := 1;
-  while DirExists(Candidate) or FileExists(Candidate) do
+  if not HasFiles then begin Result := True; exit; end;
+  { Interrupted Setup may have written its identity but no uninstaller. }
+  if LoadStringsFromFile(AppDir + '\package-managed.txt', Marker) and
+    (GetArrayLength(Marker) = 1) then
   begin
-    Candidate := Base + '-' + IntToStr(Index);
-    Index := Index + 1;
+    if Pos('FreeMCP installer-managed ', Marker[0]) = 1 then
+    begin
+      Log('Repairing existing FreeMCP package in place.');
+      Result := True;
+      exit;
+    end;
   end;
-  if MsgBox('The selected folder contains an older or unmanaged installation. ' +
-    'Setup will preserve every existing file.' + #13#10#13#10 +
-    'Use this new folder instead?' + #13#10 + Candidate + #13#10#13#10 +
-    'Your saved account settings remain in their existing location.',
-    mbConfirmation, MB_YESNO) = IDYES then
-    WizardForm.DirEdit.Text := Candidate;
-  { Stay on this page so the normal destination validation runs again. }
+  { A previous incomplete install may have no marker. Recognize the known
+    launcher and bridge, not a random file named start.py. }
+  if KnownSource(AppDir + '\start.py', 'One-command foreground launcher for an existing authenticated ngrok account.') and
+    KnownSource(AppDir + '\prototype\free_device_to_mcp.py', 'M03 authenticated diagnostics and locally approved commands') then
+  begin
+    Log('Repairing recognizable legacy FreeMCP files in place.');
+    Result := True;
+    exit;
+  end;
+  { After uninstall, Python's generated caches can be left behind. Only accept
+    this markerless residue in the exact application-owned default directory. }
+  if CompareText(AppDir, ExpandConstant('{localappdata}\Programs\FreeMCP')) = 0 then
+    Result := CacheResidueOnly(AppDir, False);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   if not DirectoryAllowed(ExpandConstant('{app}')) then
-    Result := 'The target directory contains files not managed by FreeMCP Setup. No files were overwritten. Restart Setup and accept a new empty folder.'
+    Result := 'Setup cannot verify that the existing folder belongs to FreeMCP. Your files were not changed. Contact FreeMCP support for recovery.'
   else
     Result := PrepareDependencies();
 end;
