@@ -86,7 +86,7 @@ def main():
     assert "fixture.ngrok-free.dev" in config.read_text()
     assert str(SOURCE / "start.py") in unit.read_text()
     subprocess.run(["desktop-file-validate", str(entry)], check=True)
-    subprocess.run(["systemd-analyze", "verify", "--man=no", str(unit)], check=True)
+    subprocess.run(["systemd-analyze", "--user", "verify", "--man=no", str(unit)], check=True)
     subprocess.run(["/usr/bin/python3", str(SOURCE / "setup_wizard.py"), "--check"], check=True)
     if os.environ.get("FREEMCP_CONTAINER_SMOKE") != "1":
         subprocess.run(["systemctl", "--user", "cat", "freemcp.service"], check=True)
