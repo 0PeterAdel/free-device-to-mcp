@@ -50,6 +50,10 @@ class DownloadSiteTests(unittest.TestCase):
         js = (ROOT / "docs/site.js").read_text(encoding="utf-8")
         self.assertIn("releases/tags/v0.3.4-preview.1", js)
         self.assertIn("rids.every", js)
+        workflow = (ROOT / ".github/workflows/windows-packages.yml").read_text(encoding="utf-8")
+        self.assertIn("needs: package", workflow)
+        self.assertIn("gh release create v0.3.4-preview.1", workflow)
+        self.assertIn("--draft --prerelease", workflow)
 
     def test_command_matches_docs(self):
         import html

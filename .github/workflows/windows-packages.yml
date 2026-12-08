@@ -48,7 +48,7 @@ jobs:
       - name: Build native per-user installer
         shell: pwsh
         run: |
-          & windows/installer/build.ps1 -Rid ${{ matrix.rid }} -DesktopExe "release-assets/FreeMCP.Desktop-${{ matrix.rid }}.exe" -OutputDirectory installer-assets -Version 0.3.3
+          & windows/installer/build.ps1 -Rid ${{ matrix.rid }} -DesktopExe "release-assets/FreeMCP.Desktop-${{ matrix.rid }}.exe" -OutputDirectory installer-assets -Version 0.3.4
       - name: Install and uninstall packaged runtime (hosted Windows smoke)
         if: matrix.rid != 'win-arm64'
         shell: pwsh
@@ -64,3 +64,57 @@ jobs:
           name: windows-desktop-${{ matrix.rid }}
           path: release-assets/
           if-no-files-found: error
+  publish-preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: freemcp-windows-preview-v0-3-4
+      cancel-in-progress: false
+    steps:
+      - name: Check release state
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view v0.3.4-preview.1 --json isDraft --jq .isDraft > release-state.txt 2>/dev/null; then
+            if grep -qx true release-state.txt; then
+              echo "Existing draft requires owner review; refusing to overwrite." >&2
+              exit 1
+            fi
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.release.outputs.publish == 'true'
+        with:
+          pattern: windows-installer-*
+          path: installers
+          merge-multiple: true
+      - name: Verify every installer against its build manifest
+        if: steps.release.outputs.publish == 'true'
+        run: |
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root = Path("installers")
+          for rid in ("win-x64", "win-x86", "win-arm64"):
+              exe = root / f"FreeMCP-Setup-{rid}.exe"
+              data = json.loads(exe.with_suffix(".json").read_text(encoding="utf-8-sig"))
+              assert data["rid"] == rid and data["version"] == "0.3.4"
+              assert exe.stat().st_size == data["size"] and data["size"] > 0
+              with exe.open("rb") as handle:
+                  assert hashlib.file_digest(handle, "sha256").hexdigest() == data["sha256"]
+          PY
+      - name: Publish public Windows preview with direct EXE downloads
+        if: steps.release.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create v0.3.4-preview.1 installers/FreeMCP-Setup-*.exe installers/FreeMCP-Setup-*.json --target "$GITHUB_SHA" --title "FreeMCP 0.3.4 — Windows public preview" --draft --prerelease --notes "Experimental unsigned Windows installers. x64 and x86 hosted install/uninstall tests passed; ARM64 build only. Real clean Windows desktop and live provider validation remain pending. Do not bypass Windows security warnings. Setup offers missing dependencies, guided App Installer recovery and ngrok configuration. See the FreeMCP website for instructions."
+          gh release edit v0.3.4-preview.1 --draft=false
