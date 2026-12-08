@@ -32,6 +32,7 @@ AppMutex=Local\FreeMCP.Desktop
 CloseApplications=no
 RestartApplications=no
 UsePreviousAppDir=yes
+ChangesEnvironment=yes
 #if Rid == "win-x64"
 ArchitecturesAllowed=x64compatible
 #elif Rid == "win-arm64"
@@ -47,10 +48,10 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 
 [Icons]
 Name: "{group}\Free Device to MCP"; Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"""; WorkingDir: "{app}"
-Name: "{group}\Configure FreeMCP"; Filename: "{code:PythonExecutable}"; Parameters: """{app}\windows\first_run.py"""; WorkingDir: "{app}"; IconFilename: "{app}\FreeMCP.Desktop.exe"
+Name: "{group}\Configure FreeMCP"; Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"" --configure"; WorkingDir: "{app}"
 
 [Run]
-Filename: "{code:PythonExecutable}"; Parameters: """{app}\windows\first_run.py"""; WorkingDir: "{app}"; Description: "Configure your ngrok account"; Flags: postinstall skipifsilent nowait
+Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"""; WorkingDir: "{app}"; Description: "Open FreeMCP and configure your ngrok account"; Flags: postinstall skipifsilent nowait
 
 [Registry]
 Root: HKCU; Subkey: "Software\FreeMCP\Installer"; ValueType: string; ValueName: "PythonPath"; ValueData: "{code:PythonExecutable}"; Flags: uninsdeletevalue uninsdeletekeyifempty
@@ -85,6 +86,7 @@ var
 begin
   PythonPath := '';
   if ProbePython(FileSearch('py.exe', GetEnv('PATH')), '-3 ') then begin Result := True; exit; end;
+  if ProbePython(FileSearch('python.exe', GetEnv('PATH')), '') then begin Result := True; exit; end;
   if ProbePython(ExpandConstant('{localappdata}\Programs\Python\Launcher\py.exe'), '-3 ') then begin Result := True; exit; end;
   if ProbePython(ExpandConstant('{win}\py.exe'), '-3 ') then begin Result := True; exit; end;
   { Fresh Python installations may not have a launcher or refreshed PATH. }
@@ -123,13 +125,32 @@ begin
       (RegQueryStringValue(HKLM64, Key, 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0'));
 end;
 
-function NgrokPresent(): Boolean;
+function ProbeNgrok(const Candidate: String): Boolean;
+var
+  ExitCode: Integer;
 begin
-  Result := (FileSearch('ngrok.exe', GetEnv('PATH')) <> '') or
-    FileExists(ExpandConstant('{localappdata}\Microsoft\WinGet\Links\ngrok.exe')) or
-    FileExists(ExpandConstant('{localappdata}\ngrok\ngrok.exe')) or
-    FileExists(ExpandConstant('{userprofile}\ngrok\ngrok.exe')) or
-    FileExists(ExpandConstant('{commonpf}\ngrok\ngrok.exe'));
+  Result := False;
+  if Candidate = '' then exit;
+  if not FileExists(Candidate) then exit;
+  Result := Exec(Candidate, 'version', ExpandConstant('{tmp}'), SW_HIDE,
+    ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+end;
+
+function NgrokPresent(): Boolean;
+var
+  Profile, Local, ProgramFiles: String;
+begin
+  Profile := GetEnv('USERPROFILE');
+  Local := ExpandConstant('{localappdata}');
+  ProgramFiles := ExpandConstant('{commonpf}');
+  Result := ProbeNgrok(FileSearch('ngrok.exe', GetEnv('PATH'))) or
+    ProbeNgrok(Local + '\Microsoft\WinGet\Links\ngrok.exe') or
+    ProbeNgrok(Local + '\ngrok\ngrok.exe') or
+    ProbeNgrok(ProgramFiles + '\ngrok\ngrok.exe') or
+    ProbeNgrok(ProgramFiles + '\WinGet\Links\ngrok.exe');
+  if (not Result) and (Profile <> '') then
+    Result := ProbeNgrok(Profile + '\ngrok\ngrok.exe') or
+      ProbeNgrok(Profile + '\scoop\shims\ngrok.exe');
 end;
 
 function FindWinget(): String;
@@ -210,13 +231,15 @@ var
 begin
   Result := '';
   NeedsPython := not FindPython();
-  if WizardSilent then
-  begin
-    if NeedsPython then Result := 'Python 3.11+ is required for unattended installation.';
-    exit;
-  end;
   NeedsNgrok := not NgrokPresent();
   NeedsWebView := not WebViewPresent();
+  Log('FreeMCP dependency probes completed (Python, ngrok, WebView2).');
+  if WizardSilent then
+  begin
+    if NeedsPython or NeedsNgrok or NeedsWebView then
+      Result := 'Unattended Setup requires Python, ngrok and WebView2. Run interactive Setup to install missing components.';
+    exit;
+  end;
   if not (NeedsPython or NeedsNgrok or NeedsWebView) then exit;
   List := '';
   if NeedsPython then List := List + #13#10 + ' - Python (required runtime)';

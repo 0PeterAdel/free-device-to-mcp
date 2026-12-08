@@ -14,10 +14,11 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length == 1 && args[0] == "--self-test") { WindowGeometry.SelfTest(); return 0; }
+        if (args.Length == 1 && args[0] == "--self-test") { WindowGeometry.SelfTest(); LocalPorts.SelfTest(); return 0; }
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (args.Length == 1 && args[0] == "--setup-ui-self-test") { SetupDialog.SelfTest(); return 0; }
         using var identity = WindowsIdentity.GetCurrent();
         if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
         {
@@ -25,7 +26,8 @@ internal static class Program
             return 2;
         }
         bool signIn=args.Length==3 && args[2]=="--sign-in";
-        if ((!signIn && args.Length is not (2 or 4)) || !Path.IsPathFullyQualified(args[0]) ||
+        bool configure=args.Length==3 && args[2]=="--configure";
+        if ((!signIn && !configure && args.Length is not (2 or 4)) || !Path.IsPathFullyQualified(args[0]) ||
             !Path.IsPathFullyQualified(args[1]) || !File.Exists(args[0]) ||
             !File.Exists(Path.Combine(args[1], "start.py")))
         {
@@ -41,7 +43,7 @@ internal static class Program
         }
         using var singleton=new Mutex(true,@"Local\FreeMCP.Desktop",out bool first);
         if (!first) return 0;
-        using var window = new DesktopWindow(args[0], Path.GetFullPath(args[1]),args.Length==4?args[2]:null,minutes,signIn);
+        using var window = new DesktopWindow(args[0], Path.GetFullPath(args[1]),args.Length==4?args[2]:null,minutes,signIn,configure);
         Application.Run(window);
         return window.UseBrowserFallback?42:0;
     }
@@ -152,6 +154,10 @@ internal sealed class DesktopWindow : Form
     private readonly WebView2 view = new() { Dock = DockStyle.Fill, Visible = false };
     private readonly TextBox origin = new() { Dock = DockStyle.Fill, PlaceholderText = "Assigned ngrok URL (blank uses saved setup)" };
     private readonly Button start = new() { Text = "Start", AutoSize = true };
+    private readonly Button configureNgrok = new() { Text = "Configure ngrok", AutoSize = true };
+    private string? offlineDocument;
+    private bool showingDashboard;
+    private bool offlineNavigated;
     private readonly Button stop = new() { Text = "Stop", AutoSize = true, Enabled = false };
     private readonly Button refresh = new() { Text = "Refresh", AutoSize = true, Enabled = false };
     private readonly Button updates = new() { Text = "Check for Updates", AutoSize = true };
@@ -181,7 +187,7 @@ internal sealed class DesktopWindow : Form
     private string? expectedResource;
     private DateTime startedAt;
 
-    public DesktopWindow(string python, string root,string? initialOrigin=null,int? initialMinutes=60,bool signIn=false)
+    public DesktopWindow(string python, string root,string? initialOrigin=null,int? initialMinutes=60,bool signIn=false,bool configure=false)
     {
         this.python = python; this.root = root; initialDuration=initialMinutes;
         Text = "Free Device to MCP";
@@ -204,7 +210,8 @@ internal sealed class DesktopWindow : Form
             else if (initialMinutes==60) duration.SelectedIndex=1;
             else { duration.Items.Add(initialMinutes.Value+" minutes"); duration.SelectedIndex=3; }
         }
-        controls.Controls.AddRange([start, stop, refresh, updates, installUpdate, startup, duration, updateStatus, storageStatus, setupStorage]);
+        controls.Controls.AddRange([start, stop, configureNgrok, refresh, updates, installUpdate, startup, duration, updateStatus, storageStatus, setupStorage]);
+        SetupDialog.ApplyPalette(this, layout, controls, origin, duration, status, offline);
         layout.SizeChanged += (_, _) => status.MaximumSize=new Size(Math.Max(100,layout.ClientSize.Width-24),0);
         var surface = new Panel { Dock = DockStyle.Fill };
         surface.Controls.Add(view);
@@ -216,10 +223,13 @@ internal sealed class DesktopWindow : Form
         Controls.Add(layout);
         start.Enabled = false;
         Shown += async (_, _) => { ClampToWorkArea(true); await InitializeBrowserAsync();
-            if (ready && (signIn || !string.IsNullOrWhiteSpace(initialOrigin))) await StartAsync();
+            if (ready) await ConfigureIfNeededAsync(configure, signIn);
+            if (!string.IsNullOrWhiteSpace(initialOrigin)) origin.Text=initialOrigin;
+            if (ready && (signIn || !string.IsNullOrWhiteSpace(initialOrigin)) && !string.IsNullOrWhiteSpace(origin.Text)) await StartAsync();
             await RefreshStartupAsync(); await RefreshStorageAsync(); await CheckUpdatesAsync(); };
         DpiChanged += (_, _) => BeginInvoke(new Action(() => ClampToWorkArea(false)));
         start.Click += async (_, _) => await StartAsync();
+        configureNgrok.Click += async (_, _) => await ConfigureIfNeededAsync(true, false);
         stop.Click += async (_, _) => await StopAsync();
         refresh.Click += async (_, _) => { await PollAsync(); if (view.Visible) view.Reload(); };
         updates.Click += async (_, _) => { updateRequested=true; await CheckUpdatesAsync(); };
@@ -276,10 +286,13 @@ internal sealed class DesktopWindow : Form
             core.NavigationCompleted += (_, e) =>
             {
                 navigating = false;
-                if (!e.IsSuccess) { ShowOffline("Dashboard not ready; retrying local connection."); }
+                if (!e.IsSuccess) { offlineNavigated = false; if (showingDashboard) ShowOffline("Dashboard not ready; retrying local connection."); else { view.Visible=false; offline.Visible=true; } }
             };
             core.ProcessFailed += (_, _) => { ready = false; ShowOffline("WebView2 failed. Stop and reopen the desktop."); UpdateButtons(); };
+            try { offlineDocument = await SetupDialog.HelperAsync(python,root,"--offline-html"); }
+            catch { /* Native status remains available if the local document cannot load. */ }
             ready = true;
+            ShowOffline("Stopped · Configure ngrok, then select Start.");
             poll.Start();
             UpdateButtons();
         }
@@ -299,13 +312,24 @@ internal sealed class DesktopWindow : Form
         catch { GlassNotice.Show(null,"Provider link unavailable","Could not open the provider link in your browser."); }
     }
 
-    private static async Task<bool> PortIsFreeAsync(int port)
+    private async Task ConfigureIfNeededAsync(bool force, bool signIn)
     {
-        using var socket = new TcpClient(AddressFamily.InterNetwork);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-        try { await socket.ConnectAsync(IPAddress.Loopback, port, timeout.Token); return false; }
-        catch (SocketException e) when (e.SocketErrorCode == SocketError.ConnectionRefused) { return true; }
-        catch { return false; } // Ambiguous or occupied: do not start a competing bridge.
+        if (busy || closing || child is not null) return;
+        busy=true; UpdateButtons();
+        try
+        {
+            var config=await SetupDialog.ReadStateAsync(python,root);
+            if (force || (!signIn && !config.Ready))
+            {
+                using var dialog=new SetupDialog(python,root,config);
+                if (dialog.ShowDialog(this)==DialogResult.OK)
+                    config=await SetupDialog.ReadStateAsync(python,root);
+            }
+            if (config.Ready) origin.Text=config.Origin;
+            else ShowOffline("Configure ngrok before starting. Existing connections are unchanged.");
+        }
+        catch { ShowOffline("Could not read local setup. Open Configure ngrok or retry the installer."); }
+        finally { busy=false; UpdateButtons(); }
     }
 
     private async Task StartAsync()
@@ -314,12 +338,14 @@ internal sealed class DesktopWindow : Form
         busy = true; UpdateButtons();
         try
         {
-            if (!await PortIsFreeAsync(8769) || !await PortIsFreeAsync(8770))
+            int blockedPort = !LocalPorts.CanBind(8769) ? 8769 : !LocalPorts.CanBind(8770) ? 8770 : 0;
+            if (blockedPort != 0)
             {
-                ShowOffline("A local service is already listening or its state is unclear. Stop it separately; this app will not take it over.");
+                ShowOffline($"Local port {blockedPort} is occupied or reserved. Close the application using it and retry. FreeMCP will not stop another service.");
                 return;
             }
             string supplied = origin.Text.Trim();
+            if (supplied.Length == 0) { ShowOffline("Configure ngrok first, then select Start."); return; }
             expectedResource = null;
             if (supplied.Length > 0)
             {
@@ -401,7 +427,7 @@ internal sealed class DesktopWindow : Form
             {
                 int exit = owned.ExitCode;
                 owned.Dispose(); child = null;
-                if (ready) view.CoreWebView2.Navigate("about:blank");
+                offlineNavigated = false;
                 ShowOffline(exit == 0 ? "Stopped" : "Launcher stopped. Check ngrok authentication, saved URL and the local ports.");
                 return;
             }
@@ -410,8 +436,9 @@ internal sealed class DesktopWindow : Form
             if (healthy)
             {
                 status.Text = "Running · local dashboard";
-                if (!view.Visible && !navigating)
+                if (!showingDashboard && !navigating)
                 {
+                    showingDashboard = true; offlineNavigated = false;
                     offline.Visible = false; view.Visible = true; navigating = true;
                     view.CoreWebView2.Navigate(Dashboard);
                 }
@@ -428,9 +455,14 @@ internal sealed class DesktopWindow : Form
     private void ShowOffline(string message)
     {
         status.Text = message;
-        view.Visible = false;
-        offline.Visible = true;
+        showingDashboard = false;
         offline.Text = message;
+        if (ready && offlineDocument is not null && view.CoreWebView2 is not null)
+        {
+            offline.Visible = false; view.Visible = true;
+            if (!offlineNavigated) { offlineNavigated = true; view.CoreWebView2.NavigateToString(offlineDocument); }
+        }
+        else { view.Visible = false; offline.Visible = true; }
     }
 
     private void UpdateButtons()
@@ -439,6 +471,7 @@ internal sealed class DesktopWindow : Form
         stop.Enabled = !busy && !closing && !updating && child is not null;
         refresh.Enabled = ready && !busy && !closing && !updating && child is not null;
         origin.Enabled = !busy && !closing && !updating && child is null;
+        configureNgrok.Enabled = ready && !busy && !closing && !updating && child is null;
         duration.Enabled = origin.Enabled;
         updates.Enabled = !checkingUpdates && !closing && !updating && !updateConfirming;
         installUpdate.Enabled = updates.Enabled && !busy && !storageBusy && updateCurrent is not null && updateTarget is not null;
@@ -582,7 +615,7 @@ internal sealed class DesktopWindow : Form
         try
         {
             string? theme=null;
-            if (view.Visible && ready && view.CoreWebView2 is not null)
+            if (showingDashboard && ready && view.CoreWebView2 is not null)
             {
                 try { theme=JsonSerializer.Deserialize<string>(await view.CoreWebView2.ExecuteScriptAsync("document.documentElement.dataset.theme || ''")); }
                 catch { /* System palette remains available even when the bridge is offline. */ }
