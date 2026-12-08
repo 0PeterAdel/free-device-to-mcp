@@ -2,15 +2,30 @@
 
 .promo-media{position:relative;background:#0b1115}.promo-media .promo-fallback img{display:block;width:100%;height:auto}.promo-media video{display:none;width:100%;height:auto;pointer-events:none;object-fit:contain}.promo-media.playing video{display:block}.promo-media.playing .promo-fallback{display:none}.promo-media video::-webkit-media-controls{display:none!important}.windows label{display:block;font-size:13px;color:var(--muted);margin-bottom:5px}.windows select{font:inherit;color:var(--text);background:#0b1115;border:1px solid var(--line);border-radius:8px;width:100%;padding:9px;margin-bottom:12px}.windows details summary{font-size:13px;color:var(--accent);cursor:pointer}.windows details p{margin-top:10px}@media(prefers-reduced-motion:reduce){.promo-media video{display:none!important}.promo-media .promo-fallback{display:block!important}}
 
-/* Give the application demo the entire content width, without cropping it. */
-.hero{grid-template-columns:minmax(0,1fr);gap:32px;padding-block:clamp(40px,6vw,72px)}
-.hero .intro{text-align:center;max-width:900px;margin-inline:auto}
-.hero h1{font-size:clamp(36px,5vw,64px);line-height:1.08}
-.hero h1 br{display:none}
-.hero h1 br::after{content:" "}
-.hero .lede{max-width:680px;margin-inline:auto}
-.hero .actions{justify-content:center}
-.hero .preview{width:100%;max-width:none;min-width:0;margin-inline:auto}
+
+/* Large demo on the left, readable introduction on the right. */
+main.wrap{max-width:1600px;padding-inline:clamp(20px,3.5vw,48px)}
+main.wrap>.section{max-width:1240px;margin-inline:auto}
+.hero{grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);align-items:center;gap:clamp(24px,3.5vw,56px);padding-block:clamp(36px,5vw,76px)}
+.hero .preview{width:100%;max-width:none;min-width:0;margin:0}
+.hero .intro{min-width:0;text-align:left}
+.hero h1{font-size:clamp(32px,3.6vw,60px);line-height:1.08}
 .hero .promo-media video,.hero .promo-media .promo-fallback img{width:100%;height:auto;object-fit:contain}
-@media(max-width:850px){.hero{gap:22px}.hero h1{font-size:clamp(34px,7vw,52px)}}
-@media(max-width:480px){.hero{padding-top:32px}.hero h1 br{display:initial}.hero h1 br::after{content:none}}
+.hero .note{margin-bottom:0}
+/* Shared grid tracks align the three action buttons even when copy wraps. */
+.platform{display:grid;grid-template-rows:auto auto auto 1fr;gap:12px}
+.platform-intro p{margin-bottom:0}
+.platform-choice{min-width:0;align-self:end}
+.platform-choice .choice-label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
+.platform-choice .choice-value,.platform-choice select{display:block;width:100%;min-height:44px;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#0b1115;color:var(--text);font:inherit;font-size:14px;line-height:22px}
+.platform .platform-action{margin:0;min-height:50px;align-self:stretch}
+.platform-info{min-width:0}
+.platform-info details{margin-top:14px}
+@media(min-width:851px){
+ .platforms{grid-auto-rows:auto;row-gap:12px}
+ .platform{grid-row:span 4;grid-template-rows:subgrid}
+}
+@supports not (grid-template-rows:subgrid){
+ @media(min-width:851px){.platform{grid-template-rows:180px auto auto 1fr}}
+}
+@media(max-width:850px){.hero{grid-template-columns:minmax(0,1fr);gap:24px}.hero .intro{grid-row:1;text-align:center;max-width:680px;margin-inline:auto}.hero .lede{margin-inline:auto}.hero .actions{justify-content:center}.hero .preview{grid-row:2}.hero h1{font-size:clamp(34px,7vw,52px)}.platform{grid-template-rows:auto auto auto 1fr}}
