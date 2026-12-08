@@ -46,7 +46,8 @@ main.wrap>.section{max-width:1240px;margin-inline:auto}
 /* Keep the existing hero orientation and the aligned download-card tracks. */
 .install-walkthrough{direction:ltr;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.45fr);align-items:center;gap:24px;margin-top:24px}
 .install-demo{margin:0;min-width:0;border:1px solid var(--line);border-radius:16px;background:var(--surface);overflow:hidden}
-.install-demo video{display:block;width:100%;height:auto;background:#0b1115}
+.install-demo video{display:block;width:100%;height:auto;background:#0b1115;pointer-events:none}
+.install-demo video::-webkit-media-controls{display:none!important}
 .install-walkthrough .steps{grid-template-columns:minmax(0,1fr);gap:12px;margin:0}
 .install-walkthrough .steps article{display:grid;grid-template-columns:32px minmax(0,1fr);column-gap:12px;padding:16px 20px}
 .install-walkthrough .steps article>span{grid-row:span 2;margin:2px 0 0}

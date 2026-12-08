@@ -46,8 +46,9 @@ class DownloadSiteTests(unittest.TestCase):
             self.assertIn(attr, page.videos[0])
         self.assertNotIn("controls", page.videos[0])
         self.assertEqual(page.videos[1].get("id"), "install-video")
-        self.assertIn("controls", page.videos[1])
-        self.assertNotIn("autoplay", page.videos[1])
+        for attr in ("autoplay", "muted", "loop", "playsinline"):
+            self.assertIn(attr, page.videos[1])
+        self.assertNotIn("controls", page.videos[1])
         self.assertIn("images/freemcp-installation.mp4", html)
         self.assertLess(html.index('id="linux-command"'), html.index('id="install-video"'))
         self.assertIn('role="listbox"', html)
