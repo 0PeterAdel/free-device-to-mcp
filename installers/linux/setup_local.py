@@ -329,7 +329,7 @@ def service_text(root,python,ngrok):
 def verify_unit(content):
     """Parse the exact unit with systemd before replacing the installed copy.
 
-    The offline parser does not require an active user bus or start any service.
+    The offline user-scope parser does not require an active user bus or start any service.
     ExecStart uses an absolute script path; the launcher sets its child's cwd.
     """
     analyzer=shutil.which("systemd-analyze")
@@ -338,7 +338,7 @@ def verify_unit(content):
     with tempfile.TemporaryDirectory(prefix="freemcp-unit-") as tmp:
         path=Path(tmp)/"freemcp.service"
         path.write_text(content,encoding="utf-8")
-        check([analyzer,"verify","--man=no",str(path)])
+        check([analyzer,"--user","verify","--man=no",str(path)])
 
 
 def write_managed(path,content,mode=0o600):

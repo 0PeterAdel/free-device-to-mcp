@@ -221,7 +221,8 @@ class SetupTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("systemd-analyze"), "real systemd parser required")
     def test_generated_unit_passes_systemd_parser(self):
-        with tempfile.TemporaryDirectory(prefix="freemcp repo with spaces ") as tmp:
+        with tempfile.TemporaryDirectory(prefix="freemcp repo with spaces ") as tmp, \
+                patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp}):
             root=Path(tmp)
             (root/"start.py").write_text("# fixture\n",encoding="utf-8")
             unit=setup_local.service_text(root,sys.executable,"/usr/bin/ngrok")

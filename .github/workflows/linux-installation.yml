@@ -52,6 +52,9 @@ jobs:
           useradd -m -s /bin/bash freemcp-smoke
           cp -a "$GITHUB_WORKSPACE" /home/freemcp-smoke/candidate
           mkdir -p /home/freemcp-smoke/fixture-bin
+          # The real offline user-scope analyzer needs a private runtime directory.
+          runtime_dir="/run/user/$(id -u freemcp-smoke)"
+          install -d -m 0700 -o freemcp-smoke -g freemcp-smoke "$runtime_dir"
           # No systemd PID 1 in an unprivileged hosted container. Stub only the
           # exact user-manager operations; systemd-analyze still runs for real.
           cat > /home/freemcp-smoke/fixture-bin/systemctl <<'EOF'
@@ -63,4 +66,4 @@ jobs:
           EOF
           chmod 755 /home/freemcp-smoke/fixture-bin/systemctl
           chown -R freemcp-smoke:freemcp-smoke /home/freemcp-smoke
-          runuser -u freemcp-smoke -- env HOME=/home/freemcp-smoke PATH=/home/freemcp-smoke/fixture-bin:/usr/bin FREEMCP_CONTAINER_SMOKE=1 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 /home/freemcp-smoke/candidate/tests/installation/linux_smoke.py
+          runuser -u freemcp-smoke -- env HOME=/home/freemcp-smoke XDG_RUNTIME_DIR="$runtime_dir" PATH=/home/freemcp-smoke/fixture-bin:/usr/bin FREEMCP_CONTAINER_SMOKE=1 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 /home/freemcp-smoke/candidate/tests/installation/linux_smoke.py

@@ -12,11 +12,13 @@ Run `python3 setup_wizard.py` (Linux/macOS) or `py -3 setup_wizard.py` (Windows)
 
 ### Easy installation for new users
 
-Download [install-linux.sh](https://raw.githubusercontent.com/0PeterAdel/free-device-to-mcp/main/install-linux.sh), save it in Downloads, and run:
+Open Terminal as a regular user and paste the following command (requires curl). [Review the official setup script](../install-linux.sh) before running it:
 
 ```sh
-bash ~/Downloads/install-linux.sh
+bash -c 'f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/0PeterAdel/free-device-to-mcp/main/install-linux.sh -o "$f" && bash "$f"'
 ```
+
+Alternatively, the [FreeMCP download website](https://0peteradel.github.io/free-device-to-mcp/) (once GitHub Pages is enabled) has a same-origin download button for `install-linux.sh`. Save the file in Downloads and run `bash ~/Downloads/install-linux.sh` (use its actual path if different).
 
 No manual Git commands are needed. The script checks the regular-user systemd session, offers to install Git/Python if missing (only after consent), and downloads the official main checkout into `~/.local/share/FreeMCP/source`. It then opens the unified setup wizard. It refuses to overwrite a different or modified installation. Missing GTK/WebKitGTK packages and the pinned ngrok download require separate confirmation. On Ubuntu, the apt package index is refreshed only after you agree to install the missing dependencies. On Arch, no partial upgrade or unattended system upgrade is performed. If the package manager reports outdated packages, update your system using the normal distribution workflow and rerun the installer.
 
@@ -111,12 +113,12 @@ Windows private persistence now uses built-in Windows APIs through Python ctypes
 
 #### Native Windows installer preview (CI artifact, not a published release)
 
-Builds for x64, x86 and ARM64 use the self-contained native desktop executable and an explicit runtime payload. Install from a verified `FreeMCP-Setup-<rid>.exe` artifact produced by the official repository's Windows package workflow; compare the file size and SHA-256 against its accompanying JSON. These are unsigned development artifacts, not official stable release downloads. Do not bypass Windows security warnings.
+For normal users, open the [FreeMCP website](https://0peteradel.github.io/free-device-to-mcp/#windows), choose your computer type and download the public preview EXE when available. No GitHub sign-in or ZIP extraction is needed for the published preview. Builds for x64, x86 and ARM64 use the self-contained native desktop executable and an explicit runtime payload. Developers may install from a verified `FreeMCP-Setup-<rid>.exe` artifact produced by the official repository's Windows package workflow; compare the file size and SHA-256 against its accompanying JSON. These are unsigned development artifacts, not official stable release downloads. Do not bypass Windows security warnings.
 
 ##### Install and connect (no manual commands)
 
 1. Open the [Windows package workflow](https://github.com/0PeterAdel/free-device-to-mcp/actions/workflows/windows-packages.yml), select a successful **main** run and download the `windows-installer-win-x64` artifact (most PCs), `windows-installer-win-arm64` (ARM PCs), or `windows-installer-win-x86` (32-bit Windows). GitHub may require sign-in. Extract the ZIP and verify the EXE against the accompanying size and SHA-256 JSON. These are unsigned development artifacts, not official stable release downloads; do not bypass Windows security warnings.
-2. Double-click the installer as a regular user. If Python 3.11+, ngrok or Microsoft WebView2 Runtime is missing, Setup lists the missing components. Choose Yes to allow Windows Package Manager (WinGet) to download and install them with exact package IDs from its official `winget` source and user scope. Setup reuses supported Python installations, including standard per-user Python folders when PATH or the launcher is unavailable. The configuration wizard uses the same interpreter. No hash bypass or elevation is requested. If Windows App Installer is unavailable, update it from Microsoft Store and retry. A failed dependency or declined installation stops Setup rather than installing an incomplete app.
+2. Double-click the installer as a regular user. If Python 3.11+, ngrok or Microsoft WebView2 Runtime is missing, Setup lists the missing components. Choose Yes to allow Windows Package Manager (WinGet) to download and install them with exact package IDs from its official `winget` source and user scope. Setup reuses supported Python installations, including standard per-user Python folders when PATH or the launcher is unavailable. The configuration wizard uses the same interpreter. No hash bypass or elevation is requested. If Windows App Installer is unavailable, Setup opens the official Microsoft Store listing and offers Retry. If Store is unavailable, Setup offers the official Microsoft App Installer download. Install or update it, then click Retry; no terminal commands are needed. If Windows policy blocks installation, contact your device administrator. A failed dependency or declined installation stops Setup rather than installing an incomplete app.
 3. At Finish, leave **Configure your ngrok account** selected. You can also open **Configure FreeMCP** from the Start Menu later. This opens a guided local console, not a separate command you need to type.
 4. FreeMCP opens the exact [Authtoken dashboard](https://dashboard.ngrok.com/get-started/your-authtoken). Sign in or create a free account, copy the Authtoken or full setup command and paste into the hidden local input. Confirm saving it. Existing configured credentials may be retained; enter `o` to reopen the page. Do not share tokens in chat, screenshots or issues.
 5. FreeMCP opens [Share Localhost](https://dashboard.ngrok.com/get-started/share-localhost). Copy your assigned HTTPS domain (or the example command containing `--url`). If the page does not show it, open [Domains](https://dashboard.ngrok.com/domains). Do not run the ngrok command yourself. Choose the session duration and confirm your settings.
