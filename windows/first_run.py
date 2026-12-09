@@ -163,8 +163,8 @@ def gui_save(data, *, config_api=start, run=subprocess.run, run_probe=setup_wiza
         raise ValueError("Invalid Authtoken.")
     # Validate token syntax before optional network/package changes.
     token = token_value(raw) if raw.strip() else None
-    if token is None and data.get("keep") is not True:
-        raise ValueError("Enter your Authtoken or explicitly keep your existing ngrok configuration.")
+    if token is None and not run_probe([binary, "config", "check"]):
+        raise ValueError("Enter your Authtoken to configure ngrok.")
     if data.get("screen_capture") is True:
         import importlib.util
         if importlib.util.find_spec("PIL") is None:
@@ -193,6 +193,16 @@ def gui_command(action):
             from desktop_app import offline_html
             print(offline_html())
             return 0
+        if action == "--control-js":
+            from desktop_app import CONTROL_SCRIPT
+            script = CONTROL_SCRIPT.replace("window.webkit.messageHandlers.freemcpService.postMessage", "globalThis.freemcpNativeAction")
+            script = script.replace("\'about:blank\'", "\'https://freemcp-offline.invalid/\'")
+            script = script.replace("header.prepend(group);", """header.prepend(group);
+  const configure=document.createElement(\'button\');configure.type=\'button\';configure.textContent=\'Configure ngrok\';configure.addEventListener(\'click\',e=>{if(e.isTrusted&&!configure.disabled)globalThis.freemcpNativeAction(\'configure-ngrok\');});group.append(configure);
+  window.freemcpWindowsState=s=>{buttons.start.disabled=!s.canStart;buttons.stop.disabled=!s.canStop;configure.disabled=!s.canConfigure;};
+""")
+            print(script)
+            return 0
         if sys.platform != "win32" or setup_wizard.regular_user("Windows") is not True:
             raise ValueError("Run FreeMCP as a regular Windows user.")
         if action == "--gui-status":
@@ -211,7 +221,7 @@ def gui_command(action):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 2 and sys.argv[1] in ("--gui-status", "--gui-save", "--offline-html"):
+    if len(sys.argv) == 2 and sys.argv[1] in ("--gui-status", "--gui-save", "--offline-html", "--control-js"):
         raise SystemExit(gui_command(sys.argv[1]))
     result = main()
     if sys.stdin.isatty():

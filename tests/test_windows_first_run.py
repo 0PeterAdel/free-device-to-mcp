@@ -75,8 +75,11 @@ class FirstRunTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             first_run.gui_save({**data, "origin": "https://invalid.example"}, config_api=api, run=run, run_probe=lambda _: True)
         run.assert_not_called()
+        run.reset_mock()
+        self.assertEqual(first_run.gui_save({**data, "token": ""}, config_api=api, run=run, run_probe=lambda _: True), {"ok": True})
+        run.assert_not_called()
         with self.assertRaises(ValueError):
-            first_run.gui_save({**data, "token": ""}, config_api=api, run=run, run_probe=lambda _: True)
+            first_run.gui_save({**data, "token": ""}, config_api=api, run=run, run_probe=lambda argv: argv[-1] == "version")
 
     def test_installer_probes_all_dependencies_even_when_silent(self):
         source = (Path(__file__).resolve().parents[1] / "windows/installer/FreeMCP.iss").read_text(encoding="utf-8")
@@ -129,6 +132,19 @@ class FirstRunTests(unittest.TestCase):
         self.assertIn("ProbeNgrokPackages", source)
         self.assertIn("WindowsApps", source)
         self.assertNotIn("DelTree(", source)
+
+    def test_setup_control_source_is_shared_and_manual(self):
+        root = Path(__file__).resolve().parents[1]
+        host = (root / "windows/FreeMCP.Desktop/Program.cs").read_text(encoding="utf-8")
+        dialog = (root / "windows/FreeMCP.Desktop/SetupDialog.cs").read_text(encoding="utf-8")
+        self.assertIn("Page.createIsolatedWorld", host)
+        self.assertIn("SetNativeControlsVisible(false)", host)
+        self.assertIn("IsWebMessageEnabled = false", host)
+        self.assertIn("executionContextId", host)
+        self.assertIn("CapturePreviewAsync", host)
+        self.assertNotIn("Shown+=", dialog)
+        self.assertNotIn("Keep my existing ngrok configuration", dialog)
+        self.assertIn("SetupLoading", dialog)
 
     def test_winget_ngrok_is_found_without_path_refresh(self):
         with tempfile.TemporaryDirectory() as directory:

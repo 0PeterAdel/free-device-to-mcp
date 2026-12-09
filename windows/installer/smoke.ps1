@@ -79,7 +79,19 @@ try {
     if ($p.ExitCode -ne 0) { throw 'Installed graphical setup self-test failed.' }
     $offline = & $python -X utf8 -B (Join-Path $root 'windows/first_run.py') --offline-html
     if ($LASTEXITCODE -ne 0 -or ($offline -join "`n") -notmatch 'Bridge offline' -or ($offline -join "`n") -notmatch 'Local device bridge') { throw 'Installed shared offline HTML is missing.' }
+    $control = & $python -X utf8 -B (Join-Path $root 'windows/first_run.py') --control-js
+    if ($LASTEXITCODE -ne 0 -or ($control -join "`n") -notmatch 'freemcpNativeAction' -or ($control -join "`n") -notmatch 'desktop-service-controls' -or ($control -join "`n") -match 'window.webkit.messageHandlers.freemcpService.postMessage') { throw 'Shared desktop controls were not adapted.' }
     Write-Host 'GRAPHICAL SETUP AND SHARED OFFLINE DOCUMENT PASS'
+    $captureDir = Join-Path (Get-Location) 'windows-visual-results'
+    New-Item -ItemType Directory -Force -Path $captureDir | Out-Null
+    $capture = Join-Path $captureDir "offline-$Rid.png"
+    $ui = Start-Process -FilePath (Join-Path $root 'FreeMCP.Desktop.exe') -ArgumentList ('--shared-ui-self-test "' + $python + '" "' + $root + '" "' + $capture + '"') -PassThru
+    if (-not $ui.WaitForExit(90000)) { Stop-Process -Id $ui.Id -Force; throw 'Shared WebView2 UI timed out.' }
+    if ($ui.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $capture)) {
+        if (Test-Path -LiteralPath "$capture.failure.txt") { Get-Content -LiteralPath "$capture.failure.txt" | Write-Host }
+        throw "Shared WebView2 UI failed ($($ui.ExitCode))."
+    }
+    Write-Host 'REAL WEBVIEW2 SHARED OFFLINE UI AND ISOLATED CONTROLS PASS'
     # Read-only check may legitimately report blocked ngrok/regular-user
     # prerequisites on the hosted runner. Assert valid JSON, not readiness.
     $assessmentJson = & $python -B (Join-Path $root 'setup_wizard.py') --json
