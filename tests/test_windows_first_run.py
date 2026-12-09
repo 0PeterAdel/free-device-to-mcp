@@ -75,8 +75,11 @@ class FirstRunTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             first_run.gui_save({**data, "origin": "https://invalid.example"}, config_api=api, run=run, run_probe=lambda _: True)
         run.assert_not_called()
+        run.reset_mock()
+        self.assertEqual(first_run.gui_save({**data, "token": ""}, config_api=api, run=run, run_probe=lambda _: True), {"ok": True})
+        run.assert_not_called()
         with self.assertRaises(ValueError):
-            first_run.gui_save({**data, "token": ""}, config_api=api, run=run, run_probe=lambda _: True)
+            first_run.gui_save({**data, "token": ""}, config_api=api, run=run, run_probe=lambda argv: argv[-1] == "version")
 
     def test_installer_probes_all_dependencies_even_when_silent(self):
         source = (Path(__file__).resolve().parents[1] / "windows/installer/FreeMCP.iss").read_text(encoding="utf-8")

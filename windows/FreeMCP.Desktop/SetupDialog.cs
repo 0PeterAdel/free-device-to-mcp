@@ -42,7 +42,6 @@ internal sealed class SetupDialog : Form
     private const string DomainPage = "https://dashboard.ngrok.com/domains";
     private readonly TextBox token = new() { Dock=DockStyle.Fill, UseSystemPasswordChar=true };
     private readonly TextBox domain = new() { Dock=DockStyle.Fill };
-    private readonly CheckBox keep = new() { Text="Keep my existing ngrok configuration", AutoSize=true };
     private readonly Button save = new() { Text="Save & continue", AutoSize=true };
     private readonly CheckBox screenCapture = new() { Text="Install optional screen capture support (Pillow)", AutoSize=true };
     private readonly Label status = new() { AutoSize=true, MaximumSize=new Size(470,0) };
@@ -103,7 +102,7 @@ internal sealed class SetupDialog : Form
         }
         foreach(var c in items) Paint(c);
     }
-    internal SetupDialog(string python,string root,SetupState state,bool openTokenPage=true)
+    internal SetupDialog(string python,string root,SetupState state)
     {
         this.python=python;this.root=root;this.state=state;
         Text="FreeMCP | Setup";
@@ -136,11 +135,11 @@ internal sealed class SetupDialog : Form
         }
         var account=Card("01   Authtoken");
         account.AddRow(new Label{Text="Copy your token from ngrok. It stays on this device.",AutoSize=true,MaximumSize=new Size(480,0)});
-        var tokenPage=new Button{Text="Open Authtoken page",AutoSize=true};tokenPage.Click+=(_,_)=>OpenPage(TokenPage);account.AddRow(tokenPage);
+        var tokenPage=new Button{Text="Get Authtoken ↗",AutoSize=true,MinimumSize=new Size(150,34)};tokenPage.Click+=(_,_)=>OpenPage(TokenPage);account.AddRow(tokenPage);
         account.AddRow(token);
-        keep.Enabled=state.Configured;keep.Checked=state.Configured && state.Origin.Length>0;account.AddRow(keep);
+        token.PlaceholderText=state.Configured?"Saved configuration • leave blank to keep it":"Paste your Authtoken";
         var address=Card("02   Assigned domain");
-        var domainPage=new Button{Text="Open ngrok domains",AutoSize=true};domainPage.Click+=(_,_)=>OpenPage(DomainPage);address.AddRow(domainPage);
+        var domainPage=new Button{Text="Get assigned domain ↗",AutoSize=true,MinimumSize=new Size(150,34)};domainPage.Click+=(_,_)=>OpenPage(DomainPage);address.AddRow(domainPage);
         domain.Text=state.Origin;address.AddRow(domain);
         screenCapture.Checked=!state.ScreenCapture;screenCapture.Visible=!state.ScreenCapture;Add(screenCapture);
         save.Name="setup-primary";
@@ -154,38 +153,43 @@ internal sealed class SetupDialog : Form
         FormClosing+=(_,e)=>{if(saving)e.Cancel=true;};
         Controls.Add(layout);ApplyPalette(this);
         Load+=(_,_)=>{var area=Screen.FromControl(this).WorkingArea;Size=new Size(Math.Min(Width,area.Width),Math.Min(Height,area.Height));};
-        Shown+=(_,_)=>{if(openTokenPage && state.Agent && !state.Configured) OpenPage(TokenPage);};
     }
     internal static void SelfTest()
     {
         // Exercise real controls, without opening the browser, saving a token or starting an agent.
-        using var fresh = new SetupDialog("", "", new("",60,true,false,true,false),false);
+        using var fresh = new SetupDialog("", "", new("",60,true,false,true,false));
         fresh.Show();
         Application.DoEvents();
         if (!fresh.token.Visible || !fresh.token.UseSystemPasswordChar ||
             !fresh.domain.Visible || !fresh.save.Visible || !fresh.save.Enabled ||
-            fresh.keep.Enabled || !fresh.screenCapture.Checked)
+            fresh.token.PlaceholderText.Contains("Saved") || !fresh.screenCapture.Checked)
             throw new InvalidOperationException("Fresh graphical setup controls are incorrect.");
         fresh.Close();
-        using var missing = new SetupDialog("", "", new("",60,false,false,true,false),false);
+        using var missing = new SetupDialog("", "", new("",60,false,false,true,false));
         if (missing.save.Enabled) throw new InvalidOperationException("Missing dependency can be accepted.");
-        using var saved = new SetupDialog("", "", new("https://fixture.ngrok-free.dev",60,true,true,true,true),false);
-        if (!saved.keep.Checked || saved.domain.Text != "https://fixture.ngrok-free.dev")
+        using var saved = new SetupDialog("", "", new("https://fixture.ngrok-free.dev",60,true,true,true,true));
+        if (!saved.token.PlaceholderText.Contains("Saved") || saved.domain.Text != "https://fixture.ngrok-free.dev")
             throw new InvalidOperationException("Existing setup is not preserved.");
     }
     private async Task SaveAsync()
     {
         if(saving)return;
-        saving=true;save.Enabled=false;status.Text="Saving and verifying local ngrok configuration…";
+        saving=true;save.Enabled=false;
+        using var loading=new SetupLoading(this);
+        loading.Show(this);Enabled=false;
+        bool success=false;
         try
         {
-            var payload=JsonSerializer.Serialize(new {origin=domain.Text,minutes=state.Minutes,token=token.Text,keep=keep.Checked,screen_capture=screenCapture.Checked && !state.ScreenCapture});
+            var payload=JsonSerializer.Serialize(new {origin=domain.Text,minutes=state.Minutes,token=token.Text,screen_capture=screenCapture.Checked && !state.ScreenCapture});
             await HelperAsync(python,root,"--gui-save",payload);
             token.Clear();
-            saving=false;DialogResult=DialogResult.OK;Close();
+            success=true;
         }
         catch {status.Text="Could not save setup. Check your token, assigned ngrok domain and installed ngrok agent.";}
-        finally {saving=false;if(!IsDisposed)save.Enabled=true;}
+        finally {
+            loading.Complete();saving=false;
+            if(!IsDisposed){ if(success){DialogResult=DialogResult.OK;Close();} else {Enabled=true;Activate();save.Enabled=true;} }
+        }
     }
 }
 
@@ -208,4 +212,24 @@ internal sealed class SetupCard : TableLayoutPanel
         using var edge=new Pen(Color.FromArgb(120,BackColor.GetBrightness()<.5f?Color.LightSteelBlue:Color.White));
         e.Graphics.DrawRectangle(edge,0,0,Width-1,Height-1);
     }
+}
+
+internal sealed class SetupLoading : Form
+{
+    private bool complete;
+    internal SetupLoading(Form owner)
+    {
+        Text="FreeMCP | Preparing";StartPosition=FormStartPosition.CenterParent;
+        AutoScaleMode=AutoScaleMode.Dpi;Size=new Size(380,180);
+        FormBorderStyle=FormBorderStyle.FixedDialog;ControlBox=false;ShowInTaskbar=false;
+        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=1,RowCount=3};
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        layout.Controls.Add(new Label{Text="Saving your setup",AutoSize=true,Font=new Font(SystemFonts.MessageBoxFont.FontFamily,14,FontStyle.Bold)},0,0);
+        layout.Controls.Add(new Label{Text="Verifying ngrok and preparing your device…",AutoSize=true},0,1);
+        layout.Controls.Add(new ProgressBar{Style=ProgressBarStyle.Marquee,MarqueeAnimationSpeed=30,Dock=DockStyle.Top,Height=12,Margin=new Padding(0,16,0,0)},0,2);
+        Controls.Add(layout);SetupDialog.ApplyPalette(this);
+        FormClosing+=(_,e)=>{if(!complete)e.Cancel=true;};
+    }
+    internal void Complete(){complete=true;Close();}
 }
