@@ -52,6 +52,36 @@ class ReliableJobs(unittest.TestCase):
         self.assertTrue(page['stdout'].startswith('x'))
         self.assertEqual(m.list_commands(self.s)['jobs'][0]['id'],jid)
 
+    def test_live_utf8_output_character_pagination(self):
+        # Write bytes explicitly to avoid Windows console encoding/newline translation.
+        # The first flush crosses a character page boundary while still running.
+        expected = "éع" * (m.OUTPUT_PAGE // 2 + 5) + "終"
+        # Generate repeated UTF-8 bytes in the child rather than an oversized argv.
+        code = ("import sys,time;sys.stdout.buffer.write(bytes([195,169,216,185])*"
+                + str(m.OUTPUT_PAGE // 2 + 5)
+                + ");sys.stdout.buffer.flush();time.sleep(2);"
+                "sys.stdout.buffer.write(bytes([231,181,130]));sys.stdout.buffer.flush()")
+        jid = m.queue_command(self.s, self.args(code))["id"]
+        live = self.until(jid, lambda j: j["stdout_has_more"])
+        self.assertEqual(live["status"], "running")
+        self.assertEqual(live["stdout"], expected[:m.OUTPUT_PAGE])
+        self.assertEqual(live["stdout_next_offset"], m.OUTPUT_PAGE)
+        final = self.done(jid)
+        self.assertEqual(final["status"], "success")
+        self.assertFalse(final["truncated"])
+        self.assertFalse(final["output_incomplete"])
+        pages, offset = [], 0
+        while True:
+            page = m.job_status(self.s, jid, offset)
+            pages.append(page["stdout"])
+            self.assertEqual(page["stdout_next_offset"], offset + len(page["stdout"]))
+            self.assertEqual(page["stdout_available_chars"], len(expected))
+            if not page["stdout_has_more"]:
+                break
+            self.assertGreater(page["stdout_next_offset"], offset)
+            offset = page["stdout_next_offset"]
+        self.assertEqual("".join(pages), expected)
+
     def test_timeout_and_cancel(self):
         jid=m.queue_command(self.s,self.args('import time; time.sleep(8)',timeout_seconds=1))['id']
         result=self.done(jid)
@@ -80,6 +110,22 @@ class ReliableJobs(unittest.TestCase):
             m.cancel_command(self.s,jid)
         self.assertLessEqual(len(self.s.jobs),m.MAX_JOBS)
         with self.assertRaisesRegex(ValueError,'not repeated'):m.queue_command(self.s,args)
+
+    def test_request_id_length_boundaries(self):
+        self.s.full_until = 0
+        for key in ("a" * 7, "a" * 65, "invalid!", "é" * 8):
+            with self.subTest(rejected=key):
+                with self.assertRaisesRegex(ValueError, "Invalid request_id"):
+                    m.queue_command(self.s, self.args("print(1)", request_id=key))
+                with self.assertRaisesRegex(ValueError, "Invalid request_id"):
+                    m.list_commands(self.s, request_id=key)
+        self.assertEqual(len(self.s.jobs), 0)
+        for key in ("Ab09_-xy", "a" * 64):
+            with self.subTest(accepted=key):
+                job = m.queue_command(self.s, self.args("print(1)", request_id=key))
+                self.assertEqual(job["status"], "awaiting approval")
+                self.assertEqual([j["id"] for j in m.list_commands(self.s, request_id=key)["jobs"]], [job["id"]])
+                self.assertEqual(m.cancel_command(self.s, job["id"])["status"], "cancelled")
 
     def test_request_id_conflict(self):
         self.s.full_until=0
