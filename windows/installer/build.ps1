@@ -39,6 +39,27 @@ try {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
         Copy-Item -LiteralPath $source -Destination $dest
     }
+    # Reuse the actual shared dashboard logo, rather than a generic Setup icon.
+    $source = Get-Content -LiteralPath (Join-Path $root 'prototype/free_device_to_mcp.py') -Raw
+    $match = [regex]::Match($source, "ICON_PNG=base64\.b64decode\('([A-Za-z0-9+/=]+)'\)")
+    if (-not $match.Success) { throw 'Shared FreeMCP logo not found' }
+    [IO.File]::WriteAllBytes((Join-Path $stage 'FreeMCP-brand.png'), [Convert]::FromBase64String($match.Groups[1].Value))
+    # Inno's tall illustration is not a square icon. Create proportionate
+    # artwork with a centered, unscaled brand mark and matching light/dark canvas.
+    Add-Type -AssemblyName System.Drawing
+    $logo = [System.Drawing.Image]::FromFile((Join-Path $stage 'FreeMCP-brand.png'))
+    try {
+        foreach ($mode in @('light','dark')) {
+            $image = [System.Drawing.Bitmap]::new(164,314)
+            $graphics = [System.Drawing.Graphics]::FromImage($image)
+            try {
+                $graphics.Clear([System.Drawing.Color]::FromArgb($(if ($mode -eq 'dark') { 16 } else { 216 }),$(if ($mode -eq 'dark') { 17 } else { 216 }),$(if ($mode -eq 'dark') { 22 } else { 213 })))
+                $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                $graphics.DrawImage($logo,38,105,88,88)
+                $image.Save((Join-Path $stage "wizard-$mode.png"),[System.Drawing.Imaging.ImageFormat]::Png)
+            } finally { $graphics.Dispose(); $image.Dispose() }
+        }
+    } finally { $logo.Dispose() }
     Copy-Item -LiteralPath $desktop -Destination (Join-Path $stage 'FreeMCP.Desktop.exe')
     Set-Content -LiteralPath (Join-Path $stage 'package-managed.txt') -Value "FreeMCP installer-managed $Version $Rid" -Encoding ascii
     & $iscc "/DRid=$Rid" "/DStageDir=$stage" "/DOutputDir=$out" "/DVersion=$Version" (Join-Path $PSScriptRoot 'FreeMCP.iss')

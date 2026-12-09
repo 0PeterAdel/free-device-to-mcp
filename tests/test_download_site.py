@@ -60,16 +60,24 @@ class DownloadSiteTests(unittest.TestCase):
         self.assertLess(html.index('<div class="intro">'), html.index('<div class="preview">'))
         self.assertLess(html.index('<div class="steps">'), html.index('<figure class="install-demo">'))
         for rid in ("win-x64", "win-x86", "win-arm64"):
-            self.assertIn("releases/download/v0.3.4-preview.1/FreeMCP-Setup-" + rid + ".exe", html)
-        self.assertIn('id="windows-download" class="button primary platform-action" href="https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.4-preview.1/FreeMCP-Setup-win-x64.exe"', html)
+            self.assertIn("releases/download/v0.3.7-preview.1/FreeMCP-Setup-" + rid + ".exe", html)
+        self.assertIn('id="windows-download" class="button primary platform-action" href="https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.7-preview.1/FreeMCP-Setup-win-x64.exe"', html)
         self.assertNotIn("/actions/workflows/windows-packages.yml", html)
         js = (ROOT / "docs/site.js").read_text(encoding="utf-8")
-        self.assertIn("releases/download/v0.3.4-preview.1/", js)
+        self.assertIn("releases/download/v0.3.7-preview.1/", js)
         self.assertIn("rids.includes", js)
         self.assertIn("grid-template-rows:subgrid", (ROOT / "docs/site.css").read_text(encoding="utf-8"))
         workflow = (ROOT / ".github/workflows/windows-packages.yml").read_text(encoding="utf-8")
         self.assertIn("needs: package", workflow)
+        # Historical automatic publisher remains deliberately frozen.
+        self.assertIn("if: false", workflow)
         self.assertIn("gh release create v0.3.4-preview.1", workflow)
+        self.assertNotIn("v0.3.4-preview.1", html)
+        self.assertNotIn("v0.3.4-preview.1", js)
+        self.assertNotIn("v0.3.5-preview.1", html)
+        self.assertNotIn("v0.3.5-preview.1", js)
+        self.assertNotIn("v0.3.6-preview.1", html)
+        self.assertNotIn("v0.3.6-preview.1", js)
         self.assertIn("--draft --prerelease", workflow)
 
     def test_command_matches_docs(self):

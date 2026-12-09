@@ -4,7 +4,7 @@ from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = (ROOT / "docs/index.html").as_uri()
-BASE = "https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.4-preview.1/"
+BASE = "https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.7-preview.1/"
 OUT = ROOT / "visual-results"
 
 
@@ -17,7 +17,7 @@ def box(page, selector):
 def main():
     OUT.mkdir(exist_ok=True)
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        browser = playwright.chromium.launch(channel="chrome")
         page = browser.new_page(viewport={"width": 1440, "height": 1000}, reduced_motion="reduce")
         # Use only the local website and local walkthrough asset. Never fetch
         # release EXEs or depend on the external promo video in this test.
@@ -68,6 +68,8 @@ def main():
         page.wait_for_function("document.getElementById('install-video').paused")
         assert video.evaluate("el => el.currentTime === 0")
         video.scroll_into_view_if_needed()
+        page.wait_for_function("document.getElementById('install-video').readyState >= 2 || document.getElementById('install-video').error !== null", timeout=30000)
+        assert video.evaluate("el => el.error === null"), video.evaluate("el => ({error:el.error?.message,code:el.error?.code,ready:el.readyState,source:el.currentSrc})")
         page.wait_for_function("""() => {
             const v = document.getElementById('install-video');
             return !v.paused && v.currentTime > 0;

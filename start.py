@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -36,23 +37,87 @@ def config_path(platform=None, environ=None, home=None):
     return legacy if legacy.exists() and not native.exists() else native
 
 
-def ngrok_binary(platform=None, environ=None, home=None, which=None):
-    """Find ngrok on PATH plus common Windows install locations."""
+MIN_NGROK_URL_VERSION = (3, 16, 0)
+MIN_NGROK_FREE_VERSION = (3, 30, 0)
+
+
+def parse_ngrok_version(text):
+    """Parse an ngrok agent version tuple from `ngrok version` output."""
+    if not isinstance(text, str):
+        return None
+    match = re.search(r"\bngrok\s+version\s+(\d+)\.(\d+)(?:\.(\d+))?\b", text)
+    if not match:
+        return None
+    return tuple(int(part or 0) for part in match.groups())
+
+
+def ngrok_version(binary, *, run=subprocess.run):
+    """Return the parsed ngrok agent version tuple, or None when unavailable."""
+    if not binary:
+        return None
+    kwargs = {"stdin": subprocess.DEVNULL, "capture_output": True, "text": True,
+              "timeout": 8, "check": False}
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    try:
+        result = run([str(binary), "version"], **kwargs)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return parse_ngrok_version((result.stdout or "") + "\n" + (result.stderr or ""))
+
+
+def ngrok_binary(platform=None, environ=None, home=None, which=None, probe=None):
+    """Find ngrok; native Windows calls reject broken aliases before returning.
+
+    Explicit platform overrides support offline location fixtures; tests may
+    inject a probe to exercise broken-executable recovery without executing it.
+    """
+    native_windows = platform is None and os.name == "nt"
     platform = os.name if platform is None else platform
+    versions = {}
+    if probe is None and native_windows:
+        def probe(path):
+            try:
+                result = subprocess.run([str(path), "version"], stdin=subprocess.DEVNULL,
+                                        capture_output=True, text=True, timeout=8, check=False,
+                                        creationflags=subprocess.CREATE_NO_WINDOW)
+            except (OSError, subprocess.SubprocessError):
+                return False
+            if result.returncode != 0:
+                return False
+            versions[str(path)] = parse_ngrok_version((result.stdout or "") + "\n" + (result.stderr or ""))
+            return True
+    def usable(path):
+        return bool(path) and (probe is None or probe(path))
+    def supported(path):
+        version = versions.get(str(path))
+        return version is None or version >= MIN_NGROK_FREE_VERSION
     environ = os.environ if environ is None else environ
     home = Path.home() if home is None else Path(home)
     which = shutil.which if which is None else which
+    fallback = None
     found = which("ngrok")
-    if found:
-        return found
+    if usable(found):
+        if supported(found):
+            return found
+        fallback = found
     if platform == "nt":
         roots = [home / "ngrok", home / "scoop" / "shims",
                  home / "AppData" / "Local" / "ngrok",
-                 home / "AppData" / "Local" / "Microsoft" / "WinGet" / "Links"]
+                 home / "AppData" / "Local" / "Microsoft" / "WinGet" / "Links",
+                 home / "AppData" / "Local" / "Microsoft" / "WindowsApps"]
+        packages = [home / "AppData" / "Local" / "Microsoft" / "WinGet" / "Packages"]
         if environ.get("LOCALAPPDATA"):
-            roots.append(Path(environ["LOCALAPPDATA"]) / "Microsoft" / "WinGet" / "Links")
-        if environ.get("PROGRAMFILES"):
-            roots.append(Path(environ["PROGRAMFILES"]) / "WinGet" / "Links")
+            local = Path(environ["LOCALAPPDATA"]) / "Microsoft"
+            roots.extend([local / "WinGet" / "Links", local / "WindowsApps"])
+            packages.append(local / "WinGet" / "Packages")
+        for key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "ProgramW6432"):
+            if environ.get(key):
+                pf = Path(environ[key])
+                roots.extend([pf / "WinGet" / "Links", pf / "ngrok"])
+                packages.append(pf / "WinGet" / "Packages")
         for key in ("LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"):
             value = environ.get(key)
             if value:
@@ -64,12 +129,20 @@ def ngrok_binary(platform=None, environ=None, home=None, which=None):
         if system_drive:
             roots.append(Path(system_drive + "\\") / "ngrok")
         candidates = [root / "ngrok.exe" for root in roots]
+        for folder in dict.fromkeys(packages):
+            try:
+                candidates.extend(p / "ngrok.exe" for p in sorted(folder.glob("Ngrok.Ngrok_*")))
+            except OSError:
+                continue
     else:
         candidates = [home / ".local" / "bin" / "ngrok"]
     for candidate in candidates:
-        if candidate.is_file():
-            return str(candidate)
-    return None
+        if candidate.is_file() and usable(str(candidate)):
+            if supported(candidate):
+                return str(candidate)
+            if fallback is None:
+                fallback = str(candidate)
+    return fallback
 
 
 CONFIG = config_path()
@@ -267,7 +340,13 @@ def main():
     if args.desktop_child and not args.no_app:parser.error('--desktop-child requires --no-app')
     stop=desktop_stop_event(sys.stdin) if args.desktop_child else threading.Event()
     tunnel = bridge = screen = None
+    phase = "configuration"
+    def stage(value):
+        nonlocal phase
+        phase = value
+        if args.desktop_child: print("FREEMCP_STARTUP:" + value, file=sys.stderr, flush=True)
     try:
+        stage("configuration")
         cfg = load_config()
         minutes = None if args.no_expiration else args.minutes if args.minutes is not None else cfg.get("minutes", 60)
         duration_args = duration_arguments(minutes)
@@ -278,6 +357,7 @@ def main():
             result=launch_native(ROOT,sys.executable,native_origin,minutes)
             if result is not None:return result
         if stop.is_set():return 0
+        stage("existing-agent")
         existing = read_tunnels()
         found = matching_origins(existing)
         origin = args.url or cfg.get("origin")
@@ -287,22 +367,41 @@ def main():
             if not sys.stdin.isatty():
                 raise ValueError("Specify --url on first launch.")
             origin = input("Your assigned ngrok HTTPS URL: ").strip()
+        stage("configuration")
         origin = ngrok_origin(origin)
         if stop.is_set():return 0
+        stage("existing-agent")
         if existing is not None:
             if origin not in found:
                 raise RuntimeError("Existing ngrok agent does not forward that hostname to 127.0.0.1:8769. Check your existing tunnel; it will not be stopped or changed.")
             print("Reusing existing ngrok tunnel:", origin, flush=True)
         else:
+            stage("ngrok-executable")
             binary = ngrok_binary()
             if not binary:
                 raise RuntimeError("Install and authenticate ngrok first using its official setup instructions.")
+            version = ngrok_version(binary)
+            if version is not None and version < MIN_NGROK_URL_VERSION:
+                stage("ngrok-outdated")
+                raise RuntimeError(
+                    "Installed ngrok agent (" + ".".join(map(str, version)) +
+                    ") is too old and does not support --url. Run 'ngrok update' or rerun FreeMCP Setup, then retry."
+                )
+            stage("ngrok-start")
             tunnel = subprocess.Popen([binary, "http", "http://127.0.0.1:8769", "--url="+origin, "--inspect=false", "--log=stdout"], stdin=subprocess.DEVNULL)
             deadline = time.monotonic()+30
             while time.monotonic()<deadline:
                 if stop.is_set():return 0
                 if tunnel.poll() is not None:
+                    if version is not None and version < MIN_NGROK_FREE_VERSION:
+                        stage("ngrok-outdated")
+                        raise RuntimeError(
+                            "ngrok " + ".".join(map(str, version)) +
+                            " exited; free accounts require a newer ngrok agent. Run 'ngrok update' or rerun FreeMCP Setup, then retry."
+                        )
+                    stage("ngrok-start")
                     raise RuntimeError("ngrok exited; check its local authentication and hostname.")
+                stage("ngrok-forwarding")
                 if origin in matching_origins(read_tunnels()):
                     break
                 if stop.wait(.5):return 0
@@ -314,7 +413,8 @@ def main():
         if not args.no_app:
             argv.append("--app")
         print("Launching bridge:", origin+"/mcp", flush=True)
-        bridge = subprocess.Popen(argv, cwd=ROOT)
+        stage("bridge-start")
+        bridge = subprocess.Popen(argv, cwd=ROOT, stdin=subprocess.DEVNULL)
         helper_argv=screen_helper_arguments(args.screen_helper or default_windows_screen_helper(os.name,args.no_app,args.desktop_child))
         if helper_argv:
             # Same terminal; no new application window. Do not restart a failed
@@ -326,8 +426,10 @@ def main():
                 print('Optional screen helper stopped; screen grants expire. Bridge remains running.',flush=True)
                 screen=None
             if tunnel is not None and tunnel.poll() is not None:
+                stage("tunnel-exited")
                 raise RuntimeError("Owned tunnel stopped; shutting down bridge.")
             stop.wait(.5)
+        if not stop.is_set(): stage("bridge-exited")
         return 0 if stop.is_set() else bridge.returncode
     except KeyboardInterrupt:
         return 0

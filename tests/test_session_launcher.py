@@ -164,6 +164,51 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(start.ngrok_binary(platform='posix',environ={},home=home,which=lambda name:None),str(posix))
             self.assertEqual(start.ngrok_binary(platform='nt',environ={},home=home,which=lambda name:'C:/bin/ngrok.exe'),'C:/bin/ngrok.exe')
 
+    def test_parse_ngrok_version(self):
+        self.assertEqual(start.parse_ngrok_version('ngrok version 3.3.1\n'), (3, 3, 1))
+        self.assertEqual(start.parse_ngrok_version('ngrok version 3.39.13\r\n'), (3, 39, 13))
+        self.assertEqual(start.parse_ngrok_version('ngrok version 4.0'), (4, 0, 0))
+        self.assertIsNone(start.parse_ngrok_version(''))
+        self.assertIsNone(start.parse_ngrok_version(None))
+
+    def test_outdated_ngrok_emits_outdated_stage_before_launch(self):
+        with mock.patch.object(start,'read_tunnels',return_value=None), \
+             mock.patch.object(start,'load_config',return_value={'origin':'https://fixture.ngrok-free.dev','minutes':60}), \
+             mock.patch.object(start,'ngrok_binary',return_value='ngrok'), \
+             mock.patch.object(start,'ngrok_version',return_value=(3,3,1)), \
+             mock.patch.object(start.subprocess,'Popen') as popen, \
+             mock.patch.object(sys,'argv',['start.py','--no-app','--desktop-child']), \
+             mock.patch.object(sys,'stdin',io.StringIO('')), \
+             mock.patch.object(start,'desktop_stop_event',return_value=threading.Event()), \
+             non_root_launcher():
+            stderr=io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(start.main(),1)
+        self.assertIn('FREEMCP_STARTUP:ngrok-outdated',stderr.getvalue())
+        self.assertIn('3.3.1',stderr.getvalue())
+        popen.assert_not_called()
+
+    def test_outdated_free_tier_ngrok_exit_emits_outdated_stage(self):
+        exited=SimpleNamespace(poll=lambda:1,terminate=lambda:None,wait=lambda timeout=None:1,kill=lambda:None)
+        with mock.patch.object(start,'read_tunnels',return_value=None), \
+             mock.patch.object(start,'load_config',return_value={'origin':'https://fixture.ngrok-free.dev','minutes':60}), \
+             mock.patch.object(start,'ngrok_binary',return_value='ngrok'), \
+             mock.patch.object(start,'ngrok_version',return_value=(3,20,0)), \
+             mock.patch.object(start.subprocess,'Popen',return_value=exited), \
+             mock.patch.object(sys,'argv',['start.py','--no-app','--desktop-child']), \
+             mock.patch.object(sys,'stdin',io.StringIO('')), \
+             mock.patch.object(start,'desktop_stop_event',return_value=threading.Event()), \
+             non_root_launcher():
+            stderr=io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(start.main(),1)
+        self.assertIn('FREEMCP_STARTUP:ngrok-outdated',stderr.getvalue())
+        self.assertIn('3.20.0',stderr.getvalue())
+
+    def test_doubled_ngrok_domain_rejected(self):
+        with self.assertRaises(ValueError):
+            start.ngrok_origin('fixture.ngrok-free.devfixture.ngrok-free.dev')
+
 class SessionTests(unittest.TestCase):
     def setUp(self):
         self.state=SimpleNamespace(deadline=time.monotonic()+60,full_until=time.monotonic()+30,ui_nonce='test-nonce',jobs_lock=threading.Lock(),audit_lock=threading.Lock(),audit=deque(),audit_seq=0,tokens={'test':{'exp':time.monotonic()+50}})

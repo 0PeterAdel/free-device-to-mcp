@@ -19,7 +19,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 $packages = @(
     @{Id='Python.Python.3.13'; Present={ & py -3 -I -c 'import sys; assert sys.version_info >= (3,11)' 2>$null; $LASTEXITCODE -eq 0 }},
-    @{Id='Ngrok.Ngrok'; Present={ & python -c 'import start,sys; sys.exit(0 if start.ngrok_binary() else 1)'; $LASTEXITCODE -eq 0 }},
+    @{Id='Ngrok.Ngrok'; Present={ & python -c 'import start,sys; p=start.ngrok_binary(); v=start.ngrok_version(p) if p else None; sys.exit(0 if p and v is not None and v >= start.MIN_NGROK_FREE_VERSION else 1)'; $LASTEXITCODE -eq 0 }},
     @{Id='Microsoft.EdgeWebView2Runtime'; Present={ & python -c 'from prototype.windows_desktop import runtime_present; import sys; sys.exit(0 if runtime_present() else 1)'; $LASTEXITCODE -eq 0 }}
 )
 foreach ($package in $packages) {
@@ -31,7 +31,17 @@ foreach ($package in $packages) {
         continue
     }
     & $winget install --id $package.Id --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
-    if ($LASTEXITCODE -ne 0) { throw "WinGet install failed: $($package.Id) ($LASTEXITCODE)" }
+    $code = $LASTEXITCODE
+    if ($code -ne 0 -and $code -ne -1978335189) { throw "WinGet install failed: $($package.Id) ($code)" }
+    if ($package.Id -eq 'Ngrok.Ngrok' -and -not (& $package.Present)) {
+        # WinGet x64/x86 currently falls back to Ngrok.Ngrok 3.3.1 because 3.39.13
+        # only publishes an arm64 manifest; exercise the same self-updater as Setup.
+        $ngrokPath = & python -c 'import start; print(start.ngrok_binary() or "")'
+        if ($ngrokPath) {
+            & $ngrokPath update
+            if ($LASTEXITCODE -ne 0) { throw "ngrok self-update failed ($LASTEXITCODE)" }
+        }
+    }
     # The existing process PATH is deliberately not refreshed.
     if (-not (& $package.Present)) { throw "Installed component not detectable: $($package.Id)" }
     Note "INSTALLED AND DETECTED: $($package.Id)"
