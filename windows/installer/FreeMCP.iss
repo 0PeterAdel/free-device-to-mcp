@@ -25,7 +25,12 @@ DirExistsWarning=no
 DisableReadyMemo=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-UninstallDisplayIcon={app}\FreeMCP.Desktop.exe
+SetupIconFile={#StageDir}\FreeMCP-app.ico
+UninstallDisplayIcon={app}\FreeMCP-app.ico
+VersionInfoProductName=Free Device to MCP
+VersionInfoCompany=FreeMCP
+VersionInfoDescription=FreeMCP Setup
+VersionInfoVersion={#Version}
 OutputDir={#OutputDir}
 OutputBaseFilename=FreeMCP-Setup-{#Rid}
 Compression=lzma2
@@ -60,8 +65,8 @@ Type: files; Name: "{app}\prototype\__pycache__\*.pyc"
 Type: files; Name: "{app}\windows\__pycache__\*.pyc"
 
 [Icons]
-Name: "{group}\Free Device to MCP"; Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"""; WorkingDir: "{app}"
-Name: "{group}\Configure FreeMCP"; Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"" --configure"; WorkingDir: "{app}"
+Name: "{group}\Free Device to MCP"; Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"""; WorkingDir: "{app}"; IconFilename: "{app}\FreeMCP-app.ico"; IconIndex: 0
+Name: "{group}\Configure FreeMCP"; Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"" --configure"; WorkingDir: "{app}"; IconFilename: "{app}\FreeMCP-app.ico"; IconIndex: 0
 
 [Run]
 Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"""; WorkingDir: "{app}"; Description: "Open FreeMCP and configure your ngrok account"; Flags: postinstall skipifsilent nowait

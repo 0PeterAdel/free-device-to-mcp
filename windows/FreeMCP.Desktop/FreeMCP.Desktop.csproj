@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <ApplicationIcon>FreeMCP.ico</ApplicationIcon>
+    <Product>Free Device to MCP</Product>
+    <AssemblyTitle>Free Device to MCP</AssemblyTitle>
+    <Company>FreeMCP</Company>
+    <Version>0.3.8</Version>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

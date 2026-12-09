@@ -60,6 +60,7 @@ try {
             } finally { $graphics.Dispose(); $image.Dispose() }
         }
     } finally { $logo.Dispose() }
+    Copy-Item -LiteralPath (Join-Path $root 'windows/FreeMCP.Desktop/FreeMCP.ico') -Destination (Join-Path $stage 'FreeMCP-app.ico')
     Copy-Item -LiteralPath $desktop -Destination (Join-Path $stage 'FreeMCP.Desktop.exe')
     Set-Content -LiteralPath (Join-Path $stage 'package-managed.txt') -Value "FreeMCP installer-managed $Version $Rid" -Encoding ascii
     & $iscc "/DRid=$Rid" "/DStageDir=$stage" "/DOutputDir=$out" "/DVersion=$Version" (Join-Path $PSScriptRoot 'FreeMCP.iss')

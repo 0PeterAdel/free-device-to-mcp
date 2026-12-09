@@ -34,7 +34,7 @@ Use the AI you already have. FreeMCP is free and open source, and requires no ex
 
 ## Install FreeMCP
 
-Choose your computer. FreeMCP is currently an experimental preview; the [Windows 0.3.7 test preview](https://github.com/0PeterAdel/free-device-to-mcp/releases/tag/v0.3.7-preview.1) is available as unsigned EXE downloads. Signed stable installers are not yet published. Windows, macOS and Linux do not yet have identical feature coverage; real-device validation remains in progress.
+Choose your computer. FreeMCP is currently an experimental preview; the [Windows 0.3.7 test preview](https://github.com/0PeterAdel/free-device-to-mcp/releases/tag/v0.3.7-preview.1) is available as unsigned EXE downloads. Signed stable installers are not yet published. See the [code signing policy](windows/SIGNING.md). Windows, macOS and Linux do not yet have identical feature coverage; real-device validation remains in progress.
 
 | Your computer | Get started |
 | --- | --- |

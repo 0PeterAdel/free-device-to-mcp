@@ -9,6 +9,11 @@ using Microsoft.Web.WebView2.WinForms;
 
 namespace FreeMCP.Desktop;
 
+internal static class AppBrand
+{
+    internal static readonly Icon? Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+}
+
 internal static class Program
 {
     [STAThread]
@@ -103,7 +108,7 @@ internal static class GlassNotice
         Color edge=hc?SystemColors.WindowText:dark?Color.FromArgb(85,89,101):Color.FromArgb(187,203,220);
         Color warning=hc?SystemColors.WindowText:dark?Color.FromArgb(255,176,190):Color.FromArgb(155,38,60);
         using var dialog=new Form {
-            Text="FreeMCP", BackColor=canvas, ForeColor=ink, Font=SystemFonts.MessageBoxFont,
+            Text="FreeMCP", Icon=AppBrand.Icon, BackColor=canvas, ForeColor=ink, Font=SystemFonts.MessageBoxFont,
             AutoScaleMode=AutoScaleMode.Dpi, FormBorderStyle=FormBorderStyle.SizableToolWindow,
             StartPosition=owner is null?FormStartPosition.CenterScreen:FormStartPosition.CenterParent,
             ShowInTaskbar=false, MinimizeBox=false, MaximizeBox=false
@@ -211,6 +216,7 @@ internal sealed class DesktopWindow : Form
         this.selfTestOutput=selfTestOutput;
         this.python = python; this.root = root; initialDuration=initialMinutes;
         Text = "Free Device to MCP";
+        Icon=AppBrand.Icon;
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = SystemFonts.MessageBoxFont;
         StartPosition = FormStartPosition.Manual;

@@ -139,6 +139,22 @@ class FirstRunTests(unittest.TestCase):
         self.assertIn("WindowsApps", source)
         self.assertNotIn("DelTree(", source)
 
+    def test_windows_branding_uses_multiresolution_icon(self):
+        import struct
+        root = Path(__file__).resolve().parents[1]
+        ico = (root / "windows/FreeMCP.Desktop/FreeMCP.ico").read_bytes()
+        self.assertEqual(struct.unpack_from("<HHH", ico), (0, 1, 6))
+        self.assertEqual([ico[6 + i * 16] for i in range(6)], [16, 24, 32, 48, 64, 128])
+        for i in range(6):
+            length, offset = struct.unpack_from("<II", ico, 6 + i * 16 + 8)
+            self.assertEqual(ico[offset:offset+8], b"\x89PNG\r\n\x1a\n")
+            self.assertLessEqual(offset + length, len(ico))
+        project = (root / "windows/FreeMCP.Desktop/FreeMCP.Desktop.csproj").read_text()
+        self.assertIn("<ApplicationIcon>FreeMCP.ico</ApplicationIcon>", project)
+        installer = (root / "windows/installer/FreeMCP.iss").read_text()
+        self.assertIn("SetupIconFile=", installer)
+        self.assertEqual(installer.count('IconFilename: "{app}\\FreeMCP-app.ico"'), 2)
+
     def test_setup_control_source_is_shared_and_manual(self):
         root = Path(__file__).resolve().parents[1]
         host = (root / "windows/FreeMCP.Desktop/Program.cs").read_text(encoding="utf-8")
