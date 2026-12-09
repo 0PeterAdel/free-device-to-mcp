@@ -105,7 +105,7 @@ internal sealed class SetupDialog : Form
     internal SetupDialog(string python,string root,SetupState state)
     {
         this.python=python;this.root=root;this.state=state;
-        Text="FreeMCP | Setup";
+        Text="FreeMCP | Setup";Icon=AppBrand.Icon;
         AutoScaleMode=AutoScaleMode.Dpi;StartPosition=FormStartPosition.CenterParent;
         Font=SystemFonts.MessageBoxFont;Size=new Size(600,620);MinimumSize=new Size(360,420);
         var layout=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=1,AutoScroll=true,Padding=new Padding(18)};
@@ -223,7 +223,7 @@ internal sealed class SetupLoading : Form
     private bool complete;
     internal SetupLoading(Form owner)
     {
-        Text="FreeMCP | Preparing";StartPosition=FormStartPosition.CenterParent;
+        Text="FreeMCP | Preparing";Icon=AppBrand.Icon;StartPosition=FormStartPosition.CenterParent;
         AutoScaleMode=AutoScaleMode.Dpi;Size=new Size(380,180);
         FormBorderStyle=FormBorderStyle.FixedDialog;ControlBox=false;ShowInTaskbar=false;
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=1,RowCount=3};

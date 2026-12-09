@@ -86,7 +86,7 @@ class FirstRunTests(unittest.TestCase):
         self.assertNotIn("{userprofile}", source)
         self.assertIn("GetEnv(\'USERPROFILE\')", source)
         block = source.split("function PrepareDependencies(): String;", 1)[1]
-        self.assertLess(block.index("NeedsNgrok := not NgrokPresent()"), block.index("if WizardSilent then"))
+        self.assertLess(block.index("NeedsNgrok := not NgrokPresent()"), block.index("Consent := WizardSilent"))
         self.assertIn("--configure", source)
 
     def test_store_alias_and_portable_package_without_path_refresh(self):
@@ -130,11 +130,30 @@ class FirstRunTests(unittest.TestCase):
         self.assertIn("upgrade --id Ngrok.Ngrok", source)
         self.assertIn("ParseNgrokVersion", source)
         self.assertIn("TryUpdateOutdatedNgrok", source)
+        self.assertIn("ACCEPTDEPENDENCIES|no", source)
+        self.assertIn("FreeMCP ngrok self-update verified compatible agent.", source)
+        self.assertIn("if WizardSilent then exit;", source)
         self.assertNotIn("FreeMCP-Recovered", source)
         self.assertIn("-1978335189", source)
         self.assertIn("ProbeNgrokPackages", source)
         self.assertIn("WindowsApps", source)
         self.assertNotIn("DelTree(", source)
+
+    def test_windows_branding_uses_multiresolution_icon(self):
+        import struct
+        root = Path(__file__).resolve().parents[1]
+        ico = (root / "windows/FreeMCP.Desktop/FreeMCP.ico").read_bytes()
+        self.assertEqual(struct.unpack_from("<HHH", ico), (0, 1, 6))
+        self.assertEqual([ico[6 + i * 16] for i in range(6)], [16, 24, 32, 48, 64, 128])
+        for i in range(6):
+            length, offset = struct.unpack_from("<II", ico, 6 + i * 16 + 8)
+            self.assertEqual(ico[offset:offset+8], b"\x89PNG\r\n\x1a\n")
+            self.assertLessEqual(offset + length, len(ico))
+        project = (root / "windows/FreeMCP.Desktop/FreeMCP.Desktop.csproj").read_text()
+        self.assertIn("<ApplicationIcon>FreeMCP.ico</ApplicationIcon>", project)
+        installer = (root / "windows/installer/FreeMCP.iss").read_text()
+        self.assertIn("SetupIconFile=", installer)
+        self.assertEqual(installer.count('IconFilename: "{app}\\FreeMCP-app.ico"'), 2)
 
     def test_setup_control_source_is_shared_and_manual(self):
         root = Path(__file__).resolve().parents[1]

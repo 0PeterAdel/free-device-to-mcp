@@ -1,50 +1,59 @@
-# Hosted runner capability check, not a clean physical Windows installation.
-# Download/install only missing prerequisites on the disposable runner.
-# Never uninstall existing runner components or use real ngrok credentials.
+# Disposable hosted runner: exercise the compiled installer, not a script that
+# silently updates ngrok before Setup can test its own dependency repair.
+param(
+    [Parameter(Mandatory)][string]$Installer,
+    [Parameter(Mandatory)][ValidateSet('win-x64','win-x86')][string]$Rid
+)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 function Note([string]$Message) {
     Write-Host $Message
-    if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "$Message" }
+    if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $Message }
 }
-$winget = Join-Path $env:LOCALAPPDATA 'Microsoft/WindowsApps/winget.exe'
-if (-not (Test-Path -LiteralPath $winget)) {
-    Note 'SKIPPED live dependency installation: Windows App Installer/WinGet is not available to the hosted runner user.'
-    exit 0
+function AgentState {
+    $raw = & python -c 'import start,json; p=start.ngrok_binary(); v=start.ngrok_version(p) if p else None; print(json.dumps(dict(path=p,version=".".join(map(str,v)) if v else None,ready=bool(v and v>=start.MIN_NGROK_FREE_VERSION))))'
+    if ($LASTEXITCODE -ne 0) { throw 'ngrok probe failed.' }
+    return $raw | ConvertFrom-Json
 }
-& $winget --version
-if ($LASTEXITCODE -ne 0) {
-    Note 'SKIPPED live dependency installation: WinGet cannot run in this hosted session.'
-    exit 0
+$setup = (Resolve-Path -LiteralPath $Installer).Path
+$before = AgentState
+if ($Rid -eq 'win-x86' -and -not $before.path) {
+    # Reproduce the actual older package on the independent x64 hosted runner
+    # executing the x86 installer. No real account, no tunnel, no downgrade of
+    # existing software. WinGet verifies the official package archive hash.
+    $winget = Join-Path $env:LOCALAPPDATA 'Microsoft/WindowsApps/winget.exe'
+    if (-not (Test-Path -LiteralPath $winget)) { throw 'Cannot seed obsolete ngrok fixture: WinGet missing.' }
+    & $winget install --id Ngrok.Ngrok --version 3.3.1 --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to seed obsolete ngrok fixture.' }
+    $before = AgentState
+    if ($before.version -ne '3.3.1') { throw 'Expected obsolete ngrok 3.3.1 fixture.' }
 }
-$packages = @(
-    @{Id='Python.Python.3.13'; Present={ & py -3 -I -c 'import sys; assert sys.version_info >= (3,11)' 2>$null; $LASTEXITCODE -eq 0 }},
-    @{Id='Ngrok.Ngrok'; Present={ & python -c 'import start,sys; p=start.ngrok_binary(); v=start.ngrok_version(p) if p else None; sys.exit(0 if p and v is not None and v >= start.MIN_NGROK_FREE_VERSION else 1)'; $LASTEXITCODE -eq 0 }},
-    @{Id='Microsoft.EdgeWebView2Runtime'; Present={ & python -c 'from prototype.windows_desktop import runtime_present; import sys; sys.exit(0 if runtime_present() else 1)'; $LASTEXITCODE -eq 0 }}
-)
-foreach ($package in $packages) {
-    # Probe exact IDs from the same source and flags used by native setup.
-    & $winget show --id $package.Id --exact --source winget --accept-source-agreements --disable-interactivity
-    if ($LASTEXITCODE -ne 0) { throw "WinGet source lookup failed: $($package.Id)" }
-    if (& $package.Present) {
-        Note "PREINSTALLED: $($package.Id) (download/install not exercised)"
-        continue
-    }
-    & $winget install --id $package.Id --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity
-    $code = $LASTEXITCODE
-    if ($code -ne 0 -and $code -ne -1978335189) { throw "WinGet install failed: $($package.Id) ($code)" }
-    if ($package.Id -eq 'Ngrok.Ngrok' -and -not (& $package.Present)) {
-        # WinGet x64/x86 currently falls back to Ngrok.Ngrok 3.3.1 because 3.39.13
-        # only publishes an arm64 manifest; exercise the same self-updater as Setup.
-        $ngrokPath = & python -c 'import start; print(start.ngrok_binary() or "")'
-        if ($ngrokPath) {
-            & $ngrokPath update
-            if ($LASTEXITCODE -ne 0) { throw "ngrok self-update failed ($LASTEXITCODE)" }
-        }
-    }
-    # The existing process PATH is deliberately not refreshed.
-    if (-not (& $package.Present)) { throw "Installed component not detectable: $($package.Id)" }
-    Note "INSTALLED AND DETECTED: $($package.Id)"
+if ($Rid -eq 'win-x86' -and $before.ready) { throw 'Outdated-agent regression cannot be exercised: runner already has a compatible ngrok. No downgrade performed.' }
+Note "BEFORE INSTALLER: ngrok $($before.version) (ready=$($before.ready))"
+$dir = Join-Path $env:RUNNER_TEMP ('FreeMCP dependencies ' + [Guid]::NewGuid().ToString('N'))
+$log = Join-Path $env:RUNNER_TEMP ('freemcp-dependencies-' + [Guid]::NewGuid().ToString('N') + '.log')
+if (-not $before.ready) {
+    $denied = Start-Process -FilePath $setup -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $dir + '"') -PassThru
+    if (-not $denied.WaitForExit(60000)) { Stop-Process -Id $denied.Id -Force; throw 'Consent-denial test timed out.' }
+    if ($denied.ExitCode -eq 0 -or (Test-Path -LiteralPath (Join-Path $dir 'FreeMCP.Desktop.exe'))) { throw 'Unattended dependency installation lacked explicit consent.' }
+    $unchanged = AgentState
+    if ($unchanged.version -ne $before.version -or $unchanged.ready) { throw 'Setup modified ngrok without consent.' }
+    Note 'UNATTENDED CONSENT GUARD PASS'
 }
-Note 'Hosted WinGet checks complete; no real account authentication or provider connection was attempted.'
+$p = Start-Process -FilePath $setup -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ACCEPTDEPENDENCIES=yes /DIR="' + $dir + '" /LOG="' + $log + '"') -PassThru
+if (-not $p.WaitForExit(240000)) { Stop-Process -Id $p.Id -Force; throw 'Installer dependency preparation timed out.' }
+if ($p.ExitCode -ne 0) { Get-Content -LiteralPath $log -Tail 80 | Write-Host; throw "Installer dependency preparation failed ($($p.ExitCode))." }
+$after = AgentState
+if (-not $after.ready) { throw 'Installer accepted incompatible ngrok.' }
+Note "AFTER INSTALLER: ngrok $($after.version)"
+if ($before.path -and -not $before.ready) {
+    if (-not (Select-String -LiteralPath $log -SimpleMatch 'FreeMCP ngrok self-update verified compatible agent.' -Quiet)) { throw 'Installer-owned self-update path was not verified.' }
+    Note 'INSTALLER-OWNED OUTDATED NGROK REPAIR PASS'
+}
+if (-not $before.path) { Note 'INSTALLER-OWNED MISSING NGROK PREPARATION PASS' }
+if ($before.ready) { Note 'PREINSTALLED COMPATIBLE NGROK: missing-agent preparation not exercised.' }
+if (-not (Test-Path -LiteralPath (Join-Path $dir 'FreeMCP.Desktop.exe'))) { throw 'Installer failed to install application after preparing dependencies.' }
+$u = Start-Process -FilePath (Join-Path $dir 'unins000.exe') -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+if ($u.ExitCode -ne 0) { throw 'Dependency-test uninstall failed.' }
+Note 'INSTALLER DEPENDENCY SMOKE PASS (no live account or tunnel)'
 exit 0

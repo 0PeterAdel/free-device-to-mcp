@@ -40,15 +40,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Check or install missing prerequisites with real WinGet (hosted capability)
-        if: matrix.rid != 'win-arm64'
-        shell: pwsh
-        run: |
-          & windows/installer/dependency-smoke.ps1
       - name: Build native per-user installer
         shell: pwsh
         run: |
-          & windows/installer/build.ps1 -Rid ${{ matrix.rid }} -DesktopExe "release-assets/FreeMCP.Desktop-${{ matrix.rid }}.exe" -OutputDirectory installer-assets -Version 0.3.7
+          & windows/installer/build.ps1 -Rid ${{ matrix.rid }} -DesktopExe "release-assets/FreeMCP.Desktop-${{ matrix.rid }}.exe" -OutputDirectory installer-assets -Version 0.3.8
+      - name: Verify compiled installer prepares missing or obsolete ngrok with consent
+        if: matrix.rid != 'win-arm64'
+        shell: pwsh
+        run: |
+          & windows/installer/dependency-smoke.ps1 -Installer "installer-assets/FreeMCP-Setup-${{ matrix.rid }}.exe" -Rid ${{ matrix.rid }}
       - name: Install and uninstall packaged runtime (hosted Windows smoke)
         if: matrix.rid != 'win-arm64'
         shell: pwsh

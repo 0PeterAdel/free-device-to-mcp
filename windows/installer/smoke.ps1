@@ -71,6 +71,31 @@ try {
         $desktop.WorkingDirectory -ne $root -or
         $desktop.Arguments -notlike "*$root*") { throw 'Incorrect desktop shortcut.' }
     if ($wizard.TargetPath -ne (Join-Path $root 'FreeMCP.Desktop.exe') -or $wizard.Arguments -notlike '*--configure*' -or $wizard.WorkingDirectory -ne $root) { throw 'Incorrect graphical wizard shortcut.' }
+    $iconFile = Join-Path $root 'FreeMCP-app.ico'
+    if (-not (Test-Path -LiteralPath $iconFile -PathType Leaf)) { throw 'Branded icon file missing.' }
+    foreach ($link in @($desktop,$wizard)) {
+        if ($link.IconLocation -notlike "$iconFile,*") { throw 'Shortcut does not use the branded icon.' }
+    }
+    Add-Type -AssemblyName System.Drawing
+    foreach ($binary in @($setup, (Join-Path $root 'FreeMCP.Desktop.exe'))) {
+        $actual = [System.Drawing.Icon]::ExtractAssociatedIcon($binary)
+        if ($null -eq $actual) { throw "No embedded icon: $binary" }
+        $expected = [System.Drawing.Icon]::new($iconFile,$actual.Size)
+        $a = $actual.ToBitmap(); $b = $expected.ToBitmap()
+        try {
+            $same=0; $total=0
+            for ($y=0; $y -lt $a.Height; $y++) {
+                for ($x=0; $x -lt $a.Width; $x++) {
+                    $p1=$a.GetPixel($x,$y); $p2=$b.GetPixel($x,$y)
+                    if ($p2.A -lt 128) { continue }
+                    $total++
+                    if (([Math]::Abs([int]$p1.R-[int]$p2.R)+[Math]::Abs([int]$p1.G-[int]$p2.G)+[Math]::Abs([int]$p1.B-[int]$p2.B)) -lt 60) { $same++ }
+                }
+            }
+            if ($total -eq 0 -or ($same / $total) -lt 0.80) { throw "Generic or incorrect embedded icon: $binary" }
+        } finally { $a.Dispose();$b.Dispose();$actual.Dispose();$expected.Dispose() }
+    }
+    Write-Host 'BRANDED EXE, INSTALLER AND START MENU ICON PASS'
     $python = (Get-ItemProperty -LiteralPath 'HKCU:\Software\FreeMCP\Installer' -Name PythonPath).PythonPath
     if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Wizard Python not found.' }
     $p = Start-Process -FilePath (Join-Path $root 'FreeMCP.Desktop.exe') -ArgumentList '--self-test' -Wait -PassThru

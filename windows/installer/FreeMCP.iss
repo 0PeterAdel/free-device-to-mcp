@@ -25,7 +25,12 @@ DirExistsWarning=no
 DisableReadyMemo=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-UninstallDisplayIcon={app}\FreeMCP.Desktop.exe
+SetupIconFile={#StageDir}\FreeMCP-app.ico
+UninstallDisplayIcon={app}\FreeMCP-app.ico
+VersionInfoProductName=Free Device to MCP
+VersionInfoCompany=FreeMCP
+VersionInfoDescription=FreeMCP Setup
+VersionInfoVersion={#Version}
 OutputDir={#OutputDir}
 OutputBaseFilename=FreeMCP-Setup-{#Rid}
 Compression=lzma2
@@ -60,8 +65,8 @@ Type: files; Name: "{app}\prototype\__pycache__\*.pyc"
 Type: files; Name: "{app}\windows\__pycache__\*.pyc"
 
 [Icons]
-Name: "{group}\Free Device to MCP"; Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"""; WorkingDir: "{app}"
-Name: "{group}\Configure FreeMCP"; Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"" --configure"; WorkingDir: "{app}"
+Name: "{group}\Free Device to MCP"; Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"""; WorkingDir: "{app}"; IconFilename: "{app}\FreeMCP-app.ico"; IconIndex: 0
+Name: "{group}\Configure FreeMCP"; Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"" --configure"; WorkingDir: "{app}"; IconFilename: "{app}\FreeMCP-app.ico"; IconIndex: 0
 
 [Run]
 Filename: "{app}\FreeMCP.Desktop.exe"; Parameters: """{code:PythonExecutable}"" ""{app}"""; WorkingDir: "{app}"; Description: "Open FreeMCP and configure your ngrok account"; Flags: postinstall skipifsilent nowait
@@ -363,6 +368,7 @@ var
   ErrorCode: Integer;
 begin
   Result := FindWinget();
+  if WizardSilent then exit;
   while Result = '' do
   begin
     if SetupPrompt('Microsoft App Installer is missing or needs an update.' + #13#10#13#10 +
@@ -407,6 +413,7 @@ begin
   Log('Running ngrok built-in self-updater for outdated agent.');
   if Exec(Target, 'update', ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ExitCode) then
     Result := NgrokPresent();
+  if Result then Log('FreeMCP ngrok self-update verified compatible agent.');
 end;
 
 function InstallPackage(const Winget, PackageId, DisplayName: String): Boolean;
@@ -460,6 +467,7 @@ begin
       if (OutdatedNgrokPath <> '') and TryUpdateOutdatedNgrok() then begin Result := True; exit; end;
       ExitCode := -1978335189;
     end;
+    if WizardSilent then exit;
     Detail := 'Check the component installation and click Retry.';
     if ExitCode = -1978335189 then
     begin
@@ -487,7 +495,7 @@ end;
 
 function PrepareDependencies(): String;
 var
-  NeedsPython, NeedsNgrok, NeedsWebView: Boolean;
+  NeedsPython, NeedsNgrok, NeedsWebView, Consent: Boolean;
   Winget, List: String;
 begin
   Result := '';
@@ -496,25 +504,30 @@ begin
   NeedsNgrok := not NgrokPresent();
   NeedsWebView := not WebViewPresent();
   Log('FreeMCP dependency probes completed (Python, ngrok, WebView2).');
-  if WizardSilent then
+  if not (NeedsPython or NeedsNgrok or NeedsWebView) then exit;
+  Consent := WizardSilent and (CompareText(ExpandConstant('{param:ACCEPTDEPENDENCIES|no}'), 'yes') = 0);
+  if WizardSilent and not Consent then
   begin
-    if NeedsPython or NeedsNgrok or NeedsWebView then
-      Result := 'Unattended Setup requires Python, ngrok and WebView2. Run interactive Setup to install missing components.';
+    Result := 'Unattended Setup requires Python, ngrok and WebView2. Run interactive Setup or explicitly accept dependency installation with /ACCEPTDEPENDENCIES=yes.';
     exit;
   end;
-  if not (NeedsPython or NeedsNgrok or NeedsWebView) then exit;
   List := '';
   if NeedsPython then List := List + #13#10 + ' - Python (required runtime)';
   if NeedsNgrok then List := List + #13#10 + ' - ngrok (secure connection)';
   if NeedsWebView then List := List + #13#10 + ' - Microsoft WebView2 (desktop display)';
-  if SetupPrompt('FreeMCP needs these free components:' + List + #13#10#13#10 +
+  if not Consent then Consent := SetupPrompt('FreeMCP needs these free components:' + List + #13#10#13#10 +
     'FreeMCP will install everything needed automatically. ' +
     'Choose Yes to accept the component publishers'' terms.' + #13#10#13#10 +
-    'Continue?', mbConfirmation, MB_YESNO) <> IDYES then
+    'Continue?', mbConfirmation, MB_YESNO) = IDYES;
+  if not Consent then
   begin
     Result := 'Setup paused. Run Setup again and choose Yes to install the required components.';
     exit;
   end;
+  { An existing agent can update itself without WinGet. Only ask for WinGet if needed. }
+  if NeedsNgrok and (OutdatedNgrokPath <> '') then
+    NeedsNgrok := not TryUpdateOutdatedNgrok();
+  if not (NeedsPython or NeedsNgrok or NeedsWebView) then exit;
   Winget := GuideWinget();
   if Winget = '' then
   begin
