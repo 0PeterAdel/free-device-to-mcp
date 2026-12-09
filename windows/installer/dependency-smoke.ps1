@@ -33,7 +33,8 @@ Note "BEFORE INSTALLER: ngrok $($before.version) (ready=$($before.ready))"
 $dir = Join-Path $env:RUNNER_TEMP ('FreeMCP dependencies ' + [Guid]::NewGuid().ToString('N'))
 $log = Join-Path $env:RUNNER_TEMP ('freemcp-dependencies-' + [Guid]::NewGuid().ToString('N') + '.log')
 if (-not $before.ready) {
-    $denied = Start-Process -FilePath $setup -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $dir + '"') -Wait -PassThru
+    $denied = Start-Process -FilePath $setup -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $dir + '"') -PassThru
+    if (-not $denied.WaitForExit(60000)) { Stop-Process -Id $denied.Id -Force; throw 'Consent-denial test timed out.' }
     if ($denied.ExitCode -eq 0 -or (Test-Path -LiteralPath (Join-Path $dir 'FreeMCP.Desktop.exe'))) { throw 'Unattended dependency installation lacked explicit consent.' }
     $unchanged = AgentState
     if ($unchanged.version -ne $before.version -or $unchanged.ready) { throw 'Setup modified ngrok without consent.' }

@@ -116,12 +116,13 @@ git --version
 py -3 --version
 py -3 -c "import sys; print(sys.version_info >= (3, 11))"
 py -3 -c "import start; p=start.ngrok_binary(); print(p, start.ngrok_version(p))"
-ngrok config check
+$ngrok = py -3 -c "import start; print(start.ngrok_binary() or '')"
+if ($ngrok) { & $ngrok config check }
 ```
 
 - `py -3 --version` should report Python 3.11 or newer, and the one-line check should print `True`. `start.py` is launched with the `py -3` launcher, so `python` or `python3` working is not a substitute.
 - The Python probe reports the exact ngrok executable selected by FreeMCP and its version, including known Windows package folders beyond PATH. The supported installer baseline is 3.30.0 or newer; ngrok 3.3.1 cannot use `--url`. If a portable install is outdated, update the selected agent using its official `update` command. The native installer handles this automatically after consent.
-- `ngrok config check` reads your local ngrok configuration. On a Windows machine where ngrok had never been configured, it reported that the configuration file could not be found. Authenticate with the official [Authtoken page](https://dashboard.ngrok.com/get-started/your-authtoken) as described above, then run it again. It does not prove that your token or domain is valid.
+- The selected agent’s `config check` reads your local ngrok configuration. On a Windows machine where ngrok had never been configured, it reported that the configuration file could not be found. Authenticate with the official [Authtoken page](https://dashboard.ngrok.com/get-started/your-authtoken) as described above, then run it again. It does not prove that your token or domain is valid.
 
 If a command is not recognised after installing, close and reopen PowerShell so the updated `PATH` is loaded. If `py` is missing, reinstall Python from [python.org](https://www.python.org/downloads/) with the Python launcher included. This section does not change the installer or runtime; the portable preview and private-storage limitations described here still apply.
 
@@ -142,7 +143,7 @@ For normal users, open the [FreeMCP website](https://0peteradel.github.io/free-d
 5. Select **Get assigned domain** to open [Domains](https://dashboard.ngrok.com/domains). Paste your assigned HTTPS domain once, without `/mcp`, and select Save. Do not run the ngrok command yourself.
 6. Search for **Free Device to MCP** in Start Menu and press **Start**. Open **Connect** and follow the [AI connection guide](clients.md).
 
-The native installer registers the app, configuration shortcut and uninstall entry under the current user; no Git, .NET SDK or pywin32 is needed. Silent staging requires compatible dependencies unless an administrator of the current user environment explicitly opts into publisher terms and dependency downloads using `/ACCEPTDEPENDENCIES=yes`; the first-run wizard remains skipped. No service, tunnel, sign-in startup or provider access is enabled by installation alone.
+The native installer registers the app, configuration shortcut and uninstall entry under the current user; no Git, .NET SDK or pywin32 is needed. Silent staging requires compatible dependencies unless the regular user explicitly opts into publisher terms and dependency downloads using `/ACCEPTDEPENDENCIES=yes`; the first-run wizard remains skipped. No service, tunnel, sign-in startup or provider access is enabled by installation alone.
 
 To uninstall, stop the desktop and any bridge you started from its installed payload, then use Windows Installed Apps. The uninstaller checks a sign-in shortcut against the existing exact-identity helper before removing it; if it cannot verify the shortcut, disable sign-in in its owning app first. User OAuth, saved command mode, ngrok credentials and job-history configuration outside the installed payload remain intact. Installed packages use verified replacement installers rather than source Git updates. Do not install over a manually managed folder.
 

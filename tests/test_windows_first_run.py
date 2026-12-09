@@ -86,7 +86,7 @@ class FirstRunTests(unittest.TestCase):
         self.assertNotIn("{userprofile}", source)
         self.assertIn("GetEnv(\'USERPROFILE\')", source)
         block = source.split("function PrepareDependencies(): String;", 1)[1]
-        self.assertLess(block.index("NeedsNgrok := not NgrokPresent()"), block.index("if WizardSilent then"))
+        self.assertLess(block.index("NeedsNgrok := not NgrokPresent()"), block.index("Consent := WizardSilent"))
         self.assertIn("--configure", source)
 
     def test_store_alias_and_portable_package_without_path_refresh(self):
