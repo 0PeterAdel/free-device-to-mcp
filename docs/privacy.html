@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="FreeMCP privacy policy: local processing, authorized device access, third-party services and data controls.">
+<title>Privacy Policy — FreeMCP</title>
+<link rel="stylesheet" href="site.css?v=video-autoplay-6">
+<style>
+.policy{max-width:820px;margin:0 auto;padding:36px 20px 56px;line-height:1.7}
+.policy h1{font-size:clamp(30px,6vw,48px);line-height:1.15;margin-bottom:12px}
+.policy h2{font-size:21px;margin-top:32px;margin-bottom:8px}
+.policy p,.policy li{margin-bottom:12px}.policy a{overflow-wrap:anywhere;text-decoration:underline}.policy ul{padding-left:24px}
+</style>
+</head>
+<body>
+<header class="wrap nav"><a class="brand" href="./"><span class="mark" aria-hidden="true">F</span> FreeMCP</a><nav aria-label="Main navigation"><a href="./#download">Download</a><a href="https://github.com/0PeterAdel/free-device-to-mcp">GitHub ↗</a></nav></header>
+<main class="wrap policy">
+<h1>Privacy Policy</h1>
+<p>Effective date: December 9, 2026</p>
+<p>This policy describes the official Free Device to MCP (FreeMCP) open-source desktop application, its local bridge, and the official project website. FreeMCP is maintained by the independent project maintainer, Peter Adel (GitHub: <a href="https://github.com/0PeterAdel">0PeterAdel</a>). It is experimental software distributed under Apache 2.0.</p>
+<h2>1. Local processing and device access</h2>
+<p>FreeMCP runs on your computer under your operating-system account. It does not require a FreeMCP cloud account. Its purpose is to let authorized AI clients interact with your device. The official application has no dedicated maintainer-operated telemetry or analytics collection service. The project website does not include a project-operated analytics or advertising tracker. Hosting and other external services may independently process information as described below.</p>
+<p>Depending on the tools and permissions you use, FreeMCP processes device and system diagnostics, client and workspace identifiers, command arguments and working directories, command output, job status, selected files, file metadata and screenshots. This information may contain personal, confidential or sensitive material. Authorized tool responses are transmitted to the connected AI service. Commands run with your OS account's permissions and can access or transfer data available to that account. FreeMCP is not a sandbox.</p>
+<h2>2. Authentication and permissions</h2>
+<p>FreeMCP uses OAuth and locally controlled pairing. It processes authorization information, client registration metadata, credentials, permission selections and session identifiers to authenticate clients and enforce access decisions. Remembered connections and eligible access preferences may be retained on your device. Full Access can permit automatic command execution without individual approval; review your local access settings and use Need Review when appropriate. File and screen permissions are separately controlled. Stopping the bridge, disconnecting a client or revoking a grant restricts future access; it cannot recall data already disclosed or undo completed commands.</p>
+<h2>3. Local storage and retention</h2>
+<ul>
+<li>Configuration and preferences, including assigned ngrok hostname and session settings, are stored locally. The ngrok agent manages its own authentication configuration. Do not share your Authtoken or pairing code.</li>
+<li>Live jobs, workspaces and temporary shares are retained in bounded memory and do not survive bridge restart. File and screenshot grants are temporary. Local service logs and terminal history may remain according to your operating system and logging configuration.</li>
+<li>Optional private job history is off by default. If enabled, it retains up to 128 records for up to seven days, with cleanup when the bridge or archive runs. It can contain sensitive command output. POSIX storage is owner-restricted but not encrypted at rest; supported Windows private storage uses current-user DPAPI and access controls. Use the local Settings controls to disable and purge the archive.</li>
+<li>Remembered authentication and access settings are stored locally where supported. Uninstalling the application may preserve user configuration, ngrok credentials and private records outside the application directory. Disconnect clients, purge history and remove unneeded local configuration using the documented controls before disposing of a device.</li>
+</ul>
+<h2>4. External services and data disclosure</h2>
+<p>The project does not operate a central relay for your commands or files. The services you choose to use are separate providers with their own privacy terms, retention and account controls:</p>
+<ul>
+<li><a href="https://ngrok.com/privacy">ngrok</a> provides the public tunnel. Connection metadata and traffic through its infrastructure may be processed by ngrok; request inspection and logging depend on your agent and account settings.</li>
+<li>Connected AI providers, including <a href="https://openai.com/policies/privacy-policy/">OpenAI (ChatGPT)</a>, <a href="https://www.anthropic.com/legal/privacy">Anthropic (Claude)</a> and <a href="https://policies.google.com/privacy">Google (Gemini)</a>, receive MCP requests and responses needed for authorized tasks. They may retain or process those data under their own terms and your account settings. FreeMCP cannot delete data held by those providers.</li>
+<li><a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a> hosts the source, releases, issues, and official website. Update checks and downloads connect to GitHub. Website visits and downloads may generate service-side request logs or aggregate statistics. Public issues and contributions are visible to others.</li>
+<li>Setup may connect to operating-system package sources, Microsoft WinGet, Python package sources and other documented dependency publishers to install or update components with user approval. Those services may process IP addresses, request information and other normal download metadata.</li>
+</ul>
+<h2>5. Support and user choices</h2>
+<p>Information voluntarily supplied in issue reports, contributions or private correspondence is used to investigate bugs, maintain the project and respond to requests. Do not post tokens, passwords, personal files, pairing codes, private command output or sensitive screenshots in public issues. Public submissions remain subject to GitHub's retention and visibility policies.</p>
+<p>You can stop the bridge and tunnel, revoke connected clients, return to Need Review, revoke file and screen grants, disable optional job history, and purge local retained results using the application. You may also exercise available data controls with the third-party services you connect. The maintainer does not have access to your locally stored records merely because you installed FreeMCP.</p>
+<h2>6. Security and limitations</h2>
+<p>FreeMCP uses local access controls and authenticated connections, but is experimental and has not received independent security certification. No software can guarantee complete protection. Use a non-privileged account, keep credentials private and grant only the access you need. See the <a href="https://github.com/0PeterAdel/free-device-to-mcp/blob/main/SECURITY.md">security policy</a> and <a href="https://github.com/0PeterAdel/free-device-to-mcp/blob/main/docs/installation.md">installation guide</a>.</p>
+<h2>7. Changes and contact</h2>
+<p>Updates to this policy will be published on this page with a revised effective date. For privacy questions or requests concerning information you have provided to the maintainer, contact <a href="mailto:1peteradel@gmail.com">1peteradel@gmail.com</a>. Report security vulnerabilities privately using the security policy. Do not include secrets or sensitive files in your initial message.</p>
+</main>
+<footer class="wrap footer"><span>FreeMCP · Open source under Apache 2.0</span><div><a href="./">Home</a><a href="https://github.com/0PeterAdel/free-device-to-mcp">Source</a></div></footer>
+</body>
+</html>
