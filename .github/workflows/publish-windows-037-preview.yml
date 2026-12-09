@@ -1,0 +1,89 @@
+name: Publish reviewed Windows 0.3.7 test preview
+on:
+  push:
+    branches: [release/windows-0.3.7-preview.1]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: freemcp-release-v0-3-7-preview-1
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: e2e4b20abd6171a6774074c99210445bf22b1b90
+      TESTED: 1a7e9c61a456583f572672f2e928138ab4bc8b29
+      RUN_ID: '48194363995'
+      TAG: v0.3.7-preview.1
+    steps:
+      - name: Verify exact tested tree and successful package build
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = 0PeterAdel/free-device-to-mcp
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" > run.json
+          python3 - <<'PY'
+          import json,os
+          r=json.load(open("run.json"))
+          assert r["head_sha"]==os.environ["TESTED"]
+          assert r["conclusion"]=="success"
+          assert r["event"]=="pull_request"
+          PY
+          test "$(gh api "repos/$GH_REPO/git/commits/$TARGET" --jq .tree.sha)" = "$(gh api "repos/$GH_REPO/git/commits/$TESTED" --jq .tree.sha)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing replacement." >&2
+            exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '48194363995'
+          pattern: windows-installer-*
+          merge-multiple: true
+          path: installers
+      - name: Verify installer bytes against tested build logs and manifests
+        run: |
+          python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          expected={
+            "win-x64":(36128870,"96b9e6d5fe4c7ff801041ff7ba51b9b636542bb5f58748cb8f54e720d58e9359"),
+            "win-x86":(33206490,"18aeb00f3e65ab6a79934cbcd4c4df03ff0660b55986547e55b812f128cc89e8"),
+            "win-arm64":(33027673,"ea08611957dc262f5239db37bc7379bf98ab28a53b47bba68cd699c2ba67cef4"),
+          }
+          root=Path("installers")
+          assert {p.name for p in root.iterdir()}=={f"FreeMCP-Setup-{rid}.{ext}" for rid in expected for ext in ("exe","json")}
+          for rid,(size,digest) in expected.items():
+              exe=root/f"FreeMCP-Setup-{rid}.exe"
+              m=json.loads(exe.with_suffix(".json").read_text(encoding="utf-8-sig"))
+              assert m["rid"]==rid and m["version"]=="0.3.7"
+              assert m["size"]==size and m["sha256"]==digest and exe.stat().st_size==size
+              with exe.open("rb") as f:
+                  assert f.read(2)==b"MZ"
+                  f.seek(0)
+                  assert hashlib.file_digest(f,"sha256").hexdigest()==digest
+              print("VERIFIED",rid,size,digest)
+          PY
+      - name: Publish new versioned test preview
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          ## FreeMCP 0.3.7 — Windows test preview
+          - Correct installer logo aspect ratio.
+          - Windows renders the same shared Linux HTML/CSS and desktop controls in an isolated WebView2 world; native controls are a recovery fallback.
+          - ngrok pages open only on user clicks, saved configuration is retained by default, and save shows a separate loading window.
+          - Startup now exposes safe phase-specific diagnostics and ngrok error identifiers.
+          - x64/x86 hosted fresh installation, in-place repair, uninstall, actual shared offline WebView2 rendering, and isolated trusted Start click passed. The Start click test uses a fixture, not real ngrok credentials.
+          - ARM64 build only. Foundation, Linux and Windows visual tests passed; macOS visual suite was pending at merge.
+
+          **Unsigned experimental test preview.** Do not disable or bypass Windows security. Clean-device dependency installation, real ngrok/provider connection, interactive setup appearance on your physical device, ARM64 execution and trusted signing remain unverified. The prior Start failure is not confirmed resolved.
+
+          Tested build: https://github.com/0PeterAdel/free-device-to-mcp/actions/runs/48194363995
+          The merged source tree exactly matches the tested PR.
+          EOF
+          gh release create "$TAG" installers/FreeMCP-Setup-*.exe installers/FreeMCP-Setup-*.json --target "$TARGET" --title "FreeMCP 0.3.7 — Windows test preview" --draft --prerelease --notes-file notes.md
+          gh release edit "$TAG" --draft=false
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets
