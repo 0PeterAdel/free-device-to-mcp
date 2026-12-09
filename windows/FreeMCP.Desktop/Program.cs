@@ -144,6 +144,14 @@ internal static class GlassNotice
 internal sealed class DesktopWindow : Form
 {
     private const string Dashboard = "http://127.0.0.1:8770/";
+    private const string OfflinePage = "https://freemcp-offline.invalid/";
+    private const string ControlWorld = "freemcp-desktop-controls";
+    private string? sharedControlScript;
+    private int controlContext, navigationEpoch;
+    private bool syncingControls, syncRequested;
+    private string launchPhase="initializing", ngrokError="";
+    private TableLayoutPanel? hostLayout;
+    private FlowLayoutPanel? nativeControls;
     private const int MaximumStateBytes = 2 * 1024 * 1024;
     private static readonly HashSet<string> ExternalLinks = new(StringComparer.Ordinal)
     {
@@ -221,6 +229,8 @@ internal sealed class DesktopWindow : Form
         layout.Controls.Add(status, 0, 2);
         layout.Controls.Add(surface, 0, 3);
         Controls.Add(layout);
+        hostLayout=layout;nativeControls=controls;
+        SetupDialog.ApplyPalette(this);
         start.Enabled = false;
         Shown += async (_, _) => { ClampToWorkArea(true); await InitializeBrowserAsync();
             if (ready) await ConfigureIfNeededAsync(configure, signIn);
@@ -259,6 +269,17 @@ internal sealed class DesktopWindow : Form
             var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: data);
             await view.EnsureCoreWebView2Async(environment);
             var core = view.CoreWebView2;
+            offlineDocument = await SetupDialog.HelperAsync(python,root,"--offline-html");
+            sharedControlScript = await SetupDialog.HelperAsync(python,root,"--control-js");
+            if (string.IsNullOrWhiteSpace(offlineDocument) || string.IsNullOrWhiteSpace(sharedControlScript)) throw new InvalidOperationException("Shared interface unavailable.");
+            core.AddWebResourceRequestedFilter(OfflinePage,CoreWebView2WebResourceContext.Document);
+            core.WebResourceRequested += (_, e) => {
+                if(e.Request.Uri==OfflinePage && e.Request.Method=="GET")
+                    e.Response=environment.CreateWebResourceResponse(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(offlineDocument)),200,"OK","Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
+            };
+            await core.CallDevToolsProtocolMethodAsync("Runtime.enable","{}");
+            await core.CallDevToolsProtocolMethodAsync("Runtime.addBinding",JsonSerializer.Serialize(new {name="freemcpNativeAction",executionContextName=ControlWorld}));
+            core.GetDevToolsProtocolEventReceiver("Runtime.bindingCalled").DevToolsProtocolEventReceived += async (_,e) => await HandleSharedActionAsync(e.ParameterObjectAsJson);
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.IsWebMessageEnabled = false;
             // Dashboard approvals are in-page glass dialogs; unexpected script dialogs fail closed.
@@ -271,11 +292,13 @@ internal sealed class DesktopWindow : Form
             core.Settings.IsGeneralAutofillEnabled = false;
             core.NavigationStarting += (_, e) =>
             {
-                if (e.Uri != Dashboard && e.Uri != "about:blank")
+                if (e.Uri != Dashboard && e.Uri != OfflinePage && e.Uri != "about:blank" &&
+                    !(showingDashboard && System.Text.RegularExpressions.Regex.IsMatch(e.Uri,@"^http://127\.0\.0\.1:8770/theme-preview\?theme=[a-z0-9-]{1,40}$")))
                 {
                     e.Cancel = true;
                     if (e.IsUserInitiated && ExternalLinks.Contains(e.Uri)) OpenExternal(e.Uri);
                 }
+                else { controlContext=0; navigationEpoch++; }
             };
             core.NewWindowRequested += (_, e) =>
             {
@@ -283,14 +306,16 @@ internal sealed class DesktopWindow : Form
                 if (e.IsUserInitiated && ExternalLinks.Contains(e.Uri)) OpenExternal(e.Uri);
             };
             core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
-            core.NavigationCompleted += (_, e) =>
+            core.NavigationCompleted += async (_, e) =>
             {
                 navigating = false;
-                if (!e.IsSuccess) { offlineNavigated = false; if (showingDashboard) ShowOffline("Dashboard not ready; retrying local connection."); else { view.Visible=false; offline.Visible=true; } }
+                if (!e.IsSuccess) { offlineNavigated=false; ShowNativeFallback("Shared interface could not load. Use the local controls to retry."); return; }
+                if(core.Source==Dashboard || core.Source==OfflinePage) {
+                    try { await AttachSharedControlsAsync(); }
+                    catch { ShowNativeFallback("Shared controls could not initialize. Use the local controls to retry."); }
+                }
             };
-            core.ProcessFailed += (_, _) => { ready = false; ShowOffline("WebView2 failed. Stop and reopen the desktop."); UpdateButtons(); };
-            try { offlineDocument = await SetupDialog.HelperAsync(python,root,"--offline-html"); }
-            catch { /* Native status remains available if the local document cannot load. */ }
+            core.ProcessFailed += (_, _) => { ready = false; ShowNativeFallback("WebView2 failed. Stop and reopen the desktop."); UpdateButtons(); };
             ready = true;
             ShowOffline("Stopped · Configure ngrok, then select Start.");
             poll.Start();
@@ -299,10 +324,110 @@ internal sealed class DesktopWindow : Form
         catch
         {
             if (IsDisposed || closing) return;
-            ShowOffline("Could not initialize Microsoft Edge WebView2.");
+            ShowNativeFallback("Could not initialize Microsoft Edge WebView2.");
             if (GlassNotice.Show(this,"Browser mode","WebView2 initialization failed before the bridge started. Switch to browser mode?","Use browser",confirm:true))
             { UseBrowserFallback=true; BeginInvoke(new Action(Close)); }
         }
+    }
+
+    private void SetNativeControlsVisible(bool visible)
+    {
+        if(hostLayout is null || nativeControls is null)return;
+        origin.Visible=visible;nativeControls.Visible=visible;status.Visible=visible;
+        for(int i=0;i<3;i++){
+            hostLayout.RowStyles[i].SizeType=visible?SizeType.AutoSize:SizeType.Absolute;
+            hostLayout.RowStyles[i].Height=0;
+        }
+        hostLayout.Padding=visible?new Padding(8):Padding.Empty;
+    }
+
+    private void ShowNativeFallback(string message)
+    {
+        controlContext=0;status.Text=offline.Text=message;
+        SetNativeControlsVisible(true);view.Visible=false;offline.Visible=true;
+    }
+
+    private bool SharedSourceAllowed() => ready && view.CoreWebView2 is not null &&
+        (view.CoreWebView2.Source==OfflinePage || (showingDashboard && view.CoreWebView2.Source==Dashboard));
+
+    private async Task<JsonElement> CdpAsync(string method,object parameters)
+    {
+        using var result=JsonDocument.Parse(await view.CoreWebView2.CallDevToolsProtocolMethodAsync(method,JsonSerializer.Serialize(parameters)));
+        return result.RootElement.Clone();
+    }
+
+    private async Task<JsonElement> EvaluateSharedAsync(string script,int context)
+    {
+        var result=await CdpAsync("Runtime.evaluate",new {expression=script,contextId=context,returnByValue=true});
+        if(result.TryGetProperty("exceptionDetails",out _))throw new InvalidOperationException("Shared control script failed.");
+        return result;
+    }
+
+    private async Task AttachSharedControlsAsync()
+    {
+        if (!SharedSourceAllowed() || sharedControlScript is null)return;
+        int epoch=navigationEpoch;
+        var tree=await CdpAsync("Page.getFrameTree",new {});
+        string frame=tree.GetProperty("frameTree").GetProperty("frame").GetProperty("id").GetString()!;
+        var world=await CdpAsync("Page.createIsolatedWorld",new {frameId=frame,worldName=ControlWorld});
+        int context=world.GetProperty("executionContextId").GetInt32();
+        if(epoch!=navigationEpoch || !SharedSourceAllowed())return;
+        await EvaluateSharedAsync(sharedControlScript,context);
+        var check=await EvaluateSharedAsync("Boolean(document.getElementById('desktop-service-controls') && typeof freemcpDesktopState==='function')",context);
+        if(!check.GetProperty("result").GetProperty("value").GetBoolean())throw new InvalidOperationException("Shared control mount failed.");
+        if(epoch!=navigationEpoch || !SharedSourceAllowed())return;
+        controlContext=context;SetNativeControlsVisible(false);
+        offline.Visible=false;view.Visible=true;view.BringToFront();
+        await SyncSharedControlsAsync();
+    }
+
+    private async Task HandleSharedActionAsync(string json)
+    {
+        try
+        {
+            using var doc=JsonDocument.Parse(json);
+            var e=doc.RootElement;
+            if(controlContext==0 || !SharedSourceAllowed() ||
+                e.GetProperty("executionContextId").GetInt32()!=controlContext ||
+                e.GetProperty("name").GetString()!="freemcpNativeAction")return;
+            string? action=e.GetProperty("payload").GetString();
+            switch(action)
+            {
+                case "start": if(start.Enabled)await StartAsync();break;
+                case "stop": if(stop.Enabled)await StopAsync();break;
+                case "refresh": if(!busy){await PollAsync();if(view.Visible)view.Reload();}break;
+                case "configure-ngrok": if(configureNgrok.Enabled)await ConfigureIfNeededAsync(true,false);break;
+                case "enable-startup": case "disable-startup":
+                    if(startup.Enabled){startup.Checked=action=="enable-startup";await ToggleStartupAsync();}break;
+                case "check-updates": if(updates.Enabled){updateRequested=true;await CheckUpdatesAsync();}break;
+                case "setup-storage": if(setupStorage.Enabled)await SetupStorageAsync();break;
+                default:
+                    if(updateCurrent is not null && updateTarget is not null &&
+                        action=="apply-update:"+updateCurrent+":"+updateTarget && installUpdate.Enabled)await ApplyUpdateAsync();
+                    break;
+            }
+        }
+        catch { /* Reject malformed or stale isolated-world messages. Never execute arbitrary commands. */ }
+    }
+
+    private async Task SyncSharedControlsAsync()
+    {
+        if(syncingControls){syncRequested=true;return;}
+        syncingControls=true;
+        try
+        {
+            do{
+                syncRequested=false;
+                int context=controlContext;
+                if(context==0 || !SharedSourceAllowed())return;
+                bool online=child is not null && !child.HasExited && showingDashboard;
+                var args=JsonSerializer.Serialize(new object?[]{online,busy||closing||updating,status.Text,!string.IsNullOrEmpty(ngrokError)||status.Text.StartsWith("Launch failed"),startupKnown?(bool?)startupEnabled:null});
+                var update=JsonSerializer.Serialize(new {message=updateStatus.Text,status=checkingUpdates?"checking":updateTarget is null?"idle":"available",current=updateCurrent,target=updateTarget,last_checked=lastUpdateCheck==DateTime.MinValue?null:lastUpdateCheck.ToLocalTime().ToString("g")});
+                await EvaluateSharedAsync("freemcpDesktopState(..."+args+");freemcpDesktopUpdateState("+update+","+(checkingUpdates||updating?"true":"false")+");freemcpWindowsState("+JsonSerializer.Serialize(new {canStart=start.Enabled,canStop=stop.Enabled,canConfigure=configureNgrok.Enabled,canStorage=setupStorage.Enabled,storage=storageStatus.Text})+");",context);
+            }while(syncRequested);
+        }
+        catch { /* Navigation may invalidate a context. The next document gets a fresh isolated world. */ }
+        finally {syncingControls=false;}
     }
 
     private static void OpenExternal(string url)
@@ -366,6 +491,7 @@ internal sealed class DesktopWindow : Form
                 WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
             };
+            info.ArgumentList.Add("-X");info.ArgumentList.Add("utf8");
             info.ArgumentList.Add(Path.Combine(root, "start.py"));
             info.ArgumentList.Add("--no-app");
             info.ArgumentList.Add("--desktop-child");
@@ -377,15 +503,43 @@ internal sealed class DesktopWindow : Form
             else if (duration.SelectedIndex==3 && initialDuration is int custom) { info.ArgumentList.Add("--minutes"); info.ArgumentList.Add(custom.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
             child = Process.Start(info) ?? throw new InvalidOperationException();
             stopSent=false;
-            // Drain streams, but never collect or display pairing codes, tokens or command output.
-            child.OutputDataReceived += (_, _) => { };
-            child.ErrorDataReceived += (_, _) => { };
+            launchPhase="initializing";ngrokError="";
+            // Read only fixed diagnostic markers and public error identifiers, never raw output.
+            child.OutputDataReceived += (_, e) => ObserveLauncherLine(e.Data);
+            child.ErrorDataReceived += (_, e) => ObserveLauncherLine(e.Data);
             child.BeginOutputReadLine(); child.BeginErrorReadLine();
             startedAt = DateTime.UtcNow;
             ShowOffline("Starting local bridge and verifying the tunnel…");
         }
         catch { ShowOffline("Could not launch FreeMCP. Check Python and ngrok with the portable troubleshooting guide."); }
         finally { busy = false; UpdateButtons(); }
+    }
+
+    private void ObserveLauncherLine(string? line)
+    {
+        if(line is null)return;
+        const string prefix="FREEMCP_STARTUP:";
+        if(line.StartsWith(prefix,StringComparison.Ordinal)){
+            string phase=line[prefix.Length..];
+            if(new[]{"configuration","existing-agent","ngrok-executable","ngrok-start","ngrok-forwarding","bridge-start","bridge-exited","tunnel-exited","unexpected"}.Contains(phase))launchPhase=phase;
+        }
+        var match=System.Text.RegularExpressions.Regex.Match(line,@"\bERR_NGROK_[0-9]{1,8}\b");
+        if(match.Success)ngrokError=match.Value;
+    }
+
+    private string LauncherFailure()
+    {
+        string detail=launchPhase switch {
+            "configuration"=>"Check the saved ngrok domain and session settings.",
+            "existing-agent"=>"Another ngrok agent is running with a different tunnel or cannot be inspected. Close it or configure the matching domain.",
+            "ngrok-executable"=>"No working ngrok executable was found. Run FreeMCP Setup to repair it.",
+            "ngrok-start"=>"ngrok could not start. Check account authentication and assigned domain.",
+            "ngrok-forwarding"=>"ngrok did not confirm forwarding to this device. Check its account, network and local inspection port 4040.",
+            "bridge-start" or "bridge-exited"=>"The local Python bridge failed. Check the installed runtime and local ports 8769/8770.",
+            "tunnel-exited"=>"The ngrok tunnel stopped unexpectedly.",
+            _=>"The local launcher could not initialize. Run Setup to repair the installed Python runtime."
+        };
+        return "Launch failed: "+detail+(ngrokError.Length>0?" ("+ngrokError+")":"");
     }
 
     private async Task<bool> DashboardHealthyAsync()
@@ -426,9 +580,10 @@ internal sealed class DesktopWindow : Form
             if (owned.HasExited)
             {
                 int exit = owned.ExitCode;
+                owned.WaitForExit(); // finish draining fixed diagnostic markers
                 owned.Dispose(); child = null;
                 offlineNavigated = false;
-                ShowOffline(exit == 0 ? "Stopped" : "Launcher stopped. Check ngrok authentication, saved URL and the local ports.");
+                ShowOffline(exit == 0 ? "Stopped" : LauncherFailure());
                 return;
             }
             bool healthy = ready && await DashboardHealthyAsync();
@@ -459,10 +614,11 @@ internal sealed class DesktopWindow : Form
         offline.Text = message;
         if (ready && offlineDocument is not null && view.CoreWebView2 is not null)
         {
-            offline.Visible = false; view.Visible = true;
-            if (!offlineNavigated) { offlineNavigated = true; view.CoreWebView2.NavigateToString(offlineDocument); }
+            offline.Visible = false; view.Visible = true; view.BringToFront();
+            if (!offlineNavigated) { offlineNavigated = true; navigating=true; view.CoreWebView2.Navigate(OfflinePage); }
+            _=SyncSharedControlsAsync();
         }
-        else { view.Visible = false; offline.Visible = true; }
+        else ShowNativeFallback(message);
     }
 
     private void UpdateButtons()
@@ -478,6 +634,7 @@ internal sealed class DesktopWindow : Form
         startup.Enabled = startupKnown && !startupBusy && !closing && !updating && !storageBusy;
         setupStorage.Enabled=storageKnown && !storageAvailable && !storageBusy && !busy && !updating && !closing && child is null;
         setupStorage.Visible=!storageAvailable;
+        _=SyncSharedControlsAsync();
     }
 
     private async Task<bool> StopAsync()
@@ -500,7 +657,7 @@ internal sealed class DesktopWindow : Form
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             await owned.WaitForExitAsync(deadline.Token);
             owned.Dispose(); child = null;
-            if (ready) view.CoreWebView2.Navigate("about:blank");
+            offlineNavigated=false;
             ShowOffline("Stopped");
             return true;
         }

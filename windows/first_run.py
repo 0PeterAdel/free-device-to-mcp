@@ -195,7 +195,13 @@ def gui_command(action):
             return 0
         if action == "--control-js":
             from desktop_app import CONTROL_SCRIPT
-            print(CONTROL_SCRIPT.replace("window.webkit.messageHandlers.freemcpService.postMessage", "globalThis.freemcpNativeAction"))
+            script = CONTROL_SCRIPT.replace("window.webkit.messageHandlers.freemcpService.postMessage", "globalThis.freemcpNativeAction")
+            script = script.replace("\'about:blank\'", "\'https://freemcp-offline.invalid/\'")
+            script = script.replace("header.prepend(group);", """header.prepend(group);
+  const configure=document.createElement(\'button\');configure.type=\'button\';configure.textContent=\'Configure ngrok\';configure.addEventListener(\'click\',e=>{if(e.isTrusted&&!configure.disabled)globalThis.freemcpNativeAction(\'configure-ngrok\');});group.append(configure);
+  window.freemcpWindowsState=s=>{buttons.start.disabled=!s.canStart;buttons.stop.disabled=!s.canStop;configure.disabled=!s.canConfigure;};
+""")
+            print(script)
             return 0
         if sys.platform != "win32" or setup_wizard.regular_user("Windows") is not True:
             raise ValueError("Run FreeMCP as a regular Windows user.")

@@ -294,6 +294,11 @@ def main():
     if args.desktop_child and not args.no_app:parser.error('--desktop-child requires --no-app')
     stop=desktop_stop_event(sys.stdin) if args.desktop_child else threading.Event()
     tunnel = bridge = screen = None
+    phase = "configuration"
+    def stage(value):
+        nonlocal phase
+        phase = value
+        if args.desktop_child: print("FREEMCP_STARTUP:" + value, file=sys.stderr, flush=True)
     try:
         cfg = load_config()
         minutes = None if args.no_expiration else args.minutes if args.minutes is not None else cfg.get("minutes", 60)
@@ -305,6 +310,7 @@ def main():
             result=launch_native(ROOT,sys.executable,native_origin,minutes)
             if result is not None:return result
         if stop.is_set():return 0
+        stage("existing-agent")
         existing = read_tunnels()
         found = matching_origins(existing)
         origin = args.url or cfg.get("origin")
@@ -314,22 +320,28 @@ def main():
             if not sys.stdin.isatty():
                 raise ValueError("Specify --url on first launch.")
             origin = input("Your assigned ngrok HTTPS URL: ").strip()
+        stage("configuration")
         origin = ngrok_origin(origin)
         if stop.is_set():return 0
+        stage("existing-agent")
         if existing is not None:
             if origin not in found:
                 raise RuntimeError("Existing ngrok agent does not forward that hostname to 127.0.0.1:8769. Check your existing tunnel; it will not be stopped or changed.")
             print("Reusing existing ngrok tunnel:", origin, flush=True)
         else:
+            stage("ngrok-executable")
             binary = ngrok_binary()
             if not binary:
                 raise RuntimeError("Install and authenticate ngrok first using its official setup instructions.")
+            stage("ngrok-start")
             tunnel = subprocess.Popen([binary, "http", "http://127.0.0.1:8769", "--url="+origin, "--inspect=false", "--log=stdout"], stdin=subprocess.DEVNULL)
             deadline = time.monotonic()+30
             while time.monotonic()<deadline:
                 if stop.is_set():return 0
                 if tunnel.poll() is not None:
+                    stage("ngrok-start")
                     raise RuntimeError("ngrok exited; check its local authentication and hostname.")
+                stage("ngrok-forwarding")
                 if origin in matching_origins(read_tunnels()):
                     break
                 if stop.wait(.5):return 0
@@ -341,6 +353,7 @@ def main():
         if not args.no_app:
             argv.append("--app")
         print("Launching bridge:", origin+"/mcp", flush=True)
+        stage("bridge-start")
         bridge = subprocess.Popen(argv, cwd=ROOT)
         helper_argv=screen_helper_arguments(args.screen_helper or default_windows_screen_helper(os.name,args.no_app,args.desktop_child))
         if helper_argv:
@@ -353,8 +366,10 @@ def main():
                 print('Optional screen helper stopped; screen grants expire. Bridge remains running.',flush=True)
                 screen=None
             if tunnel is not None and tunnel.poll() is not None:
+                stage("tunnel-exited")
                 raise RuntimeError("Owned tunnel stopped; shutting down bridge.")
             stop.wait(.5)
+        if not stop.is_set(): stage("bridge-exited")
         return 0 if stop.is_set() else bridge.returncode
     except KeyboardInterrupt:
         return 0

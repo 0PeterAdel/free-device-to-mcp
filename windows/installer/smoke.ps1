@@ -79,6 +79,8 @@ try {
     if ($p.ExitCode -ne 0) { throw 'Installed graphical setup self-test failed.' }
     $offline = & $python -X utf8 -B (Join-Path $root 'windows/first_run.py') --offline-html
     if ($LASTEXITCODE -ne 0 -or ($offline -join "`n") -notmatch 'Bridge offline' -or ($offline -join "`n") -notmatch 'Local device bridge') { throw 'Installed shared offline HTML is missing.' }
+    $control = & $python -X utf8 -B (Join-Path $root 'windows/first_run.py') --control-js
+    if ($LASTEXITCODE -ne 0 -or ($control -join "`n") -notmatch 'freemcpNativeAction' -or ($control -join "`n") -notmatch 'desktop-service-controls' -or ($control -join "`n") -match 'window.webkit.messageHandlers.freemcpService.postMessage') { throw 'Shared desktop controls were not adapted.' }
     Write-Host 'GRAPHICAL SETUP AND SHARED OFFLINE DOCUMENT PASS'
     # Read-only check may legitimately report blocked ngrok/regular-user
     # prerequisites on the hosted runner. Assert valid JSON, not readiness.
