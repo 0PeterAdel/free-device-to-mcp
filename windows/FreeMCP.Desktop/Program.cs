@@ -573,7 +573,7 @@ internal sealed class DesktopWindow : Form
         const string prefix="FREEMCP_STARTUP:";
         if(line.StartsWith(prefix,StringComparison.Ordinal)){
             string phase=line[prefix.Length..];
-            if(new[]{"configuration","existing-agent","ngrok-executable","ngrok-start","ngrok-forwarding","bridge-start","bridge-exited","tunnel-exited","unexpected"}.Contains(phase) && !(phase=="bridge-exited" && launchPhase is "private-storage" or "runtime"))launchPhase=phase;
+            if(new[]{"configuration","existing-agent","ngrok-executable","ngrok-outdated","ngrok-start","ngrok-forwarding","bridge-start","bridge-exited","tunnel-exited","unexpected"}.Contains(phase) && !(phase=="bridge-exited" && launchPhase is "private-storage" or "runtime"))launchPhase=phase;
         }
         var match=System.Text.RegularExpressions.Regex.Match(line,@"\bERR_NGROK_[0-9]{1,8}\b");
         if(match.Success)ngrokError=match.Value;
@@ -583,7 +583,9 @@ internal sealed class DesktopWindow : Form
 
     private string LauncherFailure()
     {
-        string detail=launchPhase switch {
+        string detail=(launchPhase == "ngrok-outdated" || ngrokError == "ERR_NGROK_121")
+            ?"Your ngrok agent is too old. Run 'ngrok update' or rerun FreeMCP Setup, then retry."
+            :launchPhase switch {
             "configuration"=>"Check the saved ngrok domain and session settings.",
             "existing-agent"=>"Another ngrok agent is running with a different tunnel or cannot be inspected. Close it or configure the matching domain.",
             "ngrok-executable"=>"No working ngrok executable was found. Run FreeMCP Setup to repair it.",

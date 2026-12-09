@@ -60,21 +60,36 @@ def probe(argv):
 
 
 def assess(*, system=None, machine=None, version=None, is_regular=None,
-           which=shutil.which, run_probe=probe, ngrok_found=None):
+           which=shutil.which, run_probe=probe, ngrok_found=None, ngrok_version=None):
     system = platform.system() if system is None else system
     machine = platform.machine() if machine is None else machine
     version = sys.version_info if version is None else version
     regular = regular_user(system) if is_regular is None else is_regular
+    from start import MIN_NGROK_FREE_VERSION, MIN_NGROK_URL_VERSION, ngrok_binary, ngrok_version as detect_ngrok_version
     if ngrok_found is None:
-        from start import ngrok_binary
-        ngrok_found = bool(ngrok_binary())
+        binary = ngrok_binary()
+        ngrok_found = bool(binary)
+        if binary and ngrok_version is None:
+            ngrok_version = detect_ngrok_version(binary)
+    if not ngrok_found:
+        ngrok_check = Check("ngrok", "attention",
+                            "Agent not found; follow the platform setup instructions.")
+    elif ngrok_version is not None and ngrok_version < MIN_NGROK_URL_VERSION:
+        ngrok_check = Check("ngrok", "blocked",
+                            "Agent " + ".".join(map(str, ngrok_version)) +
+                            " is too old; run 'ngrok update' or reinstall from https://ngrok.com/download.")
+    elif ngrok_version is not None and ngrok_version < MIN_NGROK_FREE_VERSION:
+        ngrok_check = Check("ngrok", "attention",
+                            "Agent " + ".".join(map(str, ngrok_version)) +
+                            " is outdated for free accounts; run 'ngrok update' or reinstall from https://ngrok.com/download.")
+    else:
+        ngrok_check = Check("ngrok", "ready", "Agent detected.")
     checks = [
         Check("Python", "ready" if tuple(version[:2]) >= (3, 11) else "blocked",
               "Python 3.11 or newer is required."),
         Check("Regular user", "ready" if regular is True else "blocked",
               "Setup must run without root or Administrator privileges."),
-        Check("ngrok", "ready" if ngrok_found else "attention",
-              "Agent detected." if ngrok_found else "Agent not found; follow the platform setup instructions."),
+        ngrok_check,
     ]
     action = "instructions"
     if system == "Linux":

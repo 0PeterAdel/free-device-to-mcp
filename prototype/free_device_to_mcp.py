@@ -942,7 +942,14 @@ def public_origin(value, mode='stable'):
         raise ValueError('Only ngrok stable HTTPS origins are supported.')
     base=value.removesuffix('/')
     label=r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
-    if not re.fullmatch(r'https://'+label+r'(?:\.'+label+r')*\.(?:ngrok-free\.dev|ngrok-free\.app|ngrok\.app|ngrok\.dev)',base) or len(base[8:])>253:
+    match=re.fullmatch(r'https://('+label+r'(?:\.'+label+r')*)\.(ngrok-free\.dev|ngrok-free\.app|ngrok\.app|ngrok\.dev)',base)
+    if not match or len(base[8:])>253:
+        raise ValueError('Use your assigned ngrok HTTPS hostname (no path, port, or credentials).')
+    prefix,suffix=match.groups()
+    labels=prefix.split('.')
+    if suffix.startswith('ngrok-free.') and len(labels)!=1:
+        raise ValueError('Use your assigned ngrok HTTPS hostname (no path, port, or credentials).')
+    if any(part in ('ngrok','ngrok-free') for part in labels):
         raise ValueError('Use your assigned ngrok HTTPS hostname (no path, port, or credentials).')
     return base
 
