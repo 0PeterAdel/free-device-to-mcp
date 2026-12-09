@@ -133,6 +133,19 @@ class FirstRunTests(unittest.TestCase):
         self.assertIn("WindowsApps", source)
         self.assertNotIn("DelTree(", source)
 
+    def test_setup_control_source_is_shared_and_manual(self):
+        root = Path(__file__).resolve().parents[1]
+        host = (root / "windows/FreeMCP.Desktop/Program.cs").read_text(encoding="utf-8")
+        dialog = (root / "windows/FreeMCP.Desktop/SetupDialog.cs").read_text(encoding="utf-8")
+        self.assertIn("Page.createIsolatedWorld", host)
+        self.assertIn("SetNativeControlsVisible(false)", host)
+        self.assertIn("IsWebMessageEnabled = false", host)
+        self.assertIn("executionContextId", host)
+        self.assertIn("CapturePreviewAsync", host)
+        self.assertNotIn("Shown+=", dialog)
+        self.assertNotIn("Keep my existing ngrok configuration", dialog)
+        self.assertIn("SetupLoading", dialog)
+
     def test_winget_ngrok_is_found_without_path_refresh(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

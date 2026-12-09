@@ -43,7 +43,7 @@ internal sealed class SetupDialog : Form
     private readonly TextBox token = new() { Dock=DockStyle.Fill, UseSystemPasswordChar=true };
     private readonly TextBox domain = new() { Dock=DockStyle.Fill };
     private readonly Button save = new() { Text="Save & continue", AutoSize=true };
-    private readonly CheckBox screenCapture = new() { Text="Install optional screen capture support (Pillow)", AutoSize=true };
+    private readonly CheckBox screenCapture = new() { Text="Prepare optional screen capture support", AutoSize=true };
     private readonly Label status = new() { AutoSize=true, MaximumSize=new Size(470,0) };
     private readonly string python, root;
     private readonly SetupState state;
@@ -147,11 +147,15 @@ internal sealed class SetupDialog : Form
         Add(status);
         var buttons=new FlowLayoutPanel{AutoSize=true,Dock=DockStyle.Fill};
         var cancel=new Button{Text="Not now",AutoSize=true,DialogResult=DialogResult.Cancel};
-        buttons.Controls.Add(save);buttons.Controls.Add(cancel);Add(buttons);CancelButton=cancel;
+        buttons.Controls.Add(save);buttons.Controls.Add(cancel);CancelButton=cancel;
         save.Enabled=state.Agent&&state.WebView;
         save.Click+=async (_,_)=>await SaveAsync();
         FormClosing+=(_,e)=>{if(saving)e.Cancel=true;};
-        Controls.Add(layout);ApplyPalette(this);
+        var shell=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2};
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        shell.RowStyles.Add(new RowStyle(SizeType.Percent,100));shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        buttons.Padding=new Padding(18,4,18,12);buttons.FlowDirection=FlowDirection.RightToLeft;
+        shell.Controls.Add(layout,0,0);shell.Controls.Add(buttons,0,1);Controls.Add(shell);ApplyPalette(this);
         Load+=(_,_)=>{var area=Screen.FromControl(this).WorkingArea;Size=new Size(Math.Min(Width,area.Width),Math.Min(Height,area.Height));};
     }
     internal static void SelfTest()
@@ -176,7 +180,7 @@ internal sealed class SetupDialog : Form
         if(saving)return;
         saving=true;save.Enabled=false;
         using var loading=new SetupLoading(this);
-        loading.Show(this);Enabled=false;
+        loading.Show(this);Enabled=false;loading.Activate();
         bool success=false;
         try
         {

@@ -19,6 +19,13 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         if (args.Length == 1 && args[0] == "--setup-ui-self-test") { SetupDialog.SelfTest(); return 0; }
+        if (args.Length == 4 && args[0]=="--shared-ui-self-test")
+        {
+            // No real launcher, credentials, update or provider actions in this test.
+            using var fixture=new DesktopWindow(args[1],args[2],selfTestOutput:args[3]);
+            Application.Run(fixture);
+            return fixture.SelfTestPassed?0:1;
+        }
         using var identity = WindowsIdentity.GetCurrent();
         if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
         {
@@ -147,6 +154,10 @@ internal sealed class DesktopWindow : Form
     private const string OfflinePage = "https://freemcp-offline.invalid/";
     private const string ControlWorld = "freemcp-desktop-controls";
     private string? sharedControlScript;
+    private readonly string? selfTestOutput;
+    private string selfTestFailure="";
+    private int selfTestActions;
+    internal bool SelfTestPassed {get; private set;}
     private int controlContext, navigationEpoch;
     private bool syncingControls, syncRequested;
     private string launchPhase="initializing", ngrokError="";
@@ -195,8 +206,9 @@ internal sealed class DesktopWindow : Form
     private string? expectedResource;
     private DateTime startedAt;
 
-    public DesktopWindow(string python, string root,string? initialOrigin=null,int? initialMinutes=60,bool signIn=false,bool configure=false)
+    public DesktopWindow(string python, string root,string? initialOrigin=null,int? initialMinutes=60,bool signIn=false,bool configure=false,string? selfTestOutput=null)
     {
+        this.selfTestOutput=selfTestOutput;
         this.python = python; this.root = root; initialDuration=initialMinutes;
         Text = "Free Device to MCP";
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -233,6 +245,7 @@ internal sealed class DesktopWindow : Form
         SetupDialog.ApplyPalette(this);
         start.Enabled = false;
         Shown += async (_, _) => { ClampToWorkArea(true); await InitializeBrowserAsync();
+            if(selfTestOutput is not null){await RunSharedUiSelfTestAsync();return;}
             if (ready) await ConfigureIfNeededAsync(configure, signIn);
             if (!string.IsNullOrWhiteSpace(initialOrigin)) origin.Text=initialOrigin;
             if (ready && (signIn || !string.IsNullOrWhiteSpace(initialOrigin)) && !string.IsNullOrWhiteSpace(origin.Text)) await StartAsync();
@@ -266,6 +279,7 @@ internal sealed class DesktopWindow : Form
         try
         {
             string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FreeMCP", "WebView2");
+            if(selfTestOutput is not null)data=Path.Combine(Path.GetTempPath(),"freemcp-ui-fixture-"+Guid.NewGuid().ToString("N"));
             var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: data);
             await view.EnsureCoreWebView2Async(environment);
             var core = view.CoreWebView2;
@@ -312,19 +326,20 @@ internal sealed class DesktopWindow : Form
                 if (!e.IsSuccess) { offlineNavigated=false; ShowNativeFallback("Shared interface could not load. Use the local controls to retry."); return; }
                 if(core.Source==Dashboard || core.Source==OfflinePage) {
                     try { await AttachSharedControlsAsync(); }
-                    catch { ShowNativeFallback("Shared controls could not initialize. Use the local controls to retry."); }
+                    catch(Exception ex) { if(selfTestOutput is not null)selfTestFailure=ex.Message; ShowNativeFallback("Shared controls could not initialize. Use the local controls to retry."); }
                 }
             };
             core.ProcessFailed += (_, _) => { ready = false; ShowNativeFallback("WebView2 failed. Stop and reopen the desktop."); UpdateButtons(); };
             ready = true;
             ShowOffline("Stopped · Configure ngrok, then select Start.");
-            poll.Start();
+            if(selfTestOutput is null)poll.Start();
             UpdateButtons();
         }
-        catch
+        catch(Exception ex)
         {
             if (IsDisposed || closing) return;
             ShowNativeFallback("Could not initialize Microsoft Edge WebView2.");
+            if(selfTestOutput is not null){selfTestFailure=ex.Message;return;}
             if (GlassNotice.Show(this,"Browser mode","WebView2 initialization failed before the bridge started. Switch to browser mode?","Use browser",confirm:true))
             { UseBrowserFallback=true; BeginInvoke(new Action(Close)); }
         }
@@ -391,6 +406,7 @@ internal sealed class DesktopWindow : Form
                 e.GetProperty("executionContextId").GetInt32()!=controlContext ||
                 e.GetProperty("name").GetString()!="freemcpNativeAction")return;
             string? action=e.GetProperty("payload").GetString();
+            if(selfTestOutput is not null){if(action=="start")selfTestActions++;return;}
             switch(action)
             {
                 case "start": if(start.Enabled)await StartAsync();break;
@@ -428,6 +444,42 @@ internal sealed class DesktopWindow : Form
         }
         catch { /* Navigation may invalidate a context. The next document gets a fresh isolated world. */ }
         finally {syncingControls=false;}
+    }
+
+    private async Task RunSharedUiSelfTestAsync()
+    {
+        try
+        {
+            if(!ready)throw new InvalidOperationException("WebView2 initialization failed: "+selfTestFailure);
+            var deadline=DateTime.UtcNow.AddSeconds(25);
+            while(controlContext==0 && selfTestFailure.Length==0 && DateTime.UtcNow<deadline)await Task.Delay(100);
+            if(controlContext==0 || !view.Visible || nativeControls?.Visible!=false || origin.Visible)
+                throw new InvalidOperationException("Shared offline UI did not mount: "+selfTestFailure);
+            string mainWorld=await view.CoreWebView2.ExecuteScriptAsync("typeof globalThis.freemcpNativeAction");
+            if(JsonSerializer.Deserialize<string>(mainWorld)!="undefined")throw new InvalidOperationException("Native binding leaked into page script world.");
+            var rect=await EvaluateSharedAsync("(()=>{const b=document.querySelector('.desktop-start');const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,w:r.width,h:r.height,enabled:!b.disabled,settings:!!document.getElementById('session-editor'),configure:[...document.querySelectorAll('#desktop-service-controls button')].some(x=>x.textContent==='Configure ngrok')};})()",controlContext);
+            var v=rect.GetProperty("result").GetProperty("value");
+            if(v.GetProperty("w").GetDouble()<=0 || v.GetProperty("h").GetDouble()<=0 || !v.GetProperty("enabled").GetBoolean() ||
+                !v.GetProperty("settings").GetBoolean() || !v.GetProperty("configure").GetBoolean())
+                throw new InvalidOperationException("Shared controls are missing or disabled.");
+            await view.CoreWebView2.ExecuteScriptAsync("document.querySelector('.desktop-start').click()");
+            await Task.Delay(150);
+            if(selfTestActions!=0)throw new InvalidOperationException("Untrusted DOM click triggered native action.");
+            double x=v.GetProperty("x").GetDouble(),y=v.GetProperty("y").GetDouble();
+            await CdpAsync("Input.dispatchMouseEvent",new {type="mousePressed",x,y,button="left",clickCount=1});
+            await CdpAsync("Input.dispatchMouseEvent",new {type="mouseReleased",x,y,button="left",clickCount=1});
+            for(int i=0;i<20&&selfTestActions==0;i++)await Task.Delay(100);
+            if(selfTestActions!=1)throw new InvalidOperationException("Trusted Start click did not reach isolated adapter.");
+            using(var output=File.Create(selfTestOutput!))
+                await view.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
+            SelfTestPassed=true;
+        }
+        catch(Exception ex)
+        {
+            // Fixture-only diagnostic; no user data or real account exists in this test.
+            File.WriteAllText(selfTestOutput!+".failure.txt",ex.Message);
+        }
+        finally { allowClose=true;Close(); }
     }
 
     private static void OpenExternal(string url)
@@ -521,10 +573,12 @@ internal sealed class DesktopWindow : Form
         const string prefix="FREEMCP_STARTUP:";
         if(line.StartsWith(prefix,StringComparison.Ordinal)){
             string phase=line[prefix.Length..];
-            if(new[]{"configuration","existing-agent","ngrok-executable","ngrok-start","ngrok-forwarding","bridge-start","bridge-exited","tunnel-exited","unexpected"}.Contains(phase))launchPhase=phase;
+            if(new[]{"configuration","existing-agent","ngrok-executable","ngrok-start","ngrok-forwarding","bridge-start","bridge-exited","tunnel-exited","unexpected"}.Contains(phase) && !(phase=="bridge-exited" && launchPhase is "private-storage" or "runtime"))launchPhase=phase;
         }
         var match=System.Text.RegularExpressions.Regex.Match(line,@"\bERR_NGROK_[0-9]{1,8}\b");
         if(match.Success)ngrokError=match.Value;
+        if(line=="Cannot load private OAuth registration store; resolve local storage error before starting." || line=="Cannot load private OAuth session store; resolve local storage error before starting.")launchPhase="private-storage";
+        if(line.Contains("ModuleNotFoundError:",StringComparison.Ordinal))launchPhase="runtime";
     }
 
     private string LauncherFailure()
@@ -537,6 +591,8 @@ internal sealed class DesktopWindow : Form
             "ngrok-forwarding"=>"ngrok did not confirm forwarding to this device. Check its account, network and local inspection port 4040.",
             "bridge-start" or "bridge-exited"=>"The local Python bridge failed. Check the installed runtime and local ports 8769/8770.",
             "tunnel-exited"=>"The ngrok tunnel stopped unexpectedly.",
+            "private-storage"=>"Saved private account storage could not be opened. Use Settings to recheck private storage; do not delete saved accounts.",
+            "runtime"=>"A required Python module could not be loaded. Repair FreeMCP using Setup.",
             _=>"The local launcher could not initialize. Run Setup to repair the installed Python runtime."
         };
         return "Launch failed: "+detail+(ngrokError.Length>0?" ("+ngrokError+")":"");

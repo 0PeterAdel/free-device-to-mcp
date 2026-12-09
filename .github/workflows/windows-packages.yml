@@ -55,6 +55,12 @@ jobs:
         run: |
           & windows/installer/smoke.ps1 -Installer "installer-assets/FreeMCP-Setup-${{ matrix.rid }}.exe" -Rid ${{ matrix.rid }}
       - uses: actions/upload-artifact@v4
+        if: always() && matrix.rid != 'win-arm64'
+        with:
+          name: windows-visual-${{ matrix.rid }}
+          path: windows-visual-results/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
         with:
           name: windows-installer-${{ matrix.rid }}
           path: installer-assets/

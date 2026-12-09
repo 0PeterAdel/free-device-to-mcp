@@ -300,6 +300,7 @@ def main():
         phase = value
         if args.desktop_child: print("FREEMCP_STARTUP:" + value, file=sys.stderr, flush=True)
     try:
+        stage("configuration")
         cfg = load_config()
         minutes = None if args.no_expiration else args.minutes if args.minutes is not None else cfg.get("minutes", 60)
         duration_args = duration_arguments(minutes)
