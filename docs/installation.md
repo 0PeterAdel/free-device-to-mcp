@@ -149,6 +149,20 @@ To uninstall, stop the desktop and any bridge you started from its installed pay
 
 Hosted CI verifies installation, shortcut targets, installed executable self-test, read-only wizard, and uninstall/state retention for x64 and x86. Hosted CI invokes the compiled installer with explicit dependency consent on independent Windows runners; the x86 package test seeds an obsolete ngrok 3.3.1 fixture when none exists, and requires the installer itself to update it. Preinstalled Python/WebView2 remain untested as fresh downloads. Automated hidden-token and direct-dashboard tests use synthetic inputs, not a real account. ARM64 is compiled only unless a native runner is added. Regular-user real-device WebView2, clean prerequisites, signed publication and provider lifecycle remain release gates.
 
+#### ngrok troubleshooting
+
+Use **Configure ngrok** in the desktop setup (or the portable setup instructions above). Keep the local dashboard on loopback. Do not share an Authtoken, authorization code, full configuration, or private traffic in an issue.
+
+| Symptom | Check / next action |
+| --- | --- |
+| Authtoken cannot be saved | Open [Authtoken](https://dashboard.ngrok.com/get-started/your-authtoken) using the setup button, copy the current token into the masked local field and Save. Use the selected agent's `config check` for local syntax; this does not prove account authentication. |
+| Domain is rejected or tunnel cannot start | Open [Domains](https://dashboard.ngrok.com/domains); paste the assigned HTTPS origin once, without `/mcp`, a repeated hostname, or a path. Do not paste a second URL. |
+| Agent is outdated / ERR_NGROK_121 | Run the current Windows installer and accept its dependency preparation, or use the selected portable agent's official `update` command. The current installer checks its compatible baseline (3.30.0+); account minimums may change. |
+| Existing agent conflicts with the selected URL | Check your own ngrok agent's local inspection API on port 4040 and its forwarding target (127.0.0.1:8769). FreeMCP reuses only a matching tunnel and will not stop or modify an unrelated one. Stop or reconfigure your own conflicting tunnel deliberately before retrying. |
+| Cannot verify forwarding / bridge startup fails | Check the phase-specific launcher message and local ports 4040, 8769 and 8770. Keep the dashboard private; do not expose 8770 through ngrok or terminate unrelated processes. |
+
+For a report, include OS/architecture, FreeMCP version, selected ngrok version and the sanitized phase/error identifier. Redact domains, credentials, private output and account information. See the [official ngrok errors reference](https://ngrok.com/docs/errors/).
+
 #### Optional native Windows desktop source preview
 
 The regular portable command remains supported. The default Windows launcher checks the source-pinned native package manifest. Once official release assets and their exact SHA-256 pins have been published, `py -3 start.py` offers a one-time verified self-contained executable download (cached in the current user's LocalAppData). No .NET SDK is then required. Missing package, failed verification, declined download, or missing WebView2 uses the existing browser mode; the missing WebView2 prompt offers Microsoft's current-user installer with explicit local consent and Windows Authenticode verification; no elevation is requested. `--browser` explicitly keeps browser mode, and `--no-app` / `--screen-helper` preserve the portable behavior. Until the manifest is populated and release assets are published, the native source preview remains opt-in. For a standalone Windows window with WebView2, install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), then from the checkout run `powershell -File windows/run.ps1` as a regular user. The developer command builds the source preview (NuGet restore requires network access). Do not start it while another FreeMCP bridge owns ports 8769/8770. Enter the assigned ngrok origin on first start, choose a bridge duration, and use native Start/Stop/Refresh. Close the window to stop the launcher it owns. Existing OAuth/DPAPI files remain unchanged; no screenshot helper is automatically launched. The preview requires a Python launcher and ngrok installed first. If an executable is not found on PATH, use the normal portable troubleshooting steps.
@@ -188,6 +202,23 @@ See [Command execution and recovery](execution.md) for task IDs, timeouts, outpu
 ## Stable software updates (Linux desktop)
 
 FreeMCP checks the official repository's `main` branch on desktop startup, when the bridge changes between Running and Offline, and once a week while the native desktop app remains open. Settings → General → Software updates (the first section) shows **Check for Updates**, status, and the last completed check time. Manual checks run immediately when no other operation is active. Checks only read the advertised revision; they do not download or install software. No background update scheduler runs when the desktop app is closed. On a clean official `main` checkout, an available revision appears in a banner; choose **Update & Restart** and confirm to download that exact revision, apply a fast-forward, restart the running bridge, verify its local health and relaunch the desktop window. An offline bridge remains offline. Finish or cancel outstanding commands first. Updates never run automatically without confirmation; development branches, local changes, non-official remotes and divergent history are protected. If the updated source or bridge fails verification, the updater attempts to restore only its own clean fast-forward. Remembered OAuth connections can resume while credentials remain valid; Temporary file/screen grants reset. Full Access restores only if the last explicit local choice remains valid for the same remembered providers and origin; a restart never renews the deadline. A short local maintenance reservation prevents new tool calls while the idle bridge is being stopped. If a reservation cannot be obtained, no update is applied. Updates do not install new OS dependencies or overwrite ngrok configuration. Actual native update/relaunch still requires device validation.
+
+### Interpreting update status
+
+Use **Check for Updates** after finishing local edits, restoring network access, or when the displayed check time is old. This is read-only; **Update & Restart** is a separate confirmed operation.
+
+| Message / state | Meaning and safe next step |
+| --- | --- |
+| FreeMCP is up to date. | The local revision matches advertised official main. No action needed. |
+| A new stable revision is available. | A revision differs; installation still requires a clean official main checkout and a fast-forward. Finish outstanding work before confirming. |
+| Local changes detected. Save them before updating. | Tracked or untracked changes protect the checkout from automatic updates. Preserve and review them using your own Git workflow; do not discard them to force an update. |
+| Test/development branch detected. Stable updates are disabled. | Stay on the development branch for your work, or use a separate clean official installation for stable-channel updates. |
+| Updates are available only for the official FreeMCP repository. | A non-official remote is outside the stable updater's trust boundary. Use its own maintenance workflow. |
+| Stable update is not a fast-forward. No changes were applied. | Local and advertised histories diverge; inspect with your normal Git workflow, without force resetting. |
+| Bridge is busy or does not support safe updates. | Finish or cancel outstanding jobs, then check and retry. Do not repeat jobs just to prepare for an update. |
+| Installer-managed | Windows installed packages are serviced by a newer verified installer, not a Git source update. Download the published package for your architecture. |
+
+If a check times out, retry later. If rollback requires manual attention, preserve the checkout and report the error instead of repeatedly applying the update. Include the OS, installation type, non-secret revision IDs, exact status, and last check time; omit private file contents, credentials and remote URLs containing secrets.
 
 ### Optional non-disruptive screen helper (preview)
 

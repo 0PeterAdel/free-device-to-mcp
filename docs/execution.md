@@ -35,11 +35,15 @@ Use explicit workspace IDs from `create_workspace`; request IDs are deduplicated
 
 ## Troubleshooting
 
-- A running job can continue when the client transport drops. Reconnect to the same running bridge and use list_commands or the known job ID. The command result is not necessarily lost.
-- An expired OAuth credential requires authorization recovery; it is independent of a subprocess timeout.
-- If status is timed_out, the engine stopped the process at the configured bound. If cancelled, cancellation was requested and processed; detached descendants may survive.
-- Live job data and request identities are bounded in memory and cleared on restart. Compare bridge_instance before retrying. A missing job is not evidence that it never ran. If private history is enabled, use the archived result tools below.
-- On Linux, inspect service logs with `freemcp logs`. Sanitize URLs, authorization codes, command arguments and private output before reporting.
+| Symptom | Check | Safe next action |
+| --- | --- | --- |
+| Transport disconnected or submission response lost | Reconnect to the same bridge; compare `bridge_instance` from `get_capabilities`, and use `list_commands` with the same workspace and request ID. | Poll the retained ID using `command_status`. A running job can continue without the client. If a retry is necessary on the same instance, use the same request ID and identical arguments. Never blindly repeat an unkeyed command. |
+| OAuth expired | Recover authorization separately from job status. | Reconnect the authorized client and inspect the known job; expiry alone does not establish a command outcome. |
+| Job is `timed_out` | Inspect `command_status` and retained output. | The engine stopped the process at its configured bound; inspect side effects before deciding whether any new operation is necessary. |
+| Cancellation requested | Poll `command_status` after `cancel_command`. | Wait for a terminal status; detached descendants may survive. Verify the actual outcome locally before any new request. |
+| Bridge restarted or job missing | Compare bridge instance, retained job list and optional archive. | Use `list_saved_jobs` and `read_saved_job` if enabled for the same client. An interrupted/evicted or missing record is not proof that a command failed or never ran. Inspect local effects; never auto-replay. |
+
+On Linux, inspect service logs with `freemcp logs`. Sanitize URLs, authorization codes, command arguments and private output before reporting. See [installation diagnostics](installation.md#diagnostics-and-limitations) and [validation](validation.md).
 
 The 30-second live test passed on Linux; the provider's reported Session terminated error has not been reproduced. See [validation](validation.md).
 
