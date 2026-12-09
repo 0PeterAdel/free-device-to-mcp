@@ -6,7 +6,7 @@ FreeMCP is Apache-2.0 open source. The maintainer can apply to [SignPath Foundat
 
 Before applying or signing:
 - The repository owner must confirm maintainers, reviewers and release approvers, and ensure MFA is enabled.
-- Document user-consented remote access, ngrok traffic and provider connections accurately; see [security policy](../SECURITY.md) and [installation guide](../docs/installation.md).
+- Document user-consented remote access, ngrok traffic and provider connections accurately; see [security policy](../SECURITY.md) and [installation guide](../docs/installation.md), and publish the [Privacy Policy](https://0peteradel.github.io/free-device-to-mcp/privacy.html).
 - Build only from reviewed source using trusted CI. Keep signer keys and service credentials in the approved service, never Git, logs, artifacts or chat. No signing from unreviewed fork workflows.
 - Sign the desktop executable before packaging, arrange signing of the Inno uninstaller with the provider's supported build/signing workflow, then sign the final installer. Timestamp each signature. Check publisher identity, chain and timestamp on the final signed bytes; regenerate checksum manifests after signing.
 - Publish signed assets only after signature verification and manual maintainer approval. Verify on a clean Windows VM. A valid signature does not guarantee immediate SmartScreen reputation.
