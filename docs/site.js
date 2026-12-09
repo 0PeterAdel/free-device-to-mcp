@@ -56,7 +56,7 @@ updateInstallVideo();
 // Published, versioned release assets. The x64 link also works without JavaScript.
 const windowsArch = document.getElementById('windows-arch');
 const windowsDownload = document.getElementById('windows-download');
-const releaseBase = 'https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.6-preview.1/';
+const releaseBase = 'https://github.com/0PeterAdel/free-device-to-mcp/releases/download/v0.3.7-preview.1/';
 const rids = ['win-x64','win-x86','win-arm64'];
 function selectWindowsDownload() {
   const rid = rids.includes(windowsArch.value) ? windowsArch.value : 'win-x64';
