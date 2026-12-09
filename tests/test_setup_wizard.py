@@ -60,6 +60,17 @@ class SetupWizardTests(unittest.TestCase):
                      self.plan("FreeBSD")):
             self.assertFalse(plan.can_continue)
 
+    def test_outdated_ngrok_flagged_in_assessment(self):
+        too_old = self.plan("Windows", ngrok_version=(3, 3, 1))
+        self.assertFalse(too_old.can_continue)
+        self.assertEqual(next(c.status for c in too_old.checks if c.name == "ngrok"), "blocked")
+        free_old = self.plan("Windows", ngrok_version=(3, 20, 0))
+        self.assertTrue(free_old.can_continue)
+        self.assertEqual(next(c.status for c in free_old.checks if c.name == "ngrok"), "attention")
+        current = self.plan("Windows", ngrok_version=(3, 39, 13))
+        self.assertTrue(current.can_continue)
+        self.assertEqual(next(c.status for c in current.checks if c.name == "ngrok"), "ready")
+
     def test_json_never_dispatches(self):
         execute, ask = Mock(), Mock()
         with contextlib.redirect_stdout(io.StringIO()) as output:

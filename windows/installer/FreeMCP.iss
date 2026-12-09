@@ -71,7 +71,7 @@ Root: HKCU; Subkey: "Software\FreeMCP\Installer"; ValueType: string; ValueName: 
 
 [Code]
 var
-  PythonPath: String;
+  PythonPath, OutdatedNgrokPath: String;
 
 procedure SetupStatus(const Text: String);
 begin
@@ -248,15 +248,53 @@ begin
       (RegQueryStringValue(HKLM64, Key, 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0'));
 end;
 
+function ParseNgrokVersion(const Line: String; var Major, Minor: Integer): Boolean;
+var
+  P, Dot, I: Integer;
+  Rest, MinorDigits: String;
+begin
+  Result := False;
+  P := Pos('ngrok version ', Line);
+  if P = 0 then exit;
+  Rest := Trim(Copy(Line, P + Length('ngrok version '), Length(Line)));
+  Dot := Pos('.', Rest);
+  if Dot <= 1 then exit;
+  Major := StrToIntDef(Copy(Rest, 1, Dot - 1), -1);
+  Rest := Copy(Rest, Dot + 1, Length(Rest));
+  MinorDigits := '';
+  for I := 1 to Length(Rest) do
+  begin
+    if (Rest[I] >= '0') and (Rest[I] <= '9') then
+      MinorDigits := MinorDigits + Rest[I]
+    else
+      break;
+  end;
+  Minor := StrToIntDef(MinorDigits, -1);
+  Result := (Major >= 0) and (Minor >= 0);
+end;
+
 function ProbeNgrok(const Candidate: String): Boolean;
 var
-  ExitCode: Integer;
+  ExitCode, I, Major, Minor: Integer;
+  Output: TExecOutput;
 begin
   Result := False;
   if Candidate = '' then exit;
   if not FileExists(Candidate) then exit;
-  Result := Exec(Candidate, 'version', ExpandConstant('{tmp}'), SW_HIDE,
-    ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+  if not ExecAndCaptureOutput(Candidate, 'version', ExpandConstant('{tmp}'), SW_HIDE,
+    ewWaitUntilTerminated, ExitCode, Output) then exit;
+  if ExitCode <> 0 then exit;
+  for I := 0 to GetArrayLength(Output.StdOut) - 1 do
+  begin
+    if ParseNgrokVersion(Output.StdOut[I], Major, Minor) then
+    begin
+      if (Major > 3) or ((Major = 3) and (Minor >= 30)) then
+        Result := True
+      else if OutdatedNgrokPath = '' then
+        OutdatedNgrokPath := Candidate;
+      exit;
+    end;
+  end;
 end;
 
 function ProbeNgrokPackages(const Root: String): Boolean;
@@ -282,6 +320,7 @@ function NgrokPresent(): Boolean;
 var
   Profile, Local, ProgramFiles, Pf64, Pf32: String;
 begin
+  OutdatedNgrokPath := '';
   Profile := GetEnv('USERPROFILE');
   Local := ExpandConstant('{localappdata}');
   ProgramFiles := ExpandConstant('{commonpf}');
@@ -355,25 +394,61 @@ begin
   else Result := False;
 end;
 
+function TryUpdateOutdatedNgrok(): Boolean;
+var
+  ExitCode: Integer;
+  Target: String;
+begin
+  Result := NgrokPresent();
+  if Result then exit;
+  Target := OutdatedNgrokPath;
+  if Target = '' then exit;
+  SetupStatus('Updating ngrok automatically...');
+  Log('Running ngrok built-in self-updater for outdated agent.');
+  if Exec(Target, 'update', ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+    Result := NgrokPresent();
+end;
+
 function InstallPackage(const Winget, PackageId, DisplayName: String): Boolean;
 var
   ExitCode: Integer;
   Started: Boolean;
   Detail: String;
-  StoreOpened, RepairTried: Boolean;
+  StoreOpened, SelfUpdateTried, UpgradeTried, RepairTried: Boolean;
 begin
   Result := False;
   StoreOpened := False;
+  SelfUpdateTried := False;
+  UpgradeTried := False;
   RepairTried := False;
   repeat
     if DependencyPresent(PackageId) then begin Result := True; exit; end;
+    if (PackageId = 'Ngrok.Ngrok') and not SelfUpdateTried and (OutdatedNgrokPath <> '') then
+    begin
+      SelfUpdateTried := True;
+      if TryUpdateOutdatedNgrok() then begin Result := True; exit; end;
+    end;
     ExitCode := -1;
     SetupStatus('Installing ' + DisplayName + ' automatically...');
     Started := Exec(Winget, 'install --id ' + PackageId +
       ' --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity',
       ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ExitCode);
     if DependencyPresent(PackageId) then begin Result := True; exit; end;
+    if (PackageId = 'Ngrok.Ngrok') and not SelfUpdateTried and (OutdatedNgrokPath <> '') then
+    begin
+      SelfUpdateTried := True;
+      if TryUpdateOutdatedNgrok() then begin Result := True; exit; end;
+    end;
     if not Started then ExitCode := -1;
+    if (PackageId = 'Ngrok.Ngrok') and not UpgradeTried then
+    begin
+      UpgradeTried := True;
+      SetupStatus('Updating ngrok automatically...');
+      Log('Trying official WinGet upgrade for the existing ngrok package.');
+      Exec(Winget, 'upgrade --id Ngrok.Ngrok --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity',
+        ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ExitCode);
+      if DependencyPresent(PackageId) then begin Result := True; exit; end;
+    end;
     if (ExitCode = -1978335189) and (PackageId = 'Ngrok.Ngrok') and not RepairTried then
     begin
       RepairTried := True;
@@ -382,6 +457,7 @@ begin
       Exec(Winget, 'repair --id Ngrok.Ngrok --exact --source winget --scope user --silent --accept-source-agreements --accept-package-agreements --disable-interactivity',
         ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ExitCode);
       if DependencyPresent(PackageId) then begin Result := True; exit; end;
+      if (OutdatedNgrokPath <> '') and TryUpdateOutdatedNgrok() then begin Result := True; exit; end;
       ExitCode := -1978335189;
     end;
     Detail := 'Check the component installation and click Retry.';

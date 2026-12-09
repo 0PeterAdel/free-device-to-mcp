@@ -27,7 +27,7 @@ class OriginTests(unittest.TestCase):
             self.assertEqual(m.public_origin(url,'stable'),url)
 
     def test_bad_origins(self):
-        for url in ('http://device.com','https://user@device.com','https://device.com/mcp','https://device.com:443','https://device.com?x=1','https://device.com#x','https://127.0.0.1','https://localhost','https://a.local','https://abc.trycloudflare.com','https://-bad.com','https://bad..com','https://device.com//'):
+        for url in ('http://device.com','https://user@device.com','https://device.com/mcp','https://device.com:443','https://device.com?x=1','https://device.com#x','https://127.0.0.1','https://localhost','https://a.local','https://abc.trycloudflare.com','https://-bad.com','https://bad..com','https://device.com//','https://device.ngrok-free.devdevice.ngrok-free.dev','https://sub.device.ngrok-free.dev','https://sub.device.ngrok-free.app','https://device.ngrok.appdevice.ngrok.app','https://device.ngrok.devdevice.ngrok.dev'):
             with self.subTest(url=url),self.assertRaises(ValueError):
                 m.public_origin(url,'stable')
 
