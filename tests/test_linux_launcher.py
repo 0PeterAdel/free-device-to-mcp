@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1] / "installers/linux/install_launcher.py"
 SPEC = importlib.util.spec_from_file_location("launcher", SOURCE)
@@ -43,3 +44,40 @@ class LauncherTests(unittest.TestCase):
             self.assertIn('Exec="/home/test/.local/bin/freemcp" app',entry.read_text())
             launcher.uninstall(root,"/home/test/.local/bin/freemcp")
             self.assertFalse(entry.exists())
+
+    def test_optional_icon_permission_failure_preserves_desktop_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry, icon = launcher.paths(root)
+            real_write = launcher.write_asset
+
+            def restricted(path, content, accepted):
+                if path == icon:
+                    raise PermissionError(13, "Permission denied", str(icon.parent))
+                return real_write(path, content, accepted)
+
+            with patch.object(launcher, "write_asset", side_effect=restricted):
+                warning = launcher.install(root, "/home/test/.local/bin/freemcp", optional_icon=True)
+                self.assertIn("Permission denied", warning)
+                self.assertTrue(entry.is_file())
+                self.assertFalse(icon.exists())
+                with self.assertRaises(PermissionError):
+                    launcher.install(root, "/home/test/.local/bin/freemcp")
+            self.assertIsNone(launcher.install(root, "/home/test/.local/bin/freemcp", optional_icon=True))
+            self.assertTrue(icon.is_file())
+
+    def test_optional_icon_does_not_hide_desktop_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(launcher, "write_asset", side_effect=PermissionError("entry denied")):
+                with self.assertRaises(PermissionError):
+                    launcher.install(root, optional_icon=True)
+
+    def test_optional_icon_preserves_custom_asset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, icon = launcher.paths(root)
+            icon.parent.mkdir(parents=True)
+            icon.write_text("custom", encoding="utf-8")
+            self.assertIn("Refusing to overwrite", launcher.install(root, optional_icon=True))
+            self.assertEqual(icon.read_text(encoding="utf-8"), "custom")
