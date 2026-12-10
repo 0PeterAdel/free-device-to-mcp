@@ -6,12 +6,8 @@ from pathlib import Path
 import sys
 
 APP_ID = "free-device-to-mcp"
-SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-<rect x="3" y="3" width="122" height="122" rx="28" fill="#4169da"/>
-<rect x="23" y="31" width="82" height="57" rx="12" fill="none" stroke="white" stroke-width="5"/>
-<path d="M37 48L48 59L37 70M58 70H75M46 99H82" fill="none" stroke="white" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="101" cy="29" r="12" fill="#a8e6cb" stroke="#4169da" stroke-width="4"/>
-</svg>"""
+ICON_PATH = Path(__file__).resolve().with_name("freemcp.svg")
+SVG = ICON_PATH.read_text(encoding="utf-8")
 ENTRY = """[Desktop Entry]
 Version=1.0
 Type=Application
@@ -30,11 +26,17 @@ def paths(root):
         root / "icons" / "hicolor" / "scalable" / "apps" / (APP_ID + ".svg"),
     )
 
-def native_entry(command):
+def native_entry(command, *, legacy=False):
     if any(ord(c)<32 or ord(c)==127 for c in command):
         raise ValueError("Invalid desktop executable path")
     quoted = command.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`").replace("%", "%%")
-    return ENTRY.replace("Exec=xdg-open http://127.0.0.1:8770/", 'Exec="' + quoted + '" app').replace("Open the running local MCP dashboard","Manage your local MCP bridge")
+    content = ENTRY.replace("Exec=xdg-open http://127.0.0.1:8770/", 'Exec="' + quoted + '" app').replace("Open the running local MCP dashboard","Manage your local MCP bridge")
+    if legacy:
+        return content
+    icon = str(ICON_PATH).replace("\\", "\\\\")
+    if any(ord(c) < 32 or ord(c) == 127 for c in icon):
+        raise ValueError("Invalid desktop icon path")
+    return content.replace("Icon=free-device-to-mcp\n", "Icon=" + icon + "\nStartupWMClass=io.github.freemcp.desktop\n")
 
 
 def write_asset(path, content, accepted):
@@ -52,7 +54,7 @@ def install(root, command=None, *, optional_icon=False):
     """
     entry, icon = paths(root)
     content = native_entry(command) if command else ENTRY
-    write_asset(entry, content, (content, ENTRY) if command else (content,))
+    write_asset(entry, content, (content, ENTRY, native_entry(command, legacy=True)) if command else (content,))
     try:
         write_asset(icon, SVG, (SVG,))
     except OSError as exc:
@@ -63,7 +65,7 @@ def install(root, command=None, *, optional_icon=False):
 
 def uninstall(root, command=None):
     for path, content in zip(paths(root), (native_entry(command) if command else ENTRY, SVG)):
-        if not path.is_symlink() and path.is_file() and path.read_text(encoding="utf-8") == content:
+        if not path.is_symlink() and path.is_file() and path.read_text(encoding="utf-8") in ((content, native_entry(command, legacy=True)) if path.suffix == ".desktop" and command else (content,)):
             path.unlink()
 
 def main():
