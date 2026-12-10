@@ -91,8 +91,16 @@ class LauncherTests(unittest.TestCase):
             entry.write_text(launcher.native_entry(command, legacy=True), encoding="utf-8")
             self.assertTrue(launcher.ICON_PATH.is_file())
             self.assertIn("<svg", launcher.ICON_PATH.read_text(encoding="utf-8"))
-            with patch.object(launcher, "write_asset", wraps=launcher.write_asset) as write:
-                self.assertIsNone(launcher.install(root, command, optional_icon=True))
+            real_write = launcher.write_asset
+
+            def restricted(path, content, accepted):
+                if path == icon:
+                    raise PermissionError(13, "Permission denied", str(icon.parent))
+                return real_write(path, content, accepted)
+
+            with patch.object(launcher, "write_asset", side_effect=restricted):
+                self.assertIn("Permission denied", launcher.install(root, command, optional_icon=True))
+            self.assertFalse(icon.exists())
             self.assertIn("Icon=" + str(launcher.ICON_PATH).replace("\\", "\\\\") + "\n", entry.read_text(encoding="utf-8"))
             self.assertIn("StartupWMClass=io.github.freemcp.desktop", entry.read_text(encoding="utf-8"))
             launcher.uninstall(root, command)
