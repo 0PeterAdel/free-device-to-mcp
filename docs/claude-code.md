@@ -9,7 +9,9 @@ FreeMCP has a demonstrated Claude Web connection on the maintainer's Linux devic
 3. Pair FreeMCP using [Claude Web setup](clients.md#claude-web--experimental). Keep the bridge running, and do not share the pairing code, private Server URL, or tokens.
 4. Install Claude Code using its [official setup guide](https://code.claude.com/docs/en/setup). Sign in with the same eligible claude.ai account using the official login flow.
 5. Start a fresh Claude Code session in a disposable test project and enter `/mcp`. Check whether the claude.ai FreeMCP connector appears and is authenticated. See [Claude Code's connector documentation](https://code.claude.com/docs/en/mcp#use-mcp-servers-from-claudeai).
-6. If your account supports adding a Web connector from the CLI, you can alternatively follow the official `claude mcp add --web` workflow using your own HTTPS Server URL. Complete authorization yourself in the browser. Do not commit the URL into project configuration.
+6. Alternatively, the official `claude mcp add --web` workflow requires Claude Code 2.1.330+ on Pro, Max or Ultra, or 2.1.332+ on Team or Enterprise (subject to organization policy). Use your own HTTPS Server URL and complete authorization yourself in the browser. Do not commit the URL into project configuration.
+
+Connector synchronization requires an active claude.ai subscription login, not API-key or third-party-provider authentication. See the [official connector requirements](https://code.claude.com/docs/en/mcp#use-mcp-servers-from-claudeai).
 
 ## Read-only smoke test
 
