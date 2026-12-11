@@ -289,6 +289,24 @@ async def theme_gallery_checks(browser,url):
     assert next(p for p in previews if p['theme']=='light')['ink']!=next(p for p in previews if p['theme']=='dark')['ink'],previews
     assert all(p['panels']>=3 and p['logos']==3 and p['terminals']==2 and p['script']==0 and p['sandbox']=='allow-same-origin' and p['scale'] for p in previews),previews
     assert await gallery.locator('[data-offset="0"]').get_attribute('data-preview')=='system'
+    # Reopening must create a new navigation, not reuse an iframe whose
+    # old load event can incorrectly mark the next document as ready.
+    old_frame=await gallery.locator('[data-offset="0"] iframe').element_handle()
+    await page.keyboard.press('Escape')
+    await gallery.wait_for(state='detached')
+    assert not await old_frame.evaluate('el=>el.isConnected')
+    await trigger.click()
+    await gallery.wait_for(state='visible')
+    current=gallery.locator('[data-offset="0"] iframe[data-ready="true"]')
+    await current.wait_for(state='attached',timeout=30000)
+    assert not await old_frame.evaluate('el=>el.isConnected')
+    assert await current.evaluate("""f=>{
+        const d=f.contentDocument,s=d.defaultView.getComputedStyle(d.documentElement);
+        return d.readyState==='complete' && d.URL===f.src &&
+            d.documentElement.dataset.theme==='system' &&
+            !!s.getPropertyValue('--ink').trim() && !!s.getPropertyValue('--glass-bg').trim();
+    }"""), 'Ready preview must have its own loaded stylesheet'
+    await old_frame.dispose()
     await page.keyboard.press('ArrowRight')
     assert await gallery.locator('[data-offset="0"]').get_attribute('data-preview')=='light'
     assert await page.evaluate("document.documentElement.dataset.theme")=='system'
@@ -412,6 +430,7 @@ async def theme_gallery_checks(browser,url):
           const d=el.querySelector('iframe').contentDocument,s=d.defaultView.getComputedStyle(d.documentElement);
           return [s.getPropertyValue('--ink').trim(),s.getPropertyValue('--glass-bg').trim()];
         }""")
+        assert all(preview), (theme, 'Ready preview has no computed theme styles', preview)
         await page.keyboard.press('Enter')
         await gallery.wait_for(state='detached')
         for scheme in ('light','dark'):
