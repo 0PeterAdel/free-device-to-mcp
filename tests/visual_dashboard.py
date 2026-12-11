@@ -277,7 +277,16 @@ async def theme_gallery_checks(browser,url):
     cards=gallery.locator('.theme-gallery-card')
     assert await cards.count()==7
     assert not await gallery.locator('.theme-gallery-footer,.theme-gallery-apply,.theme-gallery-hint,.theme-gallery-close').count()
-    await expect(page.locator('#theme-gallery iframe[data-ready=true]')).to_have_count(3,timeout=30000)
+    try:
+        await expect(page.locator('#theme-gallery iframe[data-ready=true]')).to_have_count(3,timeout=30000)
+    except AssertionError as exc:
+        states=await gallery.locator('iframe[src]').evaluate_all("""frames=>frames.map(f=>({
+            theme:f.closest('.theme-gallery-card').dataset.preview,
+            status:f.dataset.previewStatus,ready:f.dataset.ready,
+            document:f.contentDocument?.readyState,
+            url:f.contentDocument?.URL
+        }))""")
+        raise AssertionError(f"Preview readiness: {states}") from exc
     previews=await gallery.evaluate("""el=>Array.from(el.querySelectorAll('iframe[data-ready=true]'),f=>{
         const d=f.contentDocument,root=d.documentElement;
         return {theme:root.dataset.theme,ink:d.defaultView.getComputedStyle(root).getPropertyValue('--ink').trim(),
@@ -295,10 +304,25 @@ async def theme_gallery_checks(browser,url):
     await page.keyboard.press('Escape')
     await gallery.wait_for(state='detached')
     assert not await old_frame.evaluate('el=>el.isConnected')
-    await trigger.click()
-    await gallery.wait_for(state='visible')
-    current=gallery.locator('[data-offset="0"] iframe[data-ready="true"]')
-    await current.wait_for(state='attached',timeout=30000)
+    # Abort one local preview navigation. A fresh bounded retry must recover;
+    # an aborted frame must never be labeled ready.
+    preview_url=url.rstrip('/')+'/theme-preview?theme=system'
+    attempts=[]
+    async def fail_first_preview(route):
+        attempts.append(route.request.url)
+        if len(attempts)==1:
+            await route.abort()
+        else:
+            await route.continue_()
+    await page.route(preview_url,fail_first_preview)
+    try:
+        await trigger.click()
+        await gallery.wait_for(state='visible')
+        current=gallery.locator('[data-offset="0"] iframe[data-ready="true"]')
+        await current.wait_for(state='attached',timeout=30000)
+        assert len(attempts)>=2,attempts
+    finally:
+        await page.unroute(preview_url,fail_first_preview)
     assert not await old_frame.evaluate('el=>el.isConnected')
     assert await current.evaluate("""f=>{
         const d=f.contentDocument,s=d.defaultView.getComputedStyle(d.documentElement);
