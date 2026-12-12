@@ -30,6 +30,10 @@ Verified on the maintainer's account. ChatGPT Free and other account eligibility
 
 Real Web pairing and local file organization were demonstrated on the maintainer's Linux device. Free-tier access and broader tool compatibility remain unverified. [Official connector guide](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 
+## Claude Code CLI — verification plan
+
+The Claude Web connection is not the same as direct Claude Code OAuth support. For the proposed workflow using an existing claude.ai connector, a read-only smoke test, and current callback restrictions, see [Claude Code connection and validation](claude-code.md). CLI compatibility remains unverified.
+
 ## Gemini Web — experimental
 
 1. Open [Gemini Connected Apps](https://gemini.google.com/customize/connectors) → **Add a custom app**. Alternatively, use [Developer Mode](https://gemini.google.com/devmode) → Create new.
