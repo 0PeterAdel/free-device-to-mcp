@@ -1,4 +1,4 @@
-"""Offline validation of repository-local links in README and docs Markdown."""
+"""Offline validation of repository-local links in README, CLAUDE.md, and docs Markdown."""
 
 from pathlib import Path
 import re
@@ -14,6 +14,16 @@ INLINE_LINK = re.compile(
 REFERENCE_DEFINITION = re.compile(
     r"^\s{0,3}\[[^\]]+\]:\s*(?:<([^>\n]+)>|(\S+))", re.MULTILINE
 )
+
+
+def markdown_files_to_audit(repository_root=ROOT):
+    """Return README, CLAUDE.md if present, and all docs Markdown files."""
+    markdown_files = [repository_root / "README.md"]
+    claude_path = repository_root / "CLAUDE.md"
+    if claude_path.is_file():
+        markdown_files.append(claude_path)
+    markdown_files.extend(sorted((repository_root / "docs").rglob("*.md")))
+    return markdown_files
 
 
 def markdown_destinations(markdown):
@@ -53,12 +63,28 @@ def broken_local_links(markdown_path, repository_root=ROOT):
 
 class MarkdownLinkTests(unittest.TestCase):
     def test_repository_markdown_links_exist(self):
-        markdown_files = [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
         failures = []
-        for markdown_path in markdown_files:
+        for markdown_path in markdown_files_to_audit():
             for line, destination in broken_local_links(markdown_path):
                 failures.append(f"{markdown_path.relative_to(ROOT)}:{line}: {destination}")
         self.assertEqual([], failures, "Broken repository-local Markdown links:\n" + "\n".join(failures))
+
+    def test_markdown_discovery_with_and_without_claude_file(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            readme = root / "README.md"
+            claude = root / "CLAUDE.md"
+            nested = root / "docs" / "nested"
+            nested.mkdir(parents=True)
+            index = root / "docs" / "index.md"
+            guide = nested / "guide.md"
+            for path in (readme, index, guide):
+                path.touch()
+
+            self.assertEqual([readme, index, guide], markdown_files_to_audit(root))
+
+            claude.touch()
+            self.assertEqual([readme, claude, index, guide], markdown_files_to_audit(root))
 
     def test_encoded_spaces_resolve_to_local_files(self):
         with tempfile.TemporaryDirectory() as temporary_directory:

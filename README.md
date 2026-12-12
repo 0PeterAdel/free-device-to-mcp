@@ -88,6 +88,8 @@ Paste the URL, choose OAuth where requested, enter the pairing code shown in Fre
 
 Keep FreeMCP running while using your assistant. These connection flows have been exercised on the maintainer's Linux device; availability and supported actions may vary by provider, account and platform.
 
+For Claude Code users, see the [experimental CLI connector verification guide](docs/claude-code.md). Direct CLI OAuth compatibility is not yet verified.
+
 ## Try it
 
 Select FreeMCP in your chat and ask something simple:
