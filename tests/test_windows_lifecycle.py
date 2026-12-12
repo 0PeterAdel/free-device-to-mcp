@@ -45,6 +45,40 @@ class WindowsLifecycleTests(unittest.TestCase):
             with self.assertRaises(u.UpdateError):w.rollback(".",A,B)
             g.assert_not_called()
 
+    def test_new_staged_shortcut_skips_read_but_existing_is_loaded(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"fixture.lnk"
+            expected={"target":"app.exe","arguments":"--sign-in","directory":d}
+            with patch.object(w,"shortcut_action",return_value=expected) as action:
+                link=w.Shortcut(str(path))
+                action.assert_not_called()
+                self.assertEqual((link.TargetPath,link.Arguments,link.WorkingDirectory),("","",""))
+                link.TargetPath=expected["target"]
+                link.Arguments=expected["arguments"]
+                link.WorkingDirectory=expected["directory"]
+                link.Save()
+                action.assert_called_once_with("write",path=str(path),**expected)
+                path.touch()
+                action.reset_mock()
+                loaded=w.Shortcut(str(path))
+                action.assert_called_once_with("read",path=str(path))
+                self.assertEqual(loaded.TargetPath,expected["target"])
+                self.assertEqual(loaded.Arguments,expected["arguments"])
+                self.assertEqual(loaded.WorkingDirectory,expected["directory"])
+
+    def test_shortcut_timeout_is_bounded_and_not_retried(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            exe=Path(d)/"System32/WindowsPowerShell/v1.0/powershell.exe"
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            with patch.dict(w.os.environ,{"SystemRoot":d}), \
+                 patch.object(w.subprocess,"run",side_effect=subprocess.TimeoutExpired("powershell",20)) as run:
+                with self.assertRaisesRegex(u.UpdateError,"timed out"):
+                    w.shortcut_action("write",path="fixture.lnk")
+                run.assert_called_once()
+                self.assertEqual(run.call_args.kwargs["timeout"],20)
+
     @unittest.skipUnless(__import__("os").name=="nt","Native Windows shortcut test")
     def test_native_shortcut_round_trip_in_disposable_folder(self):
         import shutil,sys

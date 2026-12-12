@@ -73,8 +73,22 @@ internal static class WindowGeometry
         return new Rectangle(x, y, width, height);
     }
 
+    // Windows working areas are physical pixels; compare them in logical pixels.
+    // Keep system DPI/text accessibility active and offer explicit full-size zoom.
+    internal static double AutoZoom(Rectangle work,int dpi)
+    {
+        if(dpi<=0)return 1.0;
+        double available=Math.Min(work.Width*96.0/dpi/900,work.Height*96.0/dpi/720);
+        return Math.Clamp(Math.Floor((available+1e-9)*20)/20,0.85,1.0);
+    }
+
     internal static void SelfTest()
     {
+        if(AutoZoom(new Rectangle(0,0,1920,1040),96)!=1.0 ||
+           AutoZoom(new Rectangle(0,0,1366,728),120)!=0.85 ||
+           AutoZoom(new Rectangle(0,0,1920,1040),144)!=0.95 ||
+           AutoZoom(new Rectangle(0,0,800,420),192)!=0.85)
+            throw new InvalidOperationException("Automatic interface scale regression");
         foreach (int dpi in new[] {96, 120, 144, 168, 192})
         foreach (var work in new[] {new Rectangle(0,0,1920,1040),new Rectangle(-1366,0,1366,728),new Rectangle(20,30,800,420)})
         foreach (bool initial in new[] {true,false})
@@ -159,6 +173,9 @@ internal sealed class DesktopWindow : Form
     private const string OfflinePage = "https://freemcp-offline.invalid/";
     private const string ControlWorld = "freemcp-desktop-controls";
     private string? sharedControlScript;
+    private static readonly int[] ScaleChoices = [0,80,90,100,110,125,150];
+    private int interfaceScale;
+    private const string ScaleRegistryKey=@"Software\FreeMCP\Desktop";
     private readonly string? selfTestOutput;
     private string selfTestFailure="";
     private int selfTestActions;
@@ -214,6 +231,12 @@ internal sealed class DesktopWindow : Form
     public DesktopWindow(string python, string root,string? initialOrigin=null,int? initialMinutes=60,bool signIn=false,bool configure=false,string? selfTestOutput=null)
     {
         this.selfTestOutput=selfTestOutput;
+        if(selfTestOutput is null)
+        {
+            try { using var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ScaleRegistryKey);
+                if(key?.GetValue("InterfaceScale") is int value && ScaleChoices.Contains(value))interfaceScale=value;
+            } catch { /* Use Auto if preferences cannot be read. */ }
+        }
         this.python = python; this.root = root; initialDuration=initialMinutes;
         Text = "Free Device to MCP";
         Icon=AppBrand.Icon;
@@ -256,7 +279,8 @@ internal sealed class DesktopWindow : Form
             if (!string.IsNullOrWhiteSpace(initialOrigin)) origin.Text=initialOrigin;
             if (ready && (signIn || !string.IsNullOrWhiteSpace(initialOrigin)) && !string.IsNullOrWhiteSpace(origin.Text)) await StartAsync();
             await RefreshStartupAsync(); await RefreshStorageAsync(); await CheckUpdatesAsync(); };
-        DpiChanged += (_, _) => BeginInvoke(new Action(() => ClampToWorkArea(false)));
+        DpiChanged += (_, _) => BeginInvoke(new Action(() => {ClampToWorkArea(false);ApplyInterfaceScale();}));
+        ResizeEnd += (_, _) => ApplyInterfaceScale();
         start.Click += async (_, _) => await StartAsync();
         configureNgrok.Click += async (_, _) => await ConfigureIfNeededAsync(true, false);
         stop.Click += async (_, _) => await StopAsync();
@@ -306,6 +330,8 @@ internal sealed class DesktopWindow : Form
             core.Settings.AreDefaultScriptDialogsEnabled = false;
             core.ScriptDialogOpening += (_, e) => { /* No Accept(): reject unexpected script dialogs. */ };
             core.Settings.IsZoomControlEnabled = true;
+            // Explicit host default, separate from the monitor rasterization scale.
+            ApplyInterfaceScale();
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.IsPasswordAutosaveEnabled = false;
@@ -398,8 +424,33 @@ internal sealed class DesktopWindow : Form
         if(!check.GetProperty("result").GetProperty("value").GetBoolean())throw new InvalidOperationException("Shared control mount failed.");
         if(epoch!=navigationEpoch || !SharedSourceAllowed())return;
         controlContext=context;SetNativeControlsVisible(false);
+        ApplyInterfaceScale();
         offline.Visible=false;view.Visible=true;view.BringToFront();
         await SyncSharedControlsAsync();
+    }
+
+    private void ApplyInterfaceScale()
+    {
+        if(view.CoreWebView2 is null || IsDisposed || closing)return;
+        double zoom=interfaceScale==0
+            ? (SystemInformation.HighContrast?1.0:WindowGeometry.AutoZoom(Screen.FromControl(this).WorkingArea,DeviceDpi))
+            : interfaceScale/100.0;
+        if(Math.Abs(view.ZoomFactor-zoom)>.001)view.ZoomFactor=zoom;
+    }
+
+    private bool TrySetInterfaceScale(string? action)
+    {
+        const string prefix="ui-scale:";
+        if(action is null || !action.StartsWith(prefix,StringComparison.Ordinal) ||
+           !int.TryParse(action[prefix.Length..],out int value) ||
+           !ScaleChoices.Contains(value) || action!=prefix+value.ToString(System.Globalization.CultureInfo.InvariantCulture))return false;
+        interfaceScale=value;ApplyInterfaceScale();
+        if(selfTestOutput is null)
+        {
+            try { using var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(ScaleRegistryKey); key.SetValue("InterfaceScale",value,Microsoft.Win32.RegistryValueKind.DWord); }
+            catch { /* The selected scale remains effective for this session. */ }
+        }
+        return true;
     }
 
     private async Task HandleSharedActionAsync(string json)
@@ -412,6 +463,7 @@ internal sealed class DesktopWindow : Form
                 e.GetProperty("executionContextId").GetInt32()!=controlContext ||
                 e.GetProperty("name").GetString()!="freemcpNativeAction")return;
             string? action=e.GetProperty("payload").GetString();
+            if(TrySetInterfaceScale(action)){await SyncSharedControlsAsync();return;}
             if(selfTestOutput is not null){if(action=="start")selfTestActions++;return;}
             switch(action)
             {
@@ -445,7 +497,7 @@ internal sealed class DesktopWindow : Form
                 bool online=child is not null && !child.HasExited && showingDashboard;
                 var args=JsonSerializer.Serialize(new object?[]{online,busy||closing||updating,status.Text,!string.IsNullOrEmpty(ngrokError)||status.Text.StartsWith("Launch failed"),startupKnown?(bool?)startupEnabled:null});
                 var update=JsonSerializer.Serialize(new {message=updateStatus.Text,status=checkingUpdates?"checking":updateTarget is null?"idle":"available",current=updateCurrent,target=updateTarget,last_checked=lastUpdateCheck==DateTime.MinValue?null:lastUpdateCheck.ToLocalTime().ToString("g")});
-                await EvaluateSharedAsync("freemcpDesktopState(..."+args+");freemcpDesktopUpdateState("+update+","+(checkingUpdates||updating?"true":"false")+");freemcpWindowsState("+JsonSerializer.Serialize(new {canStart=start.Enabled,canStop=stop.Enabled,canConfigure=configureNgrok.Enabled,canStorage=setupStorage.Enabled,storage=storageStatus.Text})+");",context);
+                await EvaluateSharedAsync("freemcpDesktopState(..."+args+");freemcpDesktopUpdateState("+update+","+(checkingUpdates||updating?"true":"false")+");freemcpWindowsState("+JsonSerializer.Serialize(new {canStart=start.Enabled,canStop=stop.Enabled,canConfigure=configureNgrok.Enabled,canStorage=setupStorage.Enabled,storage=storageStatus.Text,scale=interfaceScale})+");",context);
             }while(syncRequested);
         }
         catch { /* Navigation may invalidate a context. The next document gets a fresh isolated world. */ }
@@ -476,6 +528,25 @@ internal sealed class DesktopWindow : Form
             await CdpAsync("Input.dispatchMouseEvent",new {type="mouseReleased",x,y,button="left",clickCount=1});
             for(int i=0;i<20&&selfTestActions==0;i++)await Task.Delay(100);
             if(selfTestActions!=1)throw new InvalidOperationException("Trusted Start click did not reach isolated adapter.");
+            // Exercise actual WebView2 zoom, not CSS scaling or OS DPI changes.
+            if(!TrySetInterfaceScale("ui-scale:100") || Math.Abs(view.ZoomFactor-1.0)>.001)
+                throw new InvalidOperationException("Full-size zoom failed.");
+            double fullWidth=0;
+            for(int i=0;i<10;i++){await Task.Delay(75);fullWidth=(await EvaluateSharedAsync("innerWidth",controlContext)).GetProperty("result").GetProperty("value").GetDouble();}
+            if(!TrySetInterfaceScale("ui-scale:80") || Math.Abs(view.ZoomFactor-.8)>.001 || TrySetInterfaceScale("ui-scale:999"))
+                throw new InvalidOperationException("Compact zoom validation failed.");
+            double compactWidth=0;
+            for(int i=0;i<15;i++){
+                await Task.Delay(75);
+                compactWidth=(await EvaluateSharedAsync("innerWidth",controlContext)).GetProperty("result").GetProperty("value").GetDouble();
+                if(compactWidth>fullWidth*1.15)break;
+            }
+            if(fullWidth<=0 || compactWidth<=fullWidth*1.15)throw new InvalidOperationException("WebView2 viewport did not respond to compact zoom.");
+            if(!TrySetInterfaceScale("ui-scale:0"))throw new InvalidOperationException("Auto zoom restore failed.");
+            await SyncSharedControlsAsync();
+            var scaleControls=await EvaluateSharedAsync("document.querySelectorAll('#desktop-interface-scale button').length",controlContext);
+            if(scaleControls.GetProperty("result").GetProperty("value").GetInt32()!=7)
+                throw new InvalidOperationException("Interface scale settings are missing.");
             using(var output=File.Create(selfTestOutput!))
                 await view.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
             SelfTestPassed=true;

@@ -109,9 +109,12 @@ def shortcut_action(action,**values):
     system=os.environ.get('SystemRoot','')
     exe=Path(system)/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
     if not exe.is_absolute() or not exe.is_file():raise u.UpdateError('Windows PowerShell is unavailable')
-    result=subprocess.run([str(exe),'-NoLogo','-NoProfile','-NonInteractive','-Command',_SHORTCUT_SCRIPT],
-        input=json.dumps({'action':action,**values}).encode('ascii'),stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-        timeout=20,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),check=False)
+    try:
+        result=subprocess.run([str(exe),'-NoLogo','-NoProfile','-NonInteractive','-Command',_SHORTCUT_SCRIPT],
+            input=json.dumps({'action':action,**values}).encode('ascii'),stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+            timeout=20,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),check=False)
+    except subprocess.TimeoutExpired:
+        raise u.UpdateError('Windows shortcut operation timed out; check startup status before retrying.') from None
     if result.returncode:raise u.UpdateError('Windows shortcut operation failed')
     try:return json.loads(result.stdout.decode('utf-8-sig'))
     except (ValueError,UnicodeError):raise u.UpdateError('Invalid Windows shortcut result') from None
@@ -119,7 +122,15 @@ def shortcut_action(action,**values):
 class Shortcut:
     def __init__(self,path):
         self.path=path
-        data=shortcut_action('read',path=path)
+        # A newly staged shortcut has no on-disk data to read. Avoid an
+        # unnecessary PowerShell/COM round trip; Save and the subsequent
+        # independent read-back still verify the actual created shortcut.
+        try:
+            Path(path).lstat()
+        except FileNotFoundError:
+            data={'target':'','arguments':'','directory':''}
+        else:
+            data=shortcut_action('read',path=path)
         self.TargetPath=data['target'];self.Arguments=data['arguments'];self.WorkingDirectory=data['directory']
     def Save(self):
         shortcut_action('write',path=self.path,target=self.TargetPath,arguments=self.Arguments,directory=self.WorkingDirectory)
