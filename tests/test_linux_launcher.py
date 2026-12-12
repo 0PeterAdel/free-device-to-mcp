@@ -81,3 +81,28 @@ class LauncherTests(unittest.TestCase):
             icon.write_text("custom", encoding="utf-8")
             self.assertIn("Refusing to overwrite", launcher.install(root, optional_icon=True))
             self.assertEqual(icon.read_text(encoding="utf-8"), "custom")
+
+    def test_native_icon_is_bundled_and_legacy_entry_can_upgrade(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry, icon = launcher.paths(root)
+            command = "/home/test/.local/bin/freemcp"
+            entry.parent.mkdir(parents=True)
+            entry.write_text(launcher.native_entry(command, legacy=True), encoding="utf-8")
+            self.assertTrue(launcher.ICON_PATH.is_file())
+            self.assertIn("<svg", launcher.ICON_PATH.read_text(encoding="utf-8"))
+            real_write = launcher.write_asset
+
+            def restricted(path, content, accepted):
+                if path == icon:
+                    raise PermissionError(13, "Permission denied", str(icon.parent))
+                return real_write(path, content, accepted)
+
+            with patch.object(launcher, "write_asset", side_effect=restricted):
+                self.assertIn("Permission denied", launcher.install(root, command, optional_icon=True))
+            self.assertFalse(icon.exists())
+            self.assertIn("Icon=" + str(launcher.ICON_PATH).replace("\\", "\\\\") + "\n", entry.read_text(encoding="utf-8"))
+            self.assertIn("StartupWMClass=io.github.freemcp.desktop", entry.read_text(encoding="utf-8"))
+            launcher.uninstall(root, command)
+            self.assertFalse(entry.exists())
+            self.assertTrue(launcher.ICON_PATH.is_file())
