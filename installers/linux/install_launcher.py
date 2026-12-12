@@ -37,12 +37,29 @@ def native_entry(command):
     return ENTRY.replace("Exec=xdg-open http://127.0.0.1:8770/", 'Exec="' + quoted + '" app').replace("Open the running local MCP dashboard","Manage your local MCP bridge")
 
 
-def install(root, command=None):
-    for path, content in zip(paths(root), (native_entry(command) if command else ENTRY, SVG)):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if path.is_symlink() or (path.exists() and path.read_text(encoding="utf-8") not in (content, ENTRY if path.suffix==".desktop" and command else content)):
-            raise FileExistsError(f"Refusing to overwrite existing custom file: {path}")
-        path.write_text(content, encoding="utf-8")
+def write_asset(path, content, accepted):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink() or (path.exists() and path.read_text(encoding="utf-8") not in accepted):
+        raise FileExistsError(f"Refusing to overwrite existing custom file: {path}")
+    path.write_text(content, encoding="utf-8")
+
+
+def install(root, command=None, *, optional_icon=False):
+    """Register the launcher; return an icon warning only when explicitly allowed.
+
+    Desktop entry failures remain fatal. Never change ownership or permissions
+    of a user's existing icon directories to make installation succeed.
+    """
+    entry, icon = paths(root)
+    content = native_entry(command) if command else ENTRY
+    write_asset(entry, content, (content, ENTRY) if command else (content,))
+    try:
+        write_asset(icon, SVG, (SVG,))
+    except OSError as exc:
+        if not optional_icon:
+            raise
+        return f"Application icon was not installed: {exc}"
+    return None
 
 def uninstall(root, command=None):
     for path, content in zip(paths(root), (native_entry(command) if command else ENTRY, SVG)):

@@ -402,9 +402,15 @@ def main():
         verify_unit(unit)
         write_managed(BIN,wrapper,0o700)
         write_managed(UNIT,unit)
-        install_launcher.install(data_root(),str(BIN))
+        icon_warning = install_launcher.install(data_root(),str(BIN),optional_icon=True)
         check(["systemctl","--user","daemon-reload"])
-        say("Setup complete! Search for Free Device to MCP in your app menu and click Start.")
+        if icon_warning:
+            say("Warning: " + icon_warning)
+            say("FreeMCP is installed; its application icon may be missing.")
+            say("After resolving the icon-folder permissions, rerun setup as your regular user (not sudo).")
+            say("Setup complete with a warning.")
+        else:
+            say("Setup complete! Search for Free Device to MCP in your app menu and click Start.")
         say("Or run freemcp run, then freemcp app. Open Connect and copy the Server URL.")
         say("Search Free Device to MCP in the application menu. No automatic startup enabled.")
         if str(BIN.parent) not in os.environ.get("PATH","").split(os.pathsep):
