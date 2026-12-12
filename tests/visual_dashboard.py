@@ -277,7 +277,16 @@ async def theme_gallery_checks(browser,url):
     cards=gallery.locator('.theme-gallery-card')
     assert await cards.count()==7
     assert not await gallery.locator('.theme-gallery-footer,.theme-gallery-apply,.theme-gallery-hint,.theme-gallery-close').count()
-    await expect(page.locator('#theme-gallery iframe[data-ready=true]')).to_have_count(3,timeout=30000)
+    try:
+        await expect(page.locator('#theme-gallery iframe[data-ready=true]')).to_have_count(3,timeout=30000)
+    except AssertionError as exc:
+        states=await gallery.locator('iframe[src]').evaluate_all("""frames=>frames.map(f=>({
+            theme:f.closest('.theme-gallery-card').dataset.preview,
+            status:f.dataset.previewStatus,ready:f.dataset.ready,
+            document:f.contentDocument?.readyState,
+            url:f.contentDocument?.URL
+        }))""")
+        raise AssertionError(f"Preview readiness: {states}") from exc
     previews=await gallery.evaluate("""el=>Array.from(el.querySelectorAll('iframe[data-ready=true]'),f=>{
         const d=f.contentDocument,root=d.documentElement;
         return {theme:root.dataset.theme,ink:d.defaultView.getComputedStyle(root).getPropertyValue('--ink').trim(),
@@ -289,6 +298,39 @@ async def theme_gallery_checks(browser,url):
     assert next(p for p in previews if p['theme']=='light')['ink']!=next(p for p in previews if p['theme']=='dark')['ink'],previews
     assert all(p['panels']>=3 and p['logos']==3 and p['terminals']==2 and p['script']==0 and p['sandbox']=='allow-same-origin' and p['scale'] for p in previews),previews
     assert await gallery.locator('[data-offset="0"]').get_attribute('data-preview')=='system'
+    # Reopening must create a new navigation, not reuse an iframe whose
+    # old load event can incorrectly mark the next document as ready.
+    old_frame=await gallery.locator('[data-offset="0"] iframe').element_handle()
+    await page.keyboard.press('Escape')
+    await gallery.wait_for(state='detached')
+    assert not await old_frame.evaluate('el=>el.isConnected')
+    # Abort one local preview navigation. A fresh bounded retry must recover;
+    # an aborted frame must never be labeled ready.
+    preview_url=url.rstrip('/')+'/theme-preview?theme=system'
+    attempts=[]
+    async def fail_first_preview(route):
+        attempts.append(route.request.url)
+        if len(attempts)==1:
+            await route.abort()
+        else:
+            await route.continue_()
+    await page.route(preview_url,fail_first_preview)
+    try:
+        await trigger.click()
+        await gallery.wait_for(state='visible')
+        current=gallery.locator('[data-offset="0"] iframe[data-ready="true"]')
+        await current.wait_for(state='attached',timeout=30000)
+        assert len(attempts)>=2,attempts
+    finally:
+        await page.unroute(preview_url,fail_first_preview)
+    assert not await old_frame.evaluate('el=>el.isConnected')
+    assert await current.evaluate("""f=>{
+        const d=f.contentDocument,s=d.defaultView.getComputedStyle(d.documentElement);
+        return d.readyState==='complete' && d.URL===f.src &&
+            d.documentElement.dataset.theme==='system' &&
+            !!s.getPropertyValue('--ink').trim() && !!s.getPropertyValue('--glass-bg').trim();
+    }"""), 'Ready preview must have its own loaded stylesheet'
+    await old_frame.dispose()
     await page.keyboard.press('ArrowRight')
     assert await gallery.locator('[data-offset="0"]').get_attribute('data-preview')=='light'
     assert await page.evaluate("document.documentElement.dataset.theme")=='system'
@@ -412,6 +454,7 @@ async def theme_gallery_checks(browser,url):
           const d=el.querySelector('iframe').contentDocument,s=d.defaultView.getComputedStyle(d.documentElement);
           return [s.getPropertyValue('--ink').trim(),s.getPropertyValue('--glass-bg').trim()];
         }""")
+        assert all(preview), (theme, 'Ready preview has no computed theme styles', preview)
         await page.keyboard.press('Enter')
         await gallery.wait_for(state='detached')
         for scheme in ('light','dark'):

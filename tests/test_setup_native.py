@@ -15,6 +15,37 @@ from prototype import free_device_to_mcp as runtime
 from desktop_app import navigation_target, allowed_action, offline_html, CONTROL_SCRIPT, service_command, startup_state
 
 class SetupTests(unittest.TestCase):
+    def test_configuration_screen_clears_only_interactive_terminal(self):
+        import contextlib
+        for terminal, stdin, term, clear in (
+            (True, True, "xterm-256color", True),
+            (True, True, "dumb", False),
+            (False, True, "xterm-256color", False),
+            (True, False, "xterm-256color", False),
+        ):
+            output = io.StringIO()
+            with self.subTest(terminal=terminal, stdin=stdin, term=term), \
+                 contextlib.redirect_stdout(output), \
+                 patch.object(output, "isatty", return_value=terminal), \
+                 patch.object(setup_local.sys.stdin, "isatty", return_value=stdin), \
+                 patch.dict(os.environ, {"TERM": term, "NO_COLOR": "1"}):
+                setup_local.configuration_screen()
+            value = output.getvalue()
+            self.assertEqual("\033[2J\033[H" in value, clear)
+            self.assertNotIn("\033[3J", value)
+            self.assertNotIn("\033[92m", value)
+            self.assertIn("FreeMCP  |  ngrok configuration", value)
+            self.assertIn("Your computer is ready.", value)
+
+    def test_plain_setup_status_is_readable_without_color(self):
+        import contextlib
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            setup_local.say("ready", "success")
+            setup_local.say("icon unavailable", "warning")
+            setup_local.say("failed", "error")
+        self.assertEqual(output.getvalue(), "[OK] ready\n[!] icon unavailable\n[ERROR] failed\n")
+
     def test_ngrok_token_and_full_command(self):
         token = "fixture_123-456"
         for value in (token, "ngrok config add-authtoken " + token,
