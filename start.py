@@ -321,6 +321,27 @@ def desktop_stop_event(stream):
     return event
 
 
+class LoginAgentStop:
+    """Signal handler only sets a flag; never lock inside a Python signal handler.
+
+    Only the launcher main thread uses this object. The normal launcher wait
+    intervals are bounded to 0.5 seconds, so cleanup remains prompt.
+    """
+    def __init__(self):
+        self.requested=False
+
+    def set(self):
+        self.requested=True
+
+    def is_set(self):
+        return self.requested
+
+    def wait(self,seconds):
+        if not self.requested:
+            time.sleep(seconds)
+        return self.requested
+
+
 def main():
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         raise SystemExit("Run as a regular user, not root.")
@@ -344,7 +365,7 @@ def main():
             or args.screen_helper or args.browser or args.url is not None
             or args.minutes is not None or args.no_expiration):
         parser.error('The macOS login agent requires saved configuration and --no-app.')
-    stop=desktop_stop_event(sys.stdin) if args.desktop_child else threading.Event()
+    stop=LoginAgentStop() if args.login_agent else desktop_stop_event(sys.stdin) if args.desktop_child else threading.Event()
     previous_term=None
     if args.login_agent:
         # launchd uses SIGTERM to stop a user agent. Use the same owned
