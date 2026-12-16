@@ -30,11 +30,38 @@ RELEASES={
 MAX_DOWNLOAD=80*1024*1024
 
 
-def say(message):
-    if sys.stdout.isatty():
-        print("\033[96m▸\033[0m",message,flush=True)
-    else:
-        print(">",message,flush=True)
+def visual_terminal():
+    return (sys.stdout.isatty() and
+            os.environ.get("TERM", "dumb") not in ("", "dumb"))
+
+
+def say(message, kind="info"):
+    symbols = {"info": "▸", "success": "✅", "warning": "⚠️", "error": "❌"}
+    plain = {"info": ">", "success": "[OK]", "warning": "[!]", "error": "[ERROR]"}
+    colors = {"info": "96", "success": "92", "warning": "93", "error": "91"}
+    prefix = plain[kind]
+    if visual_terminal():
+        symbol = symbols[kind]
+        try:
+            symbol.encode(sys.stdout.encoding or "ascii")
+            prefix = symbol
+        except (UnicodeError, LookupError):
+            pass
+        if "NO_COLOR" not in os.environ:
+            prefix = "\033[" + colors[kind] + "m" + prefix + "\033[0m"
+    print(prefix, message, flush=True)
+
+
+def configuration_screen():
+    # Clear the visible screen, not the terminal scrollback or stored logs.
+    if visual_terminal() and sys.stdin.isatty():
+        print("\033[2J\033[H", end="", flush=True)
+    print("\n" + "=" * 48, flush=True)
+    print("FreeMCP  |  ngrok configuration", flush=True)
+    print("=" * 48 + "\n", flush=True)
+    say("Your computer is ready.", "success")
+    say("Connect your free ngrok account below.")
+    print(flush=True)
 
 
 def ask(question):
@@ -191,7 +218,8 @@ def extract_domain(value):
 
 
 def configure_ngrok(ngrok, *, fresh):
-    say("Step 1 of 2: Connect your free ngrok account.")
+    print("\n[1/2]  Authtoken\n", flush=True)
+    say("Connect your free ngrok account.")
     say("Sign in or create an account, copy the Authtoken or its full setup command, then return here.")
     if fresh:
         say("Already configured ngrok? Type SKIP and press Enter to keep your existing credentials.")
@@ -214,13 +242,14 @@ def configure_ngrok(ngrok, *, fresh):
         finally:
             del token
         if result.returncode == 0:
-            say("Authtoken saved locally.")
+            say("Authtoken saved locally.", "success")
             return
         say("ngrok could not save the token. Check your token and try again (Ctrl+C cancels setup).")
 
 
 def choose_domain(origin):
-    say("Step 2 of 2: Copy your free, assigned ngrok domain.")
+    print("\n[2/2]  Assigned domain\n", flush=True)
+    say("Copy your free, assigned ngrok domain.")
     say("On Share Localhost, copy the HTTPS URL shown in the ngrok command.")
     say("You can also paste the entire ngrok http command if it includes --url.")
     say("Cannot find it? Open " + DOMAINS_FALLBACK)
@@ -378,7 +407,7 @@ def main():
         ensure_gtk()
         ngrok=ensure_ngrok()
         say("ngrok found: "+str(ngrok))
-        say("Step 2 of 3: Connect your free ngrok account.")
+        configuration_screen()
         existing=start.matching_origins(start.read_tunnels())
         config=start.load_config()
         origin=config.get("origin")
@@ -397,7 +426,8 @@ def main():
         start.save_config(origin,minutes)
         wrapper="#!/bin/sh\n"+MARK+"\nexec "+shlex.quote(str(PYTHON))+" "+shlex.quote(str(ROOT/"freemcp.py"))+' "$@"\n'
         unit=service_text(ROOT,PYTHON,ngrok)
-        say("Step 3 of 3: Register FreeMCP in your application menu.")
+        print("\n" + "=" * 48 + "\nFinalizing installation\n" + "=" * 48, flush=True)
+        say("Register FreeMCP in your application menu.")
         say("Validating systemd service configuration")
         verify_unit(unit)
         write_managed(BIN,wrapper,0o700)
@@ -405,12 +435,12 @@ def main():
         icon_warning = install_launcher.install(data_root(),str(BIN),optional_icon=True)
         check(["systemctl","--user","daemon-reload"])
         if icon_warning:
-            say("Warning: " + icon_warning)
+            say("Warning: " + icon_warning, "warning")
             say("FreeMCP is installed; its application icon may be missing.")
             say("After resolving the icon-folder permissions, rerun setup as your regular user (not sudo).")
-            say("Setup complete with a warning.")
+            say("Setup complete with a warning.", "warning")
         else:
-            say("Setup complete! Search for Free Device to MCP in your app menu and click Start.")
+            say("Setup complete! Search for Free Device to MCP in your app menu and click Start.", "success")
         say("Or run freemcp run, then freemcp app. Open Connect and copy the Server URL.")
         say("Search Free Device to MCP in the application menu. No automatic startup enabled.")
         if str(BIN.parent) not in os.environ.get("PATH","").split(os.pathsep):
