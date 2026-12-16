@@ -2500,12 +2500,19 @@ DASHBOARD_JS += r"""
  const titles=make('div','theme-gallery-sr-only'),title=make('h2','','Choose your theme');title.id='theme-gallery-title';titles.append(title);
  head.append(titles);
  const track=make('div','theme-gallery-track');track.setAttribute('role','group');track.setAttribute('aria-label','Theme previews');
+ // A preview navigation owns its iframe. Retired frames cannot publish
+ // readiness for a later mount, even if WebKit delivers a late load event.
+ function previewFrame(themeName,theme=null){
+   const frame=make('iframe','theme-preview-frame');frame.title=themeName+' dashboard preview';
+   frame.setAttribute('sandbox','allow-same-origin');frame.tabIndex=-1;frame.setAttribute('aria-hidden','true');
+   frame.dataset.ready='false';
+   if(theme!==null)frame.src='/theme-preview?theme='+encodeURIComponent(theme);
+   return frame;
+ }
  const cards=themes.map(t=>{
    const card=make('button','theme-gallery-card');card.type='button';card.dataset.preview=t.id;card.setAttribute('aria-label',t.name);
    const miniature=make('span','theme-preview-surface');miniature.setAttribute('aria-hidden','true');
-   const frame=make('iframe','theme-preview-frame');frame.title=t.name+' dashboard preview';
-   frame.setAttribute('sandbox','allow-same-origin');frame.tabIndex=-1;frame.setAttribute('aria-hidden','true');
-   frame.addEventListener('load',()=>populatePreview(frame));
+   const frame=previewFrame(t.name);
    miniature.append(frame);card.append(miniature,make('span','theme-gallery-card-label',t.name));track.append(card);return card;
  });
  const previous=make('button','theme-gallery-arrow','‹'),next=make('button','theme-gallery-arrow','›');
@@ -2518,7 +2525,17 @@ DASHBOARD_JS += r"""
  // Real template and stylesheet, synthetic values only. No state polling.
  function populatePreview(frame){
    try{
-     const doc=frame.contentDocument;if(!doc||doc.documentElement.dataset.themePreview!=='true')return;
+     const card=frame.closest('.theme-gallery-card');
+     if(!frame.isConnected||!card||!frame.hasAttribute('src'))return false;
+     const doc=frame.contentDocument,root=doc?.documentElement;
+     if(!root||doc.readyState!=='complete'||root.dataset.themePreview!=='true'||
+        root.dataset.theme!==card.dataset.preview||doc.URL!==frame.src){
+       frame.dataset.previewStatus='waiting-document';return false;
+     }
+     const style=doc.defaultView.getComputedStyle(root);
+     if(!style.getPropertyValue('--ink').trim()||!style.getPropertyValue('--glass-bg').trim()){
+       frame.dataset.previewStatus='waiting-stylesheet';return false;
+     }
      const set=(id,value)=>{const n=doc.getElementById(id);if(n)n.textContent=value;};
      set('auth','Connected');set('remaining','No expiration');set('calls','12');set('status','AUTHORIZED');
      doc.getElementById('status')?.classList.add('ok');
@@ -2533,8 +2550,26 @@ DASHBOARD_JS += r"""
      ].map(renderTerminalEntry));
      const header=doc.querySelector('.header-controls');
      if(header&&!header.querySelector('.theme-gallery-trigger')){const b=doc.createElement('button');b.type='button';b.className='theme-gallery-trigger';labelThemeTrigger(b);header.prepend(b);}
-     frame.dataset.ready='true';
-   }catch(_){frame.dataset.ready='false';}
+     frame.dataset.previewStatus='ready';frame.dataset.ready='true';return true;
+   }catch(_){frame.dataset.previewStatus='waiting-preview';return false;}
+ }
+ // A load event can precede computed stylesheet readiness, or be lost
+ // during rapid iframe navigation in WebKit. Check only the live local
+ // document, with bounded polling and one fresh navigation on failure.
+ function awaitPreview(card,frame,attempt=0){
+   const deadline=performance.now()+6000;
+   function check(){
+     if(!frame.isConnected||!dialog.open||card.querySelector('iframe')!==frame)return;
+     if(populatePreview(frame))return;
+     if(performance.now()<deadline){setTimeout(check,100);return;}
+     if(attempt===0){
+       const replacement=previewFrame(card.getAttribute('aria-label'),card.dataset.preview);
+       frame.replaceWith(replacement);sizePreview(card);awaitPreview(card,replacement,1);
+     }else{
+       frame.dataset.previewStatus='failed-'+(frame.dataset.previewStatus||'unknown');
+     }
+   }
+   check();
  }
  function sizePreview(card){
    const surface=card.querySelector('.theme-preview-surface'),frame=surface.querySelector('iframe');
@@ -2546,14 +2581,17 @@ DASHBOARD_JS += r"""
      const surface=card.querySelector('.theme-preview-surface'),frame=surface.querySelector('iframe');
      if(Math.abs(Number(card.dataset.offset))>1){
        previewObserver?.unobserve(surface);
-       if(frame.hasAttribute('src')){frame.removeAttribute('src');frame.dataset.ready='false';}
+       if(frame.hasAttribute('src'))frame.replaceWith(previewFrame(card.getAttribute('aria-label')));
        continue;
      }
-     if(!frame.hasAttribute('src')){frame.dataset.ready='false';frame.src='/theme-preview?theme='+encodeURIComponent(card.dataset.preview);}
+     if(!frame.hasAttribute('src')){
+       const replacement=previewFrame(card.getAttribute('aria-label'),card.dataset.preview);
+       frame.replaceWith(replacement);awaitPreview(card,replacement);
+     }
      previewObserver?.observe(surface);sizePreview(card);
    }
  }
- function unmountPreviews(){for(const card of cards){const surface=card.querySelector('.theme-preview-surface'),frame=surface.querySelector('iframe');previewObserver?.unobserve(surface);frame.removeAttribute('src');frame.dataset.ready='false';}}
+ function unmountPreviews(){for(const card of cards){const surface=card.querySelector('.theme-preview-surface'),frame=surface.querySelector('iframe');previewObserver?.unobserve(surface);if(frame.hasAttribute('src'))frame.replaceWith(previewFrame(card.getAttribute('aria-label')));}}
  function renderGallery(focus=false){
    const n=cards.length;
    cards.forEach((card,i)=>{
