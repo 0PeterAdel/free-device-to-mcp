@@ -269,7 +269,12 @@ def main():
             monitor=(display.get_primary_monitor() or display.get_monitor(0)) if display and display.get_n_monitors() else None
             work=monitor.get_workarea() if monitor else None
             self.window.set_default_size(min(900,work.width) if work else 900,min(720,work.height) if work else 720)
-            self.window.set_icon_name("free-device-to-mcp")
+            # Use the same bundled icon as the desktop entry, independent of the icon theme.
+            from installers.linux.install_launcher import ICON_PATH
+            try:
+                self.window.set_icon_from_file(str(ICON_PATH))
+            except GLib.Error:
+                self.window.set_icon_name("free-device-to-mcp")
             self.window.connect("destroy",self.destroyed)
             # Leave standard window-manager decorations, no separate GTK toolbar.
             manager=WebKit2.UserContentManager()
