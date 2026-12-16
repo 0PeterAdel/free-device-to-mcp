@@ -19,7 +19,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length == 1 && args[0] == "--self-test") { WindowGeometry.SelfTest(); LocalPorts.SelfTest(); return 0; }
+        if (args.Length == 1 && args[0] == "--self-test") { WindowGeometry.SelfTest(); LocalPorts.SelfTest(); DesktopWindow.BackgroundPolicySelfTest(); return 0; }
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -54,8 +54,24 @@ internal static class Program
             else { GlassNotice.Show(null,"Invalid bridge duration","Choose a valid duration."); return 2; }
         }
         using var singleton=new Mutex(true,@"Local\FreeMCP.Desktop",out bool first);
-        if (!first) return 0;
+        // A second local launch can only ask the existing window to become visible.
+        // It cannot start, stop, approve or configure the bridge.
+        const string showEventName=@"Local\FreeMCP.Desktop.Show";
+        if (!first)
+        {
+            if(!signIn)
+            {
+                try { using var signal=EventWaitHandle.OpenExisting(showEventName); signal.Set(); }
+                catch(WaitHandleCannotBeOpenedException) { }
+                catch(UnauthorizedAccessException) { }
+            }
+            return 0;
+        }
+        using var showRequest=new EventWaitHandle(false,EventResetMode.AutoReset,showEventName);
         using var window = new DesktopWindow(args[0], Path.GetFullPath(args[1]),args.Length==4?args[2]:null,minutes,signIn,configure);
+        using var activationTimer=new System.Windows.Forms.Timer {Interval=400};
+        activationTimer.Tick+=(_,_)=>{if(showRequest.WaitOne(0))window.ShowFromTray();};
+        activationTimer.Start();
         Application.Run(window);
         return window.UseBrowserFallback?42:0;
     }
@@ -176,6 +192,10 @@ internal sealed class DesktopWindow : Form
     private static readonly int[] ScaleChoices = [0,80,90,100,110,125,150];
     private int interfaceScale;
     private const string ScaleRegistryKey=@"Software\FreeMCP\Desktop";
+    private NotifyIcon? tray;
+    private ContextMenuStrip? trayMenu;
+    private ToolStripMenuItem? trayStatus, trayStart, trayStop, trayHide, trayPreference;
+    private bool keepRunningOnClose, hideWhenReady, quitRequested;
     private readonly string? selfTestOutput;
     private string selfTestFailure="";
     private int selfTestActions;
@@ -235,9 +255,11 @@ internal sealed class DesktopWindow : Form
         {
             try { using var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(ScaleRegistryKey);
                 if(key?.GetValue("InterfaceScale") is int value && ScaleChoices.Contains(value))interfaceScale=value;
+                keepRunningOnClose=key?.GetValue("KeepRunningOnClose") is int background && background==1;
             } catch { /* Use Auto if preferences cannot be read. */ }
         }
         this.python = python; this.root = root; initialDuration=initialMinutes;
+        hideWhenReady=signIn && keepRunningOnClose;
         Text = "Free Device to MCP";
         Icon=AppBrand.Icon;
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -292,7 +314,111 @@ internal sealed class DesktopWindow : Form
         poll.Tick += async (_, _) => { await PollAsync(); bool online=child is not null && !child.HasExited;
             if (previousOnline!=online) { previousOnline=online; updateRequested=true; }
             if (updateRequested || DateTime.UtcNow-lastUpdateCheck>=TimeSpan.FromDays(7)) await CheckUpdatesAsync(); };
+        InitializeTray();
         FormClosing += OnClosing;
+        FormClosed += (_,_)=>DisposeTray();
+    }
+
+    private void InitializeTray()
+    {
+        try
+        {
+            trayMenu=new ContextMenuStrip();
+            trayStatus=new ToolStripMenuItem("Bridge: Stopped"){Enabled=false};
+            var open=new ToolStripMenuItem("Open FreeMCP",null,(_,_)=>ShowFromTray());
+            trayHide=new ToolStripMenuItem("Hide window (keep bridge running)",null,(_,_)=>HideToTray());
+            trayStart=new ToolStripMenuItem("Start bridge",null,async (_,_)=>await StartAsync());
+            trayStop=new ToolStripMenuItem("Stop bridge",null,async (_,_)=>await StopAsync());
+            trayPreference=new ToolStripMenuItem("Keep running when window closes"){Checked=keepRunningOnClose};
+            trayPreference.Click+=(_,_)=>SetBackgroundPreference(!keepRunningOnClose);
+            var quit=new ToolStripMenuItem("Quit FreeMCP (stop bridge)",null,(_,_)=>RequestQuit());
+            trayMenu.Items.AddRange([trayStatus,open,trayHide,new ToolStripSeparator(),trayStart,trayStop,trayPreference,new ToolStripSeparator(),quit]);
+            tray=new NotifyIcon{Icon=AppBrand.Icon??SystemIcons.Application,Text="FreeMCP · Stopped",ContextMenuStrip=trayMenu,Visible=true};
+            tray.DoubleClick+=(_,_)=>ShowFromTray();
+            UpdateTray();
+        }
+        catch
+        {
+            // If a tray is unavailable, preserve the ordinary visible desktop and Quit behavior.
+            DisposeTray();
+        }
+    }
+
+    private void DisposeTray()
+    {
+        if(tray is not null){tray.Visible=false;tray.Dispose();tray=null;}
+        trayMenu?.Dispose();trayMenu=null;
+    }
+
+    private void SetBackgroundPreference(bool enabled)
+    {
+        keepRunningOnClose=enabled;
+        if(!enabled)hideWhenReady=false;
+        if(selfTestOutput is null)
+        {
+            try
+            {
+                using var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(ScaleRegistryKey);
+                key.SetValue("KeepRunningOnClose",enabled?1:0,Microsoft.Win32.RegistryValueKind.DWord);
+            }
+            catch { /* Retain the explicit choice for this session only. */ }
+        }
+        UpdateTray();
+    }
+
+    private bool HideToTray()
+    {
+        if(tray?.Visible!=true || closing || IsDisposed)return false;
+        hideWhenReady=false;
+        ShowInTaskbar=false;
+        Hide();
+        UpdateTray();
+        return true;
+    }
+
+    internal void ShowFromTray()
+    {
+        if(closing || IsDisposed)return;
+        hideWhenReady=false;
+        ShowInTaskbar=true;
+        Show();
+        if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+        Activate();
+        UpdateTray();
+    }
+
+    private void RequestQuit()
+    {
+        quitRequested=true;
+        Close();
+    }
+
+    private void UpdateTray()
+    {
+        if(tray is null)return;
+        string state=child is null?"Stopped":showingDashboard?"Running":"Starting / unavailable";
+        tray.Text="FreeMCP · "+state;
+        trayStatus!.Text="Bridge: "+state;
+        trayStart!.Enabled=start.Enabled && !string.IsNullOrWhiteSpace(origin.Text);
+        trayStop!.Enabled=stop.Enabled;
+        trayHide!.Enabled=Visible && !busy && !closing && !updating && !updateConfirming;
+        trayPreference!.Checked=keepRunningOnClose;
+        trayPreference.Enabled=!closing;
+    }
+
+    internal static bool ShouldHideOnClose(CloseReason reason,bool preference,bool explicitQuit,bool trayAvailable,bool fallback)
+        =>reason==CloseReason.UserClosing && preference && !explicitQuit && trayAvailable && !fallback;
+
+    internal static void BackgroundPolicySelfTest()
+    {
+        if(ShouldHideOnClose(CloseReason.UserClosing,false,false,true,false) ||
+           !ShouldHideOnClose(CloseReason.UserClosing,true,false,true,false) ||
+           ShouldHideOnClose(CloseReason.UserClosing,true,true,true,false) ||
+           ShouldHideOnClose(CloseReason.UserClosing,true,false,false,false) ||
+           ShouldHideOnClose(CloseReason.UserClosing,true,false,true,true) ||
+           ShouldHideOnClose(CloseReason.WindowsShutDown,true,false,true,false) ||
+           ShouldHideOnClose(CloseReason.ApplicationExitCall,true,false,true,false))
+            throw new InvalidOperationException("Background close policy regression");
     }
 
     private void ClampToWorkArea(bool initial)
@@ -549,6 +675,12 @@ internal sealed class DesktopWindow : Form
                 throw new InvalidOperationException("Interface scale settings are missing.");
             using(var output=File.Create(selfTestOutput!))
                 await view.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
+            // Exercise actual hide/show on the same WinForms host; no live bridge,
+            // registry writes, provider action or OS sign-in change in the fixture.
+            if(tray?.Visible!=true || !HideToTray() || Visible || ShowInTaskbar)
+                throw new InvalidOperationException("Background tray hide failed.");
+            ShowFromTray();
+            if(!Visible || !ShowInTaskbar)throw new InvalidOperationException("Background tray restore failed.");
             SelfTestPassed=true;
         }
         catch(Exception ex)
@@ -726,6 +858,9 @@ internal sealed class DesktopWindow : Form
             if (healthy)
             {
                 status.Text = "Running · local dashboard";
+                // Sign-in stays visible until the owned bridge is healthy.
+                // A setup failure is never hidden behind a tray-only window.
+                if(hideWhenReady)HideToTray();
                 if (!showingDashboard && !navigating)
                 {
                     showingDashboard = true; offlineNavigated = false;
@@ -769,6 +904,7 @@ internal sealed class DesktopWindow : Form
         startup.Enabled = startupKnown && !startupBusy && !closing && !updating && !storageBusy;
         setupStorage.Enabled=storageKnown && !storageAvailable && !storageBusy && !busy && !updating && !closing && child is null;
         setupStorage.Visible=!storageAvailable;
+        UpdateTray();
         _=SyncSharedControlsAsync();
     }
 
@@ -965,10 +1101,20 @@ internal sealed class DesktopWindow : Form
     private async void OnClosing(object? sender, FormClosingEventArgs e)
     {
         if (allowClose) return;
+        // OS logout/shutdown must not be converted into Hide. Process exit
+        // closes the private launcher stdin pipe, which requests owned cleanup.
+        if(e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing)
+        {
+            poll.Stop();return;
+        }
         e.Cancel = true;
-        if (closing || busy || checkingUpdates || updating || updateConfirming || startupBusy || storageBusy) return;
+        if (closing || busy || checkingUpdates || updating || updateConfirming || startupBusy || storageBusy)
+        {
+            quitRequested=false;return;
+        }
+        if(ShouldHideOnClose(e.CloseReason,keepRunningOnClose,quitRequested,tray?.Visible==true,UseBrowserFallback) && HideToTray())return;
         closing = true; UpdateButtons();
-        if (!await StopAsync()) { closing = false; UpdateButtons(); return; }
+        if (!await StopAsync()) { closing = false; quitRequested=false; ShowFromTray(); UpdateButtons(); return; }
         poll.Stop(); http.Dispose(); allowClose = true;
         Close();
     }
