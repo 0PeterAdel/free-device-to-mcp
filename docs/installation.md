@@ -181,6 +181,22 @@ python3 start.py
 
 Paste your assigned ngrok HTTPS URL when prompted. Open the local dashboard at [http://127.0.0.1:8770](http://127.0.0.1:8770/) if needed, then follow the [AI connection guide](clients.md). Native macOS packaging and real-device validation remain pending.
 
+#### Optional macOS background runtime (source candidate)
+
+After interactive setup and a successful foreground test, stop the foreground bridge. From the same checkout, use these commands as a regular user in a graphical login session:
+
+```sh
+python3 macos_lifecycle.py status
+python3 macos_lifecycle.py enable
+python3 macos_lifecycle.py stop
+python3 macos_lifecycle.py start
+python3 macos_lifecycle.py disable
+```
+
+**Enable** asks for local terminal consent, then registers a current-user LaunchAgent and requests startup. **Stop** unloads the agent for the current login, while retaining the startup preference. **Start** requests startup again. **Disable** unloads and removes only the exact managed LaunchAgent. Status reports whether the managed file exists, the agent is loaded and running, and the last exit code when available. A running process alone does not prove provider connectivity; check the local dashboard. If macOS denies a request, inspect System Settings → General → Login Items & Extensions. Do not bypass OS consent.
+
+This candidate uses saved setup and standard Homebrew or user-local ngrok locations. The bridge has no graphical window or automatic screen helper; open its local dashboard manually. It honors the saved session duration and does not respawn after expiration or failure. No credentials are embedded in the property list. Keep the checkout and Python executable at their registered locations until disabling the agent. No new command/file/screen permission follows from enabling startup. Native app/menu-bar integration and actual macOS sign-in, logout, reboot and provider validation remain pending.
+
 ### Portable runtime notes
 
 Keep the terminal open while you use FreeMCP. Press Ctrl+C to stop the foreground bridge. The launcher reuses a matching tunnel or starts its own ngrok child. Use `--url https://YOUR-ASSIGNED.ngrok-free.dev` if automatic URL discovery fails. The dashboard remains loopback-only on port 8770; never expose it publicly. Quick Tunnel is not supported.
