@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -320,6 +321,27 @@ def desktop_stop_event(stream):
     return event
 
 
+class LoginAgentStop:
+    """Signal handler only sets a flag; never lock inside a Python signal handler.
+
+    Only the launcher main thread uses this object. The normal launcher wait
+    intervals are bounded to 0.5 seconds, so cleanup remains prompt.
+    """
+    def __init__(self):
+        self.requested=False
+
+    def set(self):
+        self.requested=True
+
+    def is_set(self):
+        return self.requested
+
+    def wait(self,seconds):
+        if not self.requested:
+            time.sleep(seconds)
+        return self.requested
+
+
 def main():
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         raise SystemExit("Run as a regular user, not root.")
@@ -336,9 +358,19 @@ def main():
     parser.add_argument("--browser", action="store_true", help="Use the existing browser dashboard instead of the optional native Windows shell")
     parser.add_argument("--screen-helper", action="store_true", help="Start the optional local display helper with this launcher; does not authorize screenshots")
     parser.add_argument('--desktop-child',action='store_true',help=argparse.SUPPRESS)
+    parser.add_argument('--login-agent',action='store_true',help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.desktop_child and not args.no_app:parser.error('--desktop-child requires --no-app')
-    stop=desktop_stop_event(sys.stdin) if args.desktop_child else threading.Event()
+    if args.login_agent and (sys.platform!='darwin' or not args.no_app or args.desktop_child
+            or args.screen_helper or args.browser or args.url is not None
+            or args.minutes is not None or args.no_expiration):
+        parser.error('The macOS login agent requires saved configuration and --no-app.')
+    stop=LoginAgentStop() if args.login_agent else desktop_stop_event(sys.stdin) if args.desktop_child else threading.Event()
+    previous_term=None
+    if args.login_agent:
+        # launchd uses SIGTERM to stop a user agent. Use the same owned
+        # child cleanup as explicit foreground stop, without starting a UI.
+        previous_term=signal.signal(signal.SIGTERM,lambda *_:stop.set())
     tunnel = bridge = screen = None
     phase = "configuration"
     def stage(value):
@@ -348,6 +380,8 @@ def main():
     try:
         stage("configuration")
         cfg = load_config()
+        if args.login_agent and not cfg.get("origin"):
+            raise ValueError("Configure FreeMCP interactively before starting the login agent.")
         minutes = None if args.no_expiration else args.minutes if args.minutes is not None else cfg.get("minutes", 60)
         duration_args = duration_arguments(minutes)
         if os.name=='nt' and not (args.no_app or args.browser or args.desktop_child or args.screen_helper):
@@ -440,6 +474,8 @@ def main():
         stop_owned(screen)
         stop_owned(bridge)
         stop_owned(tunnel)
+        if previous_term is not None:
+            signal.signal(signal.SIGTERM,previous_term)
 
 
 if __name__ == "__main__":
