@@ -37,7 +37,9 @@ jobs:
           fi
   arch:
     runs-on: ubuntu-24.04
-    container: archlinux:base
+    # Official Arch Linux daily OCI image; avoid Docker Hub authentication failures.
+    # https://github.com/archlinux/archlinux-docker
+    container: ghcr.io/archlinux/archlinux:base
     timeout-minutes: 20
     steps:
       - name: Install current Arch desktop dependencies
