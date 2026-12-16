@@ -106,3 +106,74 @@ class LoginAgentPlatformTests(unittest.TestCase):
         with patch.object(m.sys,"platform","linux"),patch.object(m,"LoginAgent") as agent:
             self.assertEqual(m.main(["enable"]),2)
             agent.assert_not_called()
+
+@unittest.skipUnless(os.name=="posix","POSIX signal lifecycle")
+class LoginAgentLauncherTests(unittest.TestCase):
+    def test_login_agent_requires_saved_configuration_before_network(self):
+        import signal
+        import start
+        original=signal.getsignal(signal.SIGTERM)
+        with patch.object(start.sys,"platform","darwin"), \
+             patch.object(start.os,"geteuid",return_value=1000), \
+             patch.object(start.sys,"argv",["start.py","--no-app","--login-agent"]), \
+             patch.object(start,"load_config",return_value={}), \
+             patch.object(start,"read_tunnels") as network:
+            self.assertEqual(start.main(),1)
+            network.assert_not_called()
+        self.assertEqual(signal.getsignal(signal.SIGTERM),original)
+
+    def test_sigterm_stops_owned_synthetic_child(self):
+        import signal
+        import sys
+        import select
+        # Actual POSIX signal and child process, no tunnel, account, config
+        # write, user service, dashboard, or persistent permission.
+        code=r"""
+import os,subprocess,sys
+from unittest.mock import patch
+import start
+origin="https://fixture.ngrok-free.dev"
+original_popen=subprocess.Popen
+owned=[]
+def spawn(*args,**kwargs):
+    child=original_popen([sys.executable,"-c","import time; time.sleep(30)"],
+                         stdin=subprocess.DEVNULL)
+    owned.append(child)
+    print("FIXTURE_CHILD_READY",flush=True)
+    return child
+with patch.object(start.sys,"platform","darwin"), patch.object(start.os,"geteuid",return_value=1000), \
+     patch.object(start.sys,"argv",["start.py","--no-app","--login-agent"]), \
+     patch.object(start,"load_config",return_value={"origin":origin,"minutes":60}), \
+     patch.object(start,"read_tunnels",return_value=[{}]), \
+     patch.object(start,"matching_origins",return_value={origin}), \
+     patch.object(start,"save_config"), patch.object(start.subprocess,"Popen",side_effect=spawn):
+    result=start.main()
+assert result==0 and len(owned)==1 and owned[0].poll() is not None
+print("FIXTURE_CHILD_STOPPED",flush=True)
+"""
+        # Use unbuffered byte reads so select reflects the pipe, not a
+        # TextIOWrapper's read-ahead buffer.
+        with subprocess.Popen([sys.executable,"-u","-c",code],stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE,bufsize=0) as proc:
+            try:
+                import time
+                deadline=time.monotonic()+12
+                output=b""
+                while b"FIXTURE_CHILD_READY" not in output:
+                    remaining=deadline-time.monotonic()
+                    self.assertGreater(remaining,0,"Synthetic launcher never became ready")
+                    readable,_,_=select.select([proc.stdout],[],[],remaining)
+                    self.assertTrue(readable,"Synthetic launcher startup timed out")
+                    block=os.read(proc.stdout.fileno(),4096)
+                    self.assertTrue(block,"Synthetic launcher exited before readiness")
+                    output+=block
+                proc.send_signal(signal.SIGTERM)
+                stdout,stderr=proc.communicate(timeout=12)
+                self.assertEqual(proc.returncode,0,(output+stdout,stderr))
+                self.assertIn(b"FIXTURE_CHILD_STOPPED",stdout)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:proc.wait(timeout=12)
+                    except subprocess.TimeoutExpired:
+                        proc.kill();proc.wait()
