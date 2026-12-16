@@ -122,6 +122,23 @@ class LoginAgentLauncherTests(unittest.TestCase):
             network.assert_not_called()
         self.assertEqual(signal.getsignal(signal.SIGTERM),original)
 
+    def test_signal_during_login_agent_wait_sets_only_flag(self):
+        import signal
+        import start
+        stop=start.LoginAgentStop()
+        old=signal.signal(signal.SIGTERM,lambda *_:stop.set())
+        try:
+            def interrupted_sleep(seconds):
+                self.assertEqual(seconds,0.5)
+                signal.raise_signal(signal.SIGTERM)
+            with patch.object(start.time,"sleep",side_effect=interrupted_sleep) as sleep:
+                self.assertTrue(stop.wait(0.5))
+                self.assertTrue(stop.is_set())
+                self.assertTrue(stop.wait(0.5))
+                sleep.assert_called_once_with(0.5)
+        finally:
+            signal.signal(signal.SIGTERM,old)
+
     def test_sigterm_stops_owned_synthetic_child(self):
         import signal
         import sys
