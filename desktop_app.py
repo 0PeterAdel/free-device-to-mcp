@@ -22,6 +22,8 @@ WORLD="freemcp-desktop-controls"
 CHANNEL="freemcpService"
 ACTIONS={"start","stop","refresh","enable-startup","disable-startup","check-updates"}
 UPDATE_ACTION=re.compile(r"apply-update:([0-9a-f]{40}):([0-9a-f]{40})")
+INVOCATION_ID=re.compile(r"[0-9a-f]{32}")
+NGROK_ERROR_CODE=re.compile(r"\bERR_NGROK_[0-9]{1,8}\b")
 
 
 UPDATE_INTERVAL_SECONDS=7*24*60*60
@@ -64,6 +66,88 @@ def startup_state():
         if state=="disabled": return False
     except (OSError,subprocess.SubprocessError): pass
     return None
+
+
+def service_state():
+    """Return current systemd user-unit state for freemcp.service, or None if unavailable."""
+    try:
+        result=subprocess.run(
+            ["systemctl","--user","show","--no-pager",
+             "--property=ActiveState,Result,ExecMainStatus,InvocationID","freemcp.service"],
+            stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=1,check=False)
+    except (OSError,subprocess.SubprocessError):
+        return None
+    if result.returncode!=0:
+        return None
+    fields={}
+    for line in result.stdout.splitlines():
+        if "=" in line:
+            key,value=line.split("=",1)
+            fields[key.strip()]=value.strip()
+    state=fields.get("ActiveState","")
+    if not state:
+        return None
+    invocation=fields.get("InvocationID","")
+    return {
+        "state":state,
+        "result":fields.get("Result",""),
+        "status":fields.get("ExecMainStatus",""),
+        "invocation":invocation if INVOCATION_ID.fullmatch(invocation) else "",
+    }
+
+
+def classify_service_failure(text):
+    """Map launcher/service output to a fixed sanitized failure summary; never echo raw logs."""
+    text=text or ""
+    match=NGROK_ERROR_CODE.search(text)
+    code=match.group(0) if match else ""
+    if ("ERR_NGROK_121" in text
+            or "is too old and does not support --url" in text
+            or "free accounts require a newer ngrok agent" in text):
+        detail="Your ngrok agent is too old. Run 'ngrok update' or rerun FreeMCP Setup, then retry."
+    elif ("Existing ngrok agent does not forward that hostname to 127.0.0.1:8769." in text
+            or "local ngrok inspection API" in text
+            or "Existing local ngrok API returned" in text
+            or "Invalid ngrok tunnel list." in text
+            or "Unexpectedly large ngrok API response." in text):
+        detail="Another ngrok agent is running with a different tunnel or cannot be inspected on port 4040. Stop or reconfigure it, then retry; FreeMCP will not modify it."
+    elif "Install and authenticate ngrok first" in text:
+        detail="No working ngrok executable was found. Install and authenticate ngrok or rerun FreeMCP Setup."
+    elif "ngrok exited; check its local authentication and hostname." in text:
+        detail="ngrok could not start. Check your ngrok authentication, assigned domain, and run 'freemcp logs'."
+    elif "Could not verify ngrok forwarding on local port 4040." in text:
+        detail="ngrok did not confirm forwarding on local port 4040. Check your account, network, and run 'freemcp logs'."
+    elif "Owned tunnel stopped; shutting down bridge." in text:
+        detail="The ngrok tunnel stopped unexpectedly. Check 'freemcp logs' before retrying."
+    elif ("Specify --url on first launch." in text
+            or "Enter your assigned ngrok HTTPS origin." in text
+            or "Invalid launcher configuration." in text
+            or "Choose 1–1440 minutes" in text):
+        detail="Check your saved ngrok domain and session settings, or rerun FreeMCP Setup."
+    elif ("Cannot load private OAuth registration store; resolve local storage error before starting." in text
+            or "Cannot load private OAuth session store; resolve local storage error before starting." in text):
+        detail="Saved private account storage could not be opened. Check permissions in ~/.config/free-device-to-mcp; do not delete saved accounts."
+    elif "ModuleNotFoundError:" in text:
+        detail="A required Python module could not be loaded. Check the installed Python runtime and run 'freemcp logs'."
+    else:
+        detail="The local service exited with an error. Run 'freemcp logs' to inspect what happened."
+    return "Launch failed: "+detail+(" ("+code+")" if code else "")
+
+
+def service_failure_detail(invocation=""):
+    """Read bounded journal lines for one failed invocation and return a fixed sanitized summary."""
+    if not invocation or not INVOCATION_ID.fullmatch(invocation):
+        return classify_service_failure("")
+    try:
+        result=subprocess.run(
+            ["journalctl","--user","-u","freemcp.service",
+             "_SYSTEMD_INVOCATION_ID="+invocation,"-n","40","--no-pager","-o","cat"],
+            stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=1,check=False)
+    except (OSError,subprocess.SubprocessError):
+        return classify_service_failure("")
+    if result.returncode!=0:
+        return classify_service_failure("")
+    return classify_service_failure(result.stdout[:65536])
 
 # Runs in an isolated WebKit world, not in the page's ordinary JS context.
 CONTROL_SCRIPT=GLASS_DIALOG_JS+r"""
@@ -182,12 +266,19 @@ CONTROL_SCRIPT=GLASS_DIALOG_JS+r"""
     desc.textContent='New revision '+(state.target||'').slice(0,7)+' is available. Local configuration is preserved; remembered OAuth can resume after restart; temporary device grants reset; explicit startup command access preferences still apply.';
     updateNow.disabled=busy;
   };
-  window.freemcpDesktopState=(online,busy,message,error,autoStart)=>{
-    buttons.start.disabled=busy||online;
+  const offlineError=document.getElementById('desktop-offline-error');
+  window.freemcpDesktopState=(online,busy,message,error,autoStart,starting,detail)=>{
+    buttons.start.disabled=busy||online||Boolean(starting);
     buttons.stop.disabled=busy;
     buttons.refresh.disabled=busy;
     status.textContent=message;
     status.dataset.state=error?'error':online?'online':'offline';
+    if(offlineError){
+      const text=!online&&detail?String(detail):'';
+      offlineError.textContent=text;
+      offlineError.hidden=!text;
+      offlineError.style.color=text?'var(--danger)':'';
+    }
     if(startup){startup.disabled=busy||autoStart===null;startup.indeterminate=autoStart===null;startup.checked=autoStart===true;startupLabel.textContent=error?'Service action failed · see logs':autoStart===null?'Startup status unavailable':autoStart?'Enabled at sign-in':'Disabled · start manually';}
   };
 })();
@@ -220,6 +311,7 @@ def offline_html():
 <title>Free Device to MCP</title><style>'''+DASHBOARD_CSS+'''</style></head><body>
 <header><div class="brand"><img class="logo" width="32" height="32" alt="" src="data:image/png;base64,'''+icon+'''"><div><strong>Free Device to MCP</strong><small>Local device bridge</small></div></div><div class="header-controls"></div></header>
 <main><section class="panel desktop-offline"><h2>Bridge offline</h2>
+<p class="note" id="desktop-offline-error" role="alert" hidden></p>
 <p class="note">Press Start in the header to connect your device. The service remains off until you start it.</p>
 <p class="note">Your ngrok configuration and saved OAuth registrations are unchanged.</p></section></main>
 </body></html>''')
@@ -240,6 +332,10 @@ def main():
             self.pending=None
             self.pending_verb=None
             self.error=False
+            self.service_failed=False
+            self.starting=False
+            self.service_error=""
+            self.failed_invocation=None
             self.poll_id=None
             self.auto_start=None
             self.screen_stop=threading.Event()
@@ -257,6 +353,10 @@ def main():
                 self.window.present()
                 return
             self.ready=None
+            self.service_failed=False
+            self.starting=False
+            self.service_error=""
+            self.failed_invocation=None
             self.update_schedule=UpdateCheckSchedule()
             self.screen_stop.set()
             self.screen_stop=threading.Event()
@@ -325,9 +425,19 @@ def main():
             if not allowed_action(self.web.get_uri(),"refresh",self.ready is False):
                 return
             busy=self.pending is not None or self.update_applying
-            label=({"start":"Starting…","stop":"Stopping…","enable-startup":"Saving startup…","disable-startup":"Saving startup…"}.get(self.pending_verb,"Working…")) if busy else (
-                "Action failed · see logs" if self.error else "Running" if self.ready else "Offline")
-            args=json.dumps([bool(self.ready),busy,label,self.error,self.auto_start])
+            starting=bool(self.starting and not self.ready)
+            has_error=bool(self.error or (self.service_failed and not self.ready))
+            if busy:
+                label={"start":"Starting…","stop":"Stopping…","enable-startup":"Saving startup…","disable-startup":"Saving startup…"}.get(self.pending_verb,"Working…")
+            elif starting:
+                label="Starting…"
+            elif has_error:
+                label="Action failed · see logs"
+            elif self.ready:
+                label="Running"
+            else:
+                label="Offline"
+            args=json.dumps([bool(self.ready),busy,label,has_error,self.auto_start,starting,self.service_error if not self.ready else ""])
             js="if(typeof window.freemcpDesktopState==='function') window.freemcpDesktopState(..."+args+");"
             self.web.run_javascript_in_world(js,WORLD,None,None,None)
             args=json.dumps([{**self.update_state,'last_checked':self.last_checked},self.update_busy or busy])
@@ -401,11 +511,16 @@ def main():
             if verb=="refresh":
                 self.auto_start=startup_state()
                 self.error=False
+                self.failed_invocation=None
                 self.poll(force=True)
                 return
-            if verb=="start" and self.ready:
+            if verb=="start" and (self.ready or self.starting):
                 return
             self.error=False
+            if verb=="start":
+                self.service_failed=False
+                self.service_error=""
+                self.failed_invocation=None
             try:
                 self.pending=subprocess.Popen(service_command(verb),
                     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -461,6 +576,31 @@ def main():
                 conn.close()
             changed=self.ready!=online
             self.ready=online
+            if online:
+                self.starting=False
+                self.service_failed=False
+                self.service_error=""
+                self.failed_invocation=None
+            elif self.pending is None:
+                unit=service_state()
+                unit_state=unit["state"] if unit else ""
+                if unit_state in ("active","activating"):
+                    self.starting=True
+                    self.service_failed=False
+                    self.service_error=""
+                    self.failed_invocation=None
+                elif unit_state=="failed":
+                    self.starting=False
+                    self.service_failed=True
+                    inv=unit.get("invocation","")
+                    if inv!=self.failed_invocation or not self.service_error:
+                        self.failed_invocation=inv
+                        self.service_error=service_failure_detail(inv)
+                else:
+                    self.starting=False
+                    self.service_failed=False
+                    self.service_error=""
+                    self.failed_invocation=None
             self.update_schedule.observe(online)
             if online:self.poll_screen()
             if changed or force:

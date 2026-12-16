@@ -12,7 +12,17 @@ import zipfile
 
 from installers.linux import install_launcher, setup_local
 from prototype import free_device_to_mcp as runtime
-from desktop_app import navigation_target, allowed_action, offline_html, CONTROL_SCRIPT, service_command, startup_state
+from desktop_app import (
+    navigation_target,
+    allowed_action,
+    offline_html,
+    CONTROL_SCRIPT,
+    service_command,
+    startup_state,
+    service_state,
+    classify_service_failure,
+    service_failure_detail,
+)
 
 class SetupTests(unittest.TestCase):
     def test_ngrok_token_and_full_command(self):
@@ -248,10 +258,58 @@ class SetupTests(unittest.TestCase):
         page=offline_html()
         self.assertIn('class="header-controls"',page)
         self.assertIn('Bridge offline',page)
+        self.assertIn('id="desktop-offline-error"',page)
+        self.assertIn('role="alert"',page)
         self.assertIn("default-src 'none'",page)
         self.assertIn('data:image/png;base64,',page)
         self.assertNotIn('<script',page)
         self.assertNotIn('http://127.0.0.1:8770/',page)
+
+    def test_service_state_and_sanitized_failure_classification(self):
+        inv="a"*32
+        stdout=(
+            "ActiveState=failed\n"
+            "Result=exit-code\n"
+            "ExecMainStatus=1\n"
+            f"InvocationID={inv}\n"
+        )
+        with patch('desktop_app.subprocess.run',return_value=subprocess.CompletedProcess([],0,stdout=stdout)) as run:
+            self.assertEqual(service_state(),{"state":"failed","result":"exit-code","status":"1","invocation":inv})
+            self.assertEqual(
+                run.call_args.args[0],
+                ["systemctl","--user","show","--no-pager",
+                 "--property=ActiveState,Result,ExecMainStatus,InvocationID","freemcp.service"],
+            )
+        with patch('desktop_app.subprocess.run',return_value=subprocess.CompletedProcess([],0,stdout="ActiveState=failed\nInvocationID=not-valid\n")):
+            self.assertEqual(service_state()["invocation"],"")
+        with patch('desktop_app.subprocess.run',return_value=subprocess.CompletedProcess([],1,stdout="")):
+            self.assertIsNone(service_state())
+
+        # Never echo private domains, secrets, or arbitrary log lines.
+        raw=(
+            "Launch failed: Existing ngrok agent does not forward that hostname to 127.0.0.1:8769. "
+            "Check your existing tunnel; it will not be stopped or changed.\n"
+            "secret-origin=https://private-fixture.ngrok-free.dev\n"
+        )
+        summary=classify_service_failure(raw)
+        self.assertIn("Another ngrok agent is running",summary)
+        self.assertNotIn("private-fixture",summary)
+        self.assertIn("ERR_NGROK_121",classify_service_failure("ERR_NGROK_121 agent outdated"))
+        self.assertIn("too old",classify_service_failure("ERR_NGROK_121 agent outdated"))
+        self.assertIn("freemcp logs",classify_service_failure("unrelated private line https://secret.invalid"))
+        self.assertNotIn("secret.invalid",classify_service_failure("unrelated private line https://secret.invalid"))
+
+        with patch('desktop_app.subprocess.run',return_value=subprocess.CompletedProcess([],0,stdout=raw)) as run:
+            self.assertIn("Another ngrok agent is running",service_failure_detail(inv))
+            self.assertEqual(
+                run.call_args.args[0],
+                ["journalctl","--user","-u","freemcp.service","_SYSTEMD_INVOCATION_ID="+inv,"-n","40","--no-pager","-o","cat"],
+            )
+        with patch('desktop_app.subprocess.run') as run:
+            self.assertIn("freemcp logs",service_failure_detail("bad;id"))
+            run.assert_not_called()
+        self.assertIn("offlineError.textContent=text",CONTROL_SCRIPT)
+        self.assertNotIn("innerHTML",CONTROL_SCRIPT)
 
     def test_startup_fixed_command_and_opt_in(self):
         self.assertEqual(service_command('enable-startup'),['systemctl','--user','enable','freemcp.service'])
