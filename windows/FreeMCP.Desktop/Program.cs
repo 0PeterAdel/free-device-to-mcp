@@ -195,7 +195,7 @@ internal sealed class DesktopWindow : Form
     private NotifyIcon? tray;
     private ContextMenuStrip? trayMenu;
     private ToolStripMenuItem? trayStatus, trayStart, trayStop, trayHide, trayPreference;
-    private bool keepRunningOnClose, hideWhenReady, quitRequested;
+    private bool keepRunningOnClose, hideWhenReady, quitRequested, backgroundSessionOnly;
     private readonly string? selfTestOutput;
     private string selfTestFailure="";
     private int selfTestActions;
@@ -330,7 +330,7 @@ internal sealed class DesktopWindow : Form
             trayStart=new ToolStripMenuItem("Start bridge",null,async (_,_)=>await StartAsync());
             trayStop=new ToolStripMenuItem("Stop bridge",null,async (_,_)=>await StopAsync());
             trayPreference=new ToolStripMenuItem("Keep running when window closes"){Checked=keepRunningOnClose};
-            trayPreference.Click+=(_,_)=>SetBackgroundPreference(!keepRunningOnClose);
+            trayPreference.Click+=(_,_)=>{if(CanChangeBackground)SetBackgroundPreference(!keepRunningOnClose);};
             var quit=new ToolStripMenuItem("Quit FreeMCP (stop bridge)",null,(_,_)=>RequestQuit());
             trayMenu.Items.AddRange([trayStatus,open,trayHide,new ToolStripSeparator(),trayStart,trayStop,trayPreference,new ToolStripSeparator(),quit]);
             tray=new NotifyIcon{Icon=AppBrand.Icon??SystemIcons.Application,Text="FreeMCP · Stopped",ContextMenuStrip=trayMenu,Visible=true};
@@ -350,10 +350,21 @@ internal sealed class DesktopWindow : Form
         trayMenu?.Dispose();trayMenu=null;
     }
 
+    private bool BackgroundAvailable=>tray?.Visible==true && !UseBrowserFallback;
+    private bool CanChangeBackground=>BackgroundAvailable && !closing && !busy && !updating && !updateConfirming && !startupBusy && !storageBusy;
+
+    private bool TrySetBackgroundPreference(string? action)
+    {
+        if(action is not ("background-enable" or "background-disable"))return false;
+        if(CanChangeBackground)SetBackgroundPreference(action=="background-enable");
+        return true;
+    }
+
     private void SetBackgroundPreference(bool enabled)
     {
         keepRunningOnClose=enabled;
         if(!enabled)hideWhenReady=false;
+        backgroundSessionOnly=false;
         if(selfTestOutput is null)
         {
             try
@@ -361,9 +372,10 @@ internal sealed class DesktopWindow : Form
                 using var key=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(ScaleRegistryKey);
                 key.SetValue("KeepRunningOnClose",enabled?1:0,Microsoft.Win32.RegistryValueKind.DWord);
             }
-            catch { /* Retain the explicit choice for this session only. */ }
+            catch { backgroundSessionOnly=true; /* Retain the explicit choice for this session only. */ }
         }
         UpdateTray();
+        _=SyncSharedControlsAsync();
     }
 
     private bool HideToTray()
@@ -403,7 +415,7 @@ internal sealed class DesktopWindow : Form
         trayStop!.Enabled=stop.Enabled;
         trayHide!.Enabled=Visible && !busy && !closing && !updating && !updateConfirming;
         trayPreference!.Checked=keepRunningOnClose;
-        trayPreference.Enabled=!closing;
+        trayPreference.Enabled=CanChangeBackground;
     }
 
     internal static bool ShouldHideOnClose(CloseReason reason,bool preference,bool explicitQuit,bool trayAvailable,bool fallback)
@@ -590,6 +602,7 @@ internal sealed class DesktopWindow : Form
                 e.GetProperty("name").GetString()!="freemcpNativeAction")return;
             string? action=e.GetProperty("payload").GetString();
             if(TrySetInterfaceScale(action)){await SyncSharedControlsAsync();return;}
+            if(TrySetBackgroundPreference(action)){await SyncSharedControlsAsync();return;}
             if(selfTestOutput is not null){if(action=="start")selfTestActions++;return;}
             switch(action)
             {
@@ -623,7 +636,7 @@ internal sealed class DesktopWindow : Form
                 bool online=child is not null && !child.HasExited && showingDashboard;
                 var args=JsonSerializer.Serialize(new object?[]{online,busy||closing||updating,status.Text,!string.IsNullOrEmpty(ngrokError)||status.Text.StartsWith("Launch failed"),startupKnown?(bool?)startupEnabled:null});
                 var update=JsonSerializer.Serialize(new {message=updateStatus.Text,status=checkingUpdates?"checking":updateTarget is null?"idle":"available",current=updateCurrent,target=updateTarget,last_checked=lastUpdateCheck==DateTime.MinValue?null:lastUpdateCheck.ToLocalTime().ToString("g")});
-                await EvaluateSharedAsync("freemcpDesktopState(..."+args+");freemcpDesktopUpdateState("+update+","+(checkingUpdates||updating?"true":"false")+");freemcpWindowsState("+JsonSerializer.Serialize(new {canStart=start.Enabled,canStop=stop.Enabled,canConfigure=configureNgrok.Enabled,canStorage=setupStorage.Enabled,storage=storageStatus.Text,scale=interfaceScale})+");",context);
+                await EvaluateSharedAsync("freemcpDesktopState(..."+args+");freemcpDesktopUpdateState("+update+","+(checkingUpdates||updating?"true":"false")+");freemcpWindowsState("+JsonSerializer.Serialize(new {canStart=start.Enabled,canStop=stop.Enabled,canConfigure=configureNgrok.Enabled,canStorage=setupStorage.Enabled,storage=storageStatus.Text,scale=interfaceScale,keepBackground=keepRunningOnClose,backgroundAvailable=BackgroundAvailable,canBackground=CanChangeBackground,backgroundSessionOnly})+");",context);
             }while(syncRequested);
         }
         catch { /* Navigation may invalidate a context. The next document gets a fresh isolated world. */ }
@@ -673,6 +686,25 @@ internal sealed class DesktopWindow : Form
             var scaleControls=await EvaluateSharedAsync("document.querySelectorAll('#desktop-interface-scale button').length",controlContext);
             if(scaleControls.GetProperty("result").GetProperty("value").GetInt32()!=7)
                 throw new InvalidOperationException("Interface scale settings are missing.");
+            // Open the existing settings dialog and test the isolated adapter's preference.
+            await EvaluateSharedAsync("document.getElementById('session-editor').showModal();document.getElementById('desktop-background').scrollIntoView({block:'center'});",controlContext);
+            var bg=await EvaluateSharedAsync("(()=>{const b=document.getElementById('desktop-background');const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,enabled:!b.disabled,checked:b.checked};})()",controlContext);
+            var bgValue=bg.GetProperty("result").GetProperty("value");
+            if(!bgValue.GetProperty("enabled").GetBoolean() || bgValue.GetProperty("checked").GetBoolean() || keepRunningOnClose)
+                throw new InvalidOperationException("Background setting missing or default enabled.");
+            await view.CoreWebView2.ExecuteScriptAsync("document.getElementById('desktop-background').click()");
+            await Task.Delay(150);
+            if(keepRunningOnClose)throw new InvalidOperationException("Untrusted background click changed native preference.");
+            await SyncSharedControlsAsync();
+            double bx=bgValue.GetProperty("x").GetDouble(),by=bgValue.GetProperty("y").GetDouble();
+            await CdpAsync("Input.dispatchMouseEvent",new {type="mousePressed",x=bx,y=by,button="left",clickCount=1});
+            await CdpAsync("Input.dispatchMouseEvent",new {type="mouseReleased",x=bx,y=by,button="left",clickCount=1});
+            for(int i=0;i<20&&!keepRunningOnClose;i++)await Task.Delay(100);
+            if(!keepRunningOnClose || trayPreference?.Checked!=true)throw new InvalidOperationException("Trusted background click did not update tray preference.");
+            if(!TrySetBackgroundPreference("background-disable") || keepRunningOnClose || trayPreference?.Checked!=false || TrySetBackgroundPreference("background-other"))
+                throw new InvalidOperationException("Background preference validation failed.");
+            await SyncSharedControlsAsync();
+            await EvaluateSharedAsync("document.getElementById('session-editor').close();",controlContext);
             using(var output=File.Create(selfTestOutput!))
                 await view.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,output);
             // Exercise actual hide/show on the same WinForms host; no live bridge,
