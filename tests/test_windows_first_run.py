@@ -174,6 +174,22 @@ class FirstRunTests(unittest.TestCase):
         self.assertNotIn("Keep my existing ngrok configuration", dialog)
         self.assertIn("SetupLoading", dialog)
 
+    def test_background_controls_are_native_only(self):
+        from desktop_app import CONTROL_SCRIPT
+        self.assertIn('Closing the Linux window leaves the user service running', CONTROL_SCRIPT)
+        self.assertNotIn('background-enable', CONTROL_SCRIPT)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(first_run.gui_command('--control-js'), 0)
+        script = output.getvalue()
+        self.assertIn("background.id='desktop-background'", script)
+        self.assertIn("background.addEventListener('click'", script)
+        self.assertIn('if(!e.isTrusted||background.disabled){e.preventDefault();return;}', script)
+        self.assertIn("requested?'background-enable':'background-disable'", script)
+        self.assertIn('background.disabled=!s.canBackground', script)
+        self.assertIn('background.checked=s.keepBackground===true', script)
+        self.assertIn('Notification area unavailable', script)
+        self.assertNotIn('window.webkit.messageHandlers.freemcpService.postMessage', script)
+
     def test_winget_ngrok_is_found_without_path_refresh(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
