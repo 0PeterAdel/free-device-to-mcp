@@ -199,8 +199,20 @@ def gui_command(action):
             script = script.replace("\'about:blank\'", "\'https://freemcp-offline.invalid/\'")
             script = script.replace("header.prepend(group);", """header.prepend(group);
   const configure=document.createElement(\'button\');configure.type=\'button\';configure.textContent=\'Configure ngrok\';configure.addEventListener(\'click\',e=>{if(e.isTrusted&&!configure.disabled)globalThis.freemcpNativeAction(\'configure-ngrok\');});group.append(configure);
-  window.freemcpWindowsState=s=>{buttons.start.disabled=!s.canStart;buttons.stop.disabled=!s.canStop;configure.disabled=!s.canConfigure;document.querySelectorAll('#desktop-interface-scale button').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.scale)===s.scale)));};
+  window.freemcpWindowsState=s=>{buttons.start.disabled=!s.canStart;buttons.stop.disabled=!s.canStop;configure.disabled=!s.canConfigure;document.querySelectorAll('#desktop-interface-scale button').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.scale)===s.scale)));if(background){background.disabled=!s.canBackground;background.checked=s.keepBackground===true;background.indeterminate=!s.backgroundAvailable;backgroundStatus.textContent=!s.backgroundAvailable?'Notification area unavailable — closing stops the bridge.':s.backgroundSessionOnly?'Preference saved for this session only.':s.keepBackground?'Closing hides FreeMCP in the notification area.':'Closing stops the owned bridge.';}};
 """)
+            script = script.replace("  const updateSection=document.createElement", """  let background=null,backgroundStatus=null;
+  if(slot){
+    const note=slot.querySelector('#desktop-background-note');if(note)note.textContent='Sign-in startup and closing behavior are separate local preferences. Neither authorizes a new connection or permission.';
+    const row=document.createElement('div');row.className='settings-switch';
+    background=document.createElement('input');background.type='checkbox';background.id='desktop-background';background.disabled=true;
+    const label=document.createElement('label');label.htmlFor=background.id;label.textContent='Keep running when window closes';
+    backgroundStatus=document.createElement('p');backgroundStatus.className='note';backgroundStatus.setAttribute('role','status');backgroundStatus.textContent='Checking background preference…';
+    row.append(label,background);slot.append(row,backgroundStatus);
+    background.addEventListener('change',e=>{if(!e.isTrusted||background.disabled)return;const requested=background.checked;background.disabled=true;globalThis.freemcpNativeAction(requested?'background-enable':'background-disable');});
+    const help=document.createElement('p');help.className='note';help.textContent='Use Stop to stop the owned bridge, or Quit FreeMCP in the notification area to stop and exit.';slot.append(help);
+  }
+  const updateSection=document.createElement""",1)
             script = script.replace("  const banner=document.createElement", """  const scaleSection=document.createElement('section');
   scaleSection.id='desktop-interface-scale';scaleSection.className='settings-section';
   const scaleTitle=document.createElement('h3');scaleTitle.textContent='Interface scale';
