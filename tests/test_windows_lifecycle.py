@@ -135,7 +135,11 @@ class WindowsSourceUpdateIntegration(unittest.TestCase):
                 self.assertEqual(w.apply(installed,current,target)["status"],"updated")
                 self.assertEqual(git(installed,"rev-parse","HEAD"),target)
                 bad=publish("invalid syntax =\n")
-                w.prepare(installed,target,bad)
-                with self.assertRaises(u.UpdateError):w.apply(installed,target,bad)
+                with self.assertRaisesRegex(u.UpdateError,"source preflight"):
+                    w.prepare(installed,target,bad)
+                good=publish("version = 3\n")
+                self.assertEqual(w.prepare(installed,target,good)["status"],"prepared")
+                with patch.object(u,"validate_source",side_effect=u.UpdateError("fixture post-merge validation failure")):
+                    with self.assertRaises(u.UpdateError):w.apply(installed,target,good)
                 self.assertEqual(git(installed,"rev-parse","HEAD"),target)
                 self.assertEqual(git(installed,"status","--porcelain"),"")

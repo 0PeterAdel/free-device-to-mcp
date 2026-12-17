@@ -171,6 +171,8 @@ def prepare(root,current,target):
     if u.git(root,"rev-parse","FETCH_HEAD")!=target:raise u.UpdateError("Main changed; check again.")
     if u._run(["git","merge-base","--is-ancestor",current,target],root).returncode:raise u.UpdateError("Not a fast-forward.")
     if u.checkout(root)!=current:raise u.UpdateError("Local changes detected.")
+    u.validate_target(root,target,windows=True)
+    if u.checkout(root)!=current:raise u.UpdateError("Local checkout changed during preflight.")
     return {"status":"prepared"}
 
 def rollback(root,current,target):
