@@ -43,7 +43,7 @@ jobs:
       - name: Build native per-user installer
         shell: pwsh
         run: |
-          & windows/installer/build.ps1 -Rid ${{ matrix.rid }} -DesktopExe "release-assets/FreeMCP.Desktop-${{ matrix.rid }}.exe" -OutputDirectory installer-assets -Version 0.3.8
+          & windows/installer/build.ps1 -Rid ${{ matrix.rid }} -DesktopExe "release-assets/FreeMCP.Desktop-${{ matrix.rid }}.exe" -OutputDirectory installer-assets -Version 0.3.9
       - name: Verify compiled installer prepares missing or obsolete ngrok with consent
         if: matrix.rid != 'win-arm64'
         shell: pwsh

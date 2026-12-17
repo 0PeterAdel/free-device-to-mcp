@@ -26,3 +26,7 @@ Real-device 0.3.5 testing reported an unmanaged destination and WinGet decimal -
 ## 0.3.8 candidate
 
 PR #123 fixed obsolete ngrok 3.3.1, inherited desktop stdin and malformed ngrok domains on a real Windows device. The follow-up tests the compiled installer itself with missing or obsolete ngrok and explicit `/ACCEPTDEPENDENCIES=yes` consent, rather than updating the agent in a test script first. Interactive setup attempts the official existing-agent self-updater before requiring WinGet. The version floor is a tested compatibility baseline, not a guarantee of future account requirements. Real-device full installer, signing and ARM64 execution remain release gates.
+
+## 0.3.9 interface-scale candidate
+
+Real-device feedback confirms Windows launch and connection now work, but the interface appears larger than Linux. Both hosts nominally use 900×720 logical window dimensions. Windows Auto scale accounts for the monitor work area and DPI, never changes OS scaling, and is bounded to 85–100%; explicit 80–150% options are available in Settings → General → Interface scale and saved per user. High Contrast keeps 100% in Auto. Hosted WebView2 smoke checks actual viewport changes at 100% and 80%; real-device 125/150% appearance remains unverified. Signing remains separate.

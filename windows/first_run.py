@@ -199,8 +199,21 @@ def gui_command(action):
             script = script.replace("\'about:blank\'", "\'https://freemcp-offline.invalid/\'")
             script = script.replace("header.prepend(group);", """header.prepend(group);
   const configure=document.createElement(\'button\');configure.type=\'button\';configure.textContent=\'Configure ngrok\';configure.addEventListener(\'click\',e=>{if(e.isTrusted&&!configure.disabled)globalThis.freemcpNativeAction(\'configure-ngrok\');});group.append(configure);
-  window.freemcpWindowsState=s=>{buttons.start.disabled=!s.canStart;buttons.stop.disabled=!s.canStop;configure.disabled=!s.canConfigure;};
+  window.freemcpWindowsState=s=>{buttons.start.disabled=!s.canStart;buttons.stop.disabled=!s.canStop;configure.disabled=!s.canConfigure;document.querySelectorAll('#desktop-interface-scale button').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.scale)===s.scale)));};
 """)
+            script = script.replace("  const banner=document.createElement", """  const scaleSection=document.createElement('section');
+  scaleSection.id='desktop-interface-scale';scaleSection.className='settings-section';
+  const scaleTitle=document.createElement('h3');scaleTitle.textContent='Interface scale';
+  const scaleNote=document.createElement('p');scaleNote.className='note';scaleNote.textContent='Auto fits smaller displays. Choose 100% for the standard shared layout, or a different size for comfort.';
+  const scaleRow=document.createElement('div');scaleRow.className='workspace-actions';
+  for(const value of [0,80,90,100,110,125,150]){
+    const b=document.createElement('button');b.type='button';b.dataset.scale=String(value);
+    b.textContent=value===0?'Auto':value+'%';b.setAttribute('aria-pressed',String(value===0));
+    b.addEventListener('click',e=>{if(e.isTrusted)globalThis.freemcpNativeAction('ui-scale:'+value);});
+    scaleRow.append(b);
+  }
+  scaleSection.append(scaleTitle,scaleNote,scaleRow);updateSection.after(scaleSection);
+  const banner=document.createElement""", 1)
             print(script)
             return 0
         if sys.platform != "win32" or setup_wizard.regular_user("Windows") is not True:
