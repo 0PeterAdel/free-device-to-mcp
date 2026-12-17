@@ -209,7 +209,7 @@ def gui_command(action):
     const label=document.createElement('label');label.htmlFor=background.id;label.textContent='Keep running when window closes';
     backgroundStatus=document.createElement('p');backgroundStatus.className='note';backgroundStatus.setAttribute('role','status');backgroundStatus.textContent='Checking background preference…';
     row.append(label,background);slot.append(row,backgroundStatus);
-    background.addEventListener('change',e=>{if(!e.isTrusted||background.disabled)return;const requested=background.checked;background.disabled=true;globalThis.freemcpNativeAction(requested?'background-enable':'background-disable');});
+    background.addEventListener('click',e=>{if(!e.isTrusted||background.disabled){e.preventDefault();return;}const requested=background.checked;background.disabled=true;globalThis.freemcpNativeAction(requested?'background-enable':'background-disable');});
     const help=document.createElement('p');help.className='note';help.textContent='Use Stop to stop the owned bridge, or Quit FreeMCP in the notification area to stop and exit.';slot.append(help);
   }
   const updateSection=document.createElement""",1)
