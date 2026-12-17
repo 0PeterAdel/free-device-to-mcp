@@ -154,11 +154,6 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.terminate(nil)
     }
 
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // Do not interrupt an in-flight managed start/stop request.
-        busy ? .terminateCancel : .terminateNow
-    }
-
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
         if let item = item { NSStatusBar.system.removeStatusItem(item) }
