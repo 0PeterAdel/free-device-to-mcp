@@ -16,7 +16,7 @@ def service(*args):
 
 def main():
     parser=argparse.ArgumentParser(prog="freemcp")
-    parser.add_argument("command",choices=["run","status","stop","app","logs","uninstall"])
+    parser.add_argument("command",choices=["run","status","stop","app","background","logs","uninstall"])
     args=parser.parse_args()
     if not sys.platform.startswith("linux") or os.geteuid()==0:
         parser.error("Linux regular user required")
@@ -33,6 +33,9 @@ def main():
         return subprocess.run(["journalctl","--user","-u",UNIT,"-n","80","--no-pager"],check=False).returncode
     if args.command=="app":
         return subprocess.run([sys.executable,str(ROOT/"desktop_app.py")],check=False).returncode
+    if args.command=="background":
+        from linux_background import main as background_main
+        return background_main()
     if args.command=="uninstall":
         from installers.linux.setup_local import uninstall
         return uninstall()
