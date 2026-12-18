@@ -475,6 +475,56 @@ async def theme_gallery_checks(browser,url):
     await context.close()
 
 
+async def accessibility_material_checks(browser,url,engine):
+    context=await browser.new_context(viewport={'width':900,'height':720},reduced_motion='reduce')
+    page=await context.new_page()
+    await page.goto(url)
+    await expect(page.locator('#auth')).to_have_text('Connected',timeout=30000)
+    for theme in ('light','dark','aurora','amber','paper','terminal','system'):
+        await page.evaluate("(theme)=>document.documentElement.dataset.theme=theme",theme)
+        opener=page.locator('#session-settings')
+        await opener.focus()
+        await page.keyboard.press('Enter')
+        await expect(page.locator('#session-editor')).to_be_visible()
+        tab=page.locator('#tab-general')
+        await tab.focus()
+        # Keyboard focus must remain visible even on the selected tab.
+        await page.keyboard.press('Tab')
+        await page.keyboard.press('Shift+Tab')
+        style=await page.evaluate("""() => {
+            const e=document.activeElement,s=getComputedStyle(e);
+            return {id:e.id,visible:e.matches(':focus-visible'),style:s.outlineStyle,
+                    width:parseFloat(s.outlineWidth),duration:s.transitionDuration}
+        }""")
+        assert style['id']=='tab-general' and style['visible'] and style['style']=='solid' and style['width']>=2, (theme,style)
+        assert all(float(v.strip().rstrip('s'))==0 for v in style['duration'].split(',')),style
+        await page.keyboard.press('Escape')
+        await expect(page.locator('#session-editor')).to_be_hidden()
+        assert await opener.evaluate('el=>el===document.activeElement')
+    # Chromium supports forced-colors emulation. WebKit still exercises the
+    # normal focus/reduced-motion contract without assuming OS emulation.
+    if engine=='chromium':
+        await page.emulate_media(forced_colors='active')
+        assert await page.evaluate("matchMedia('(forced-colors: active)').matches")
+        for theme in ('light','dark','aurora','paper'):
+            await page.evaluate("(theme)=>document.documentElement.dataset.theme=theme",theme)
+            panel=await page.locator('.providers').evaluate("""el=>{
+                const s=getComputedStyle(el);
+                return {blur:s.backdropFilter||s.webkitBackdropFilter,shadow:s.boxShadow,image:s.backgroundImage}
+            }""")
+            assert panel=={'blur':'none','shadow':'none','image':'none'},(theme,panel)
+            await page.locator('#session-settings').focus()
+            await page.keyboard.press('Enter')
+            await expect(page.locator('#session-editor')).to_be_visible()
+            selected=page.locator('#tab-general')
+            assert await selected.evaluate("el=>getComputedStyle(el).borderTopWidth")=='2px'
+            await page.screenshot(path=OUT/f'forced-colors-{theme}.png')
+            await page.keyboard.press('Escape')
+            await expect(page.locator('#session-editor')).to_be_hidden()
+        await no_horizontal_overflow(page)
+    await context.close()
+
+
 async def main():
     OUT.mkdir(parents=True,exist_ok=True)
     server=HTTPServer(('127.0.0.1',0),m.Dashboard);server.mcp=fixture()
@@ -485,6 +535,7 @@ async def main():
             browser=await getattr(p,engine).launch()
             await liquid_glass_checks(browser,f"http://127.0.0.1:{server.server_port}/")
             await navbar_checks(browser,f'http://127.0.0.1:{server.server_port}/')
+            await accessibility_material_checks(browser,f'http://127.0.0.1:{server.server_port}/',engine)
             await theme_gallery_checks(browser,f'http://127.0.0.1:{server.server_port}/')
             for theme in ('light','dark'):
                 await dashboard_dialog_checks(browser,f'http://127.0.0.1:{server.server_port}/',theme)

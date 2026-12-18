@@ -2842,6 +2842,42 @@ DASHBOARD_CSS += r"""
 """
 
 
+# Apply accessibility overrides after every material, including theme previews
+# and the shared stylesheet used by offline native desktop windows.
+DASHBOARD_CSS += r"""
+:root body :is(button,input,select,textarea,a[href],[tabindex]):focus-visible{
+ outline:2px solid var(--focus)!important;outline-offset:3px!important;
+}
+@media(prefers-reduced-motion:reduce){
+ :root body :is(button,input,select,textarea,.glass-select-list,.glass-chevron,.theme-gallery-card,.theme-gallery-content,.theme-reveal-veil){
+  transition:none!important;animation:none!important;
+ }
+ :root body dialog::backdrop{animation:none!important;transition:none!important}
+ :root, :root body *{scroll-behavior:auto!important}
+}
+@media(forced-colors:active){
+ :root{--focus:Highlight!important;--ink:CanvasText!important;--muted:CanvasText!important;
+  --line:CanvasText!important;--success:CanvasText!important;--danger:CanvasText!important;
+  --terminal-ink:CanvasText!important;--terminal-muted:CanvasText!important;
+  --terminal-green:CanvasText!important;--terminal-red:CanvasText!important;
+  --terminal-amber:CanvasText!important;background:Canvas!important}
+ :root body{background:Canvas!important;color:CanvasText!important}
+ :root body :is(header,.panel,.stats article,dialog,.glass-select-list,.terminal,.terminal-entry,.terminal-entry-head,.theme-gallery-card){
+  background:Canvas!important;color:CanvasText!important;border-color:CanvasText!important;
+  box-shadow:none!important;filter:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+ }
+ :root body :is(button,input,select,textarea){background:ButtonFace!important;color:ButtonText!important;border-color:ButtonText!important;box-shadow:none!important}
+ :root body :is(button,input,select,textarea):disabled{color:GrayText!important;border-color:GrayText!important;opacity:1!important}
+ :root body button:is([aria-pressed=true],[aria-selected=true]){border:2px solid Highlight!important}
+ :root body :is(button,input,select,textarea,a[href],[tabindex]):focus-visible{outline:2px solid Highlight!important;outline-offset:3px!important}
+ :root body :is(.provider-status,.terminal-state,.terminal-time,.terminal-detail,.terminal-result,.note,.pill,.tag){color:CanvasText!important}
+ :root body .led{background:GrayText!important;border:1px solid GrayText!important;opacity:1!important}
+ :root body .provider-status[data-state='on'] .led{background:Highlight!important;border-color:Highlight!important}
+ :root body dialog::backdrop{background:Canvas!important;opacity:.65;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+}
+"""
+
+
 def theme_preview_html(theme):
     """Static copy of the actual dashboard template; never state."""
     options=re.search(r'<select id="theme">(.*?)</select>',DASHBOARD_HTML,re.S)
