@@ -116,31 +116,35 @@ def step(active,announce,helper_id=None):
     job=local_request('POST','/screen-claim',{'backend':backend,**identity},nonce).get('job')
     if not job:return
     encoded=None
+    # Keep every capture bound to the claimed request, not merely the
+    # lifetime of the GTK window. A failed authorization check is sticky.
+    next_check=0
+    allowed=True
+    def live(force=False):
+        nonlocal next_check,allowed
+        if not active() or not allowed:return False
+        now=time.monotonic()
+        if force or now>=next_check:
+            try:
+                allowed=local_request('POST','/screen-claim',{'id':job['id'],**identity},nonce).get('active') is True
+            except (OSError,ValueError,http.client.HTTPException):
+                allowed=False
+            next_check=time.monotonic()+1
+        return allowed and active()
     try:
-        if active() and announce() and active():
+        if active() and announce() and live(force=True):
             if job.get('region'):
-                # The bridge authorizes the exact claimed request throughout
-                # selection. A revoke, expiry, restart or transport failure
-                # terminates the picker; never switch to full-display capture.
-                next_check=0
-                allowed=True
-                def live():
-                    nonlocal next_check,allowed
-                    if not active() or not allowed:return False
-                    now=time.monotonic()
-                    if now>=next_check:
-                        try:
-                            allowed=local_request('POST','/screen-claim',{'id':job['id'],**identity},nonce).get('active') is True
-                        except (OSError,ValueError,http.client.HTTPException):
-                            allowed=False
-                        next_check=now+1
-                    return allowed
                 geometry=pick_region(live)
-                if live():encoded=capture_jpeg(live,job.get('max_bytes',DEFAULT_BYTES),geometry=geometry)
+                # Do not launch capture based on a cached authorization
+                # after the owner finishes choosing a region.
+                if live(force=True):
+                    encoded=capture_jpeg(live,job.get('max_bytes',DEFAULT_BYTES),geometry=geometry)
             else:
-                if helper_id is None or local_request('POST','/screen-claim',{'id':job['id'],**identity},nonce).get('active') is True:
-                    encoded=capture_jpeg(active,job.get('max_bytes',DEFAULT_BYTES),job.get('output'))
-                    if helper_id is not None and local_request('POST','/screen-claim',{'id':job['id'],**identity},nonce).get('active') is not True:encoded=None
+                encoded=capture_jpeg(live,job.get('max_bytes',DEFAULT_BYTES),job.get('output'))
+            # Never disclose a frame without a final fresh check, even when
+            # capture finishes before the next periodic heartbeat.
+            if encoded is not None and not live(force=True):
+                encoded=None
     except (OSError,ValueError,UnicodeError,http.client.HTTPException,subprocess.SubprocessError):
         encoded=None
     if active():

@@ -76,3 +76,8 @@ If a supported owner-started helper is already available when OAuth pairing begi
 ### Windows implementation details
 
 The Windows full-file backend uses ordinary absolute drive paths, local fixed disks and normal Windows ACLs. Windows commands can resolve installed .exe/.com names on absolute PATH entries, with explicit PowerShell or cmd.exe for scripts; no elevation or implicit shell. The native Windows Start action runs the existing screen helper, which only captures after separate local Screen consent. Primary display only; no focus changes or secure desktop capture guarantee. Pillow is optional and can be installed by the owner via setup.
+
+
+### Advanced computer use: current boundaries
+
+The Wayland helper checks the exact claimed request before, during (at roughly one-second intervals while the capture loop is active), and immediately after capture. Revocation, expiry, a failed local authorization request, or helper shutdown stops subsequent capture work and prevents a revoked frame from being returned. This is best-effort cancellation; a frame may already have been captured, and a local request can take up to its timeout. Other backends retain their existing pre/post checks. No new mouse or keyboard injection, continuous streaming, automatic window selection, permission persistence, OS consent bypass, or remote control endpoint is implemented. Native window capture and portal support remain #66 work; independent security and real-device lifecycle gates #32 and #59 remain required before expanding actions. Existing command execution is not an OS sandbox.

@@ -71,12 +71,58 @@ class ScreenTests(unittest.TestCase):
         def request(method,path,body=None,nonce=None):
             calls.append(path)
             if path=='/screen-helper':return {'nonce':'fixture'}
-            if path=='/screen-claim':return {'job':{'id':'fixture-id'}}
+            if path=='/screen-claim':
+                return {'job':{'id':'fixture-id'}} if 'backend' in body else {'active':True}
             self.assertEqual(body,{'id':'fixture-id','data':self.image})
             return {}
         with patch.object(native_screen,'available',return_value=True),patch.object(native_screen,'local_request',side_effect=request),patch.object(native_screen,'capture_jpeg',side_effect=lambda *_:calls.append('capture') or self.image):
             native_screen.step(lambda:True,lambda:calls.append('notify') or True)
-        self.assertEqual(calls,['/screen-helper','/screen-claim','notify','capture','/screen-result'])
+        self.assertEqual(calls,['/screen-helper','/screen-claim','notify','/screen-claim','capture','/screen-claim','/screen-result'])
+
+    def test_display_revocation_during_capture_is_sticky(self):
+        for failure in ('revoked','transport'):
+            with self.subTest(failure=failure):
+                clock=[100]
+                checks=[]
+                helper='a'*32
+                def request(method,path,body=None,nonce=None):
+                    if path=='/screen-helper':return {'nonce':'fixture'}
+                    self.assertEqual(body['helper_id'],helper)
+                    if path=='/screen-claim':
+                        if 'backend' in body:return {'job':{'id':'fixture-id'}}
+                        self.assertEqual(body['id'],'fixture-id')
+                        checks.append(clock[0])
+                        if len(checks)==1:return {'active':True}
+                        if failure=='transport':raise OSError('fixture')
+                        return {'active':False}
+                    self.assertEqual(body,{'id':'fixture-id','data':None,'helper_id':helper})
+                    return {}
+                def capture(live,*args):
+                    self.assertTrue(live())
+                    clock[0]+=1.1
+                    self.assertFalse(live())
+                    clock[0]+=2
+                    self.assertFalse(live())
+                    # Even a backend that already produced a frame cannot
+                    # disclose it after loss of authorization.
+                    return self.image
+                with patch.object(native_screen,'available',return_value=True),patch.object(native_screen,'local_request',side_effect=request),patch.object(native_screen.time,'monotonic',side_effect=lambda:clock[0]),patch.object(native_screen,'capture_jpeg',side_effect=capture):
+                    native_screen.step(lambda:True,lambda:True,helper_id=helper)
+                self.assertEqual(len(checks),2)
+
+    def test_final_fresh_check_discards_fast_capture_after_revocation(self):
+        checks=[]
+        def request(method,path,body=None,nonce=None):
+            if path=='/screen-helper':return {'nonce':'fixture'}
+            if path=='/screen-claim':
+                if 'backend' in body:return {'job':{'id':'fixture-id'}}
+                checks.append(body)
+                return {'active':len(checks)==1}
+            self.assertIsNone(body['data'])
+            return {}
+        with patch.object(native_screen,'available',return_value=True),patch.object(native_screen,'local_request',side_effect=request),patch.object(native_screen,'capture_jpeg',return_value=self.image):
+            native_screen.step(lambda:True,lambda:True,helper_id='a'*32)
+        self.assertEqual(len(checks),2)
 
     def test_native_helper_denies_capture_without_notification(self):
         with patch.object(native_screen,'available',return_value=True),patch.object(native_screen,'local_request',side_effect=[{'nonce':'fixture'},{'job':{'id':'fixture-id'}},{}]) as request,patch.object(native_screen,'capture_jpeg') as capture:
