@@ -111,6 +111,15 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('textContent',js)
         self.assertNotIn('.innerHTML',js)
 
+    def test_accessibility_overrides_follow_all_materials(self):
+        css=self.get('/style.css')
+        override=css.rsplit('# Apply accessibility',1)[-1] if '# Apply accessibility' in css else css
+        self.assertIn(':root body :is(button,input,select,textarea,a[href],[tabindex]):focus-visible',override)
+        self.assertIn('outline:2px solid Highlight!important',override)
+        self.assertIn('@media(prefers-reduced-motion:reduce)',override)
+        self.assertIn('color:GrayText!important',override)
+        self.assertGreater(css.rfind('outline:2px solid Highlight!important'),css.rfind(":root[data-theme='terminal'] .panel"))
+
     def test_theme_preview_is_static_and_sandboxed(self):
         for theme in ('system','light','dark'):
             path='/theme-preview?theme='+theme

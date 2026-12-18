@@ -82,6 +82,23 @@ class MultiProviderTests(unittest.TestCase):
         m.Handler.issue_token(self.handler,'c',False,pairing_screen_offer=offer)
         self.assertIsNone(screen.state('c')['grant'])
 
+    def test_connection_states_are_independent_and_read_only(self):
+        self.pair('a');self.pair('b');self.pair('c')
+        self.s.clients['b']['grants']=['authorization_code','refresh_token']
+        now=time.monotonic()
+        for token in self.s.tokens.values():
+            if token['client_id'] in ('b','c'):token['exp']=now-1
+        self.s.refresh['fixture']={'client_id':'b','exp':now+30,'access_key':'fixture'}
+        before=(dict(self.s.tokens),dict(self.s.refresh),dict(self.s.paired_providers))
+        self.assertEqual(m.provider_connection_states(self.s),{
+            'chatgpt':'authorized','claude':'awaiting_refresh','gemini':'reauthorize'})
+        self.assertEqual(before,(self.s.tokens,self.s.refresh,self.s.paired_providers))
+        self.assertFalse(m.principal_is_active(self.s,'b'))
+        self.s.refresh['fixture']['exp']=now-1
+        self.assertEqual(m.provider_connection_states(self.s)['claude'],'reauthorize')
+        self.s.deadline=now-1
+        self.assertEqual(set(m.provider_connection_states(self.s).values()),{'bridge_expired'})
+
     def test_mixed_provider_callbacks_rejected(self):
         self.assertEqual(m.registration_error({'redirect_uris':[m.REDIRECT,'https://claude.ai/api/mcp/auth_callback']}),'redirect_uris')
 
