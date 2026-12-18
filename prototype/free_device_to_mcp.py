@@ -153,6 +153,41 @@ def connected_providers(s):
     return [p for p in ('chatgpt','claude','gemini') if any(provider_for_client(s,t.get('client_id'))==p and t['exp']>time.monotonic() for t in list(s.tokens.values())) and time.monotonic()<s.deadline]
 
 
+def provider_connection_states(s):
+    """Local display only: distinguish refreshable, expired and unlinked clients.
+
+    Never use this projection to authorize a request, rotate a token, or retry
+    a command. An active access token does not prove a live provider connection.
+    """
+    now=time.monotonic()
+    wall=time.time()
+    paired=dict(getattr(s,'paired_providers',{}))
+    tokens=list(s.tokens.values())
+    refresh=list(getattr(s,'refresh',{}).items())
+    store=getattr(s,'oauth_sessions',None)
+    saved=dict(getattr(store,'records',{}))
+    states={}
+    for provider in ('chatgpt','claude','gemini'):
+        cid=paired.get(provider)
+        if not cid or provider_for_client(s,cid)!=provider:
+            states[provider]='unlinked'
+            continue
+        if now>=s.deadline:
+            states[provider]='bridge_expired'
+            continue
+        if any(t.get('client_id')==cid and t['exp']>now for t in tokens):
+            states[provider]='authorized'
+            continue
+        record=saved.get(cid)
+        grants=s.clients.get(cid,{}).get('grants',[])
+        can_refresh='refresh_token' in grants and any(
+            r.get('client_id')==cid and r['exp']>now and
+            (not record or record.get('refresh')!=key or record['expires']>wall)
+            for key,r in refresh)
+        states[provider]='awaiting_refresh' if can_refresh else 'reauthorize'
+    return states
+
+
 def default_workspace(s,principal):
     # Stable for the same persisted OAuth client, not shared between providers.
     return digest('workspace:'+principal)[:24]
@@ -1529,7 +1564,7 @@ DASHBOARD_JS += r"""
 const connectButton=el('connect-more'), setupPanel=el('connection-setup'), providerPicker=el('client');
 connectButton.addEventListener('click',()=>{const opening=setupPanel.hidden;setupPanel.hidden=!opening;connectButton.setAttribute('aria-expanded',String(opening));connectButton.textContent=opening?'Close':'+ Connect';if(opening)providerPicker.focus();else{visible=false;if(data)render();}});
 providerPicker.addEventListener('change',()=>{const links={chatgpt:['https://chatgpt.com/plugins','ChatGPT Plugins'],claude:['https://claude.ai/','Claude — Customize → Connectors'],gemini:['https://gemini.google.com/devmode','Gemini Developer Mode (experimental)']};const selected=links[providerPicker.value];el('chat-setup').hidden=!selected;el('provider-unavailable').hidden=Boolean(selected);if(selected){const link=el('provider-link');link.href=selected[0];link.textContent=selected[1];}});
-function providerState(state){const connected=Boolean(state&&state.connected&&(state.remaining===null||state.remaining>0));for(const [provider,id] of [['chatgpt','chat'],['claude','claude'],['gemini','gemini']]){const on=connected&&(state.connected_providers||[state.connected_provider]).includes(provider);el(id+'-status').dataset.state=on?'on':'off';txt(id+'-label',on?'Connected':(state?.remembered_providers||[]).includes(provider)?'Remembered · awaiting refresh':'Not connected');}el('auth').dataset.state=connected?'on':'off';const providers=state?.connected_providers||[];if(activityProvider!=='all'&&!providers.includes(activityProvider)){activityProvider='all';renderEvents();}for(const tab of el('provider-tabs').querySelectorAll('button')){tab.hidden=tab.dataset.provider!=='all'&&!providers.includes(tab.dataset.provider);tab.setAttribute('aria-pressed',String(tab.dataset.provider===activityProvider));}if(!state){txt('auth','Offline');el('full-mode').disabled=true;el('review-mode').disabled=true;}}
+function providerState(state){const connected=Boolean(state&&state.connected&&(state.remaining===null||state.remaining>0));for(const [provider,id] of [['chatgpt','chat'],['claude','claude'],['gemini','gemini']]){const on=connected&&(state.connected_providers||[state.connected_provider]).includes(provider);const phase=state?.provider_connection_states?.[provider];const labels={awaiting_refresh:'Awaiting client refresh',reauthorize:'Reauthorization needed',bridge_expired:'Bridge session expired',unlinked:'Not connected'};el(id+'-status').dataset.state=on?'on':'off';txt(id+'-label',on?'Connected':!state?'Bridge offline':labels[phase]||((state.remembered_providers||[]).includes(provider)?'Remembered · awaiting refresh':'Not connected'));}el('auth').dataset.state=connected?'on':'off';const providers=state?.connected_providers||[];if(activityProvider!=='all'&&!providers.includes(activityProvider)){activityProvider='all';renderEvents();}for(const tab of el('provider-tabs').querySelectorAll('button')){tab.hidden=tab.dataset.provider!=='all'&&!providers.includes(tab.dataset.provider);tab.setAttribute('aria-pressed',String(tab.dataset.provider===activityProvider));}if(!state){txt('auth','Offline');el('full-mode').disabled=true;el('review-mode').disabled=true;}}
 const renderWithAccess=render;let forgetSig='';
 render=function(){renderWithAccess();providerState(data);
  const providers=data.paired_providers||[];
@@ -1851,7 +1886,7 @@ class Dashboard(BaseHTTPRequestHandler):
             with s.jobs_lock:
                 jobs=[{k:(v[:2048] if k in ('stdout','stderr') else v) for k,v in j.items() if k!='expires'} for j in s.jobs.values() if j['status'] in ('queued','running','cancelling') or (j['status']=='awaiting approval' and j['expires']>now)]
             with s.jobs_lock: scopes=file_scopes(s).list(local=True)
-            data=json.dumps({'screen_access':screen_state(s,local=True),'file_scopes':scopes,'file_scopes_supported':file_scopes_supported(),'windows_full_file_grants':os.name=='nt','full_file_access_supported':file_scopes_supported(),'startup_access':startup_access_enabled(s),'startup_access_available':can_remember_access(s) and active,'access_mode':'full' if full_access_active(s) else 'review','access_remaining':full_access_remaining(s,now),'access_duration':getattr(s,'access_duration',None),'session_duration':getattr(s,'session_duration',None if s.deadline==float('inf') else max(1,int((s.deadline-now+59)//60))),'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'connected_provider':active_provider(s),'connected_providers':connected_providers(s),'remembered_providers':remembered_providers(s),'paired_providers':list(getattr(s,'paired_providers',{})),'remember_supported':getattr(s,'oauth_sessions',None) is not None,'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events,'shares':shared_files(s,local=True),'workspaces':list_workspaces(s)['workspaces'],'history_enabled':getattr(s,'job_archive',None) is not None,'history_supported':private_storage_supported(),'history_error':bool(getattr(s,'history_error',False))}); typ='application/json'
+            data=json.dumps({'screen_access':screen_state(s,local=True),'file_scopes':scopes,'file_scopes_supported':file_scopes_supported(),'windows_full_file_grants':os.name=='nt','full_file_access_supported':file_scopes_supported(),'startup_access':startup_access_enabled(s),'startup_access_available':can_remember_access(s) and active,'access_mode':'full' if full_access_active(s) else 'review','access_remaining':full_access_remaining(s,now),'access_duration':getattr(s,'access_duration',None),'session_duration':getattr(s,'session_duration',None if s.deadline==float('inf') else max(1,int((s.deadline-now+59)//60))),'jobs':jobs,'nonce':s.ui_nonce,'url':s.resource,'pair_used':s.pair_used,'pair':None if s.pair_used else s.local_pair,'connected':active,'connected_provider':active_provider(s),'connected_providers':connected_providers(s),'remembered_providers':remembered_providers(s),'provider_connection_states':provider_connection_states(s),'paired_providers':list(getattr(s,'paired_providers',{})),'remember_supported':getattr(s,'oauth_sessions',None) is not None,'remaining':None if s.deadline==float('inf') else max(0,int(s.deadline-now)),'completed':completed,'events':events,'shares':shared_files(s,local=True),'workspaces':list_workspaces(s)['workspaces'],'history_enabled':getattr(s,'job_archive',None) is not None,'history_supported':private_storage_supported(),'history_error':bool(getattr(s,'history_error',False))}); typ='application/json'
         else: self.send_error(404); return
         raw=data.encode(); self.send_response(200); self.send_header('Content-Type',typ); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Referrer-Policy','no-referrer'); self.send_header('Content-Security-Policy',("default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'self'; sandbox allow-same-origin; base-uri 'none'; form-action 'none'" if preview_match else "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")); self.end_headers(); self.wfile.write(raw)
 
