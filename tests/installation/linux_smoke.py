@@ -86,6 +86,8 @@ def main():
     assert "fixture.ngrok-free.dev" in config.read_text()
     assert str(SOURCE / "start.py") in unit.read_text()
     subprocess.run(["desktop-file-validate", str(entry)], check=True)
+    assert "[Desktop Action BackgroundControls]" in entry.read_text()
+    assert 'Exec="' + str(BIN / "freemcp") + '" background' in entry.read_text()
     subprocess.run(["systemd-analyze", "--user", "verify", "--man=no", str(unit)], check=True)
     subprocess.run(["/usr/bin/python3", str(SOURCE / "setup_wizard.py"), "--check"], check=True)
     if os.environ.get("FREEMCP_CONTAINER_SMOKE") != "1":
@@ -108,7 +110,7 @@ def main():
         number = os.read(read_fd, 32).decode().strip()
         assert number.isdigit(), number
         subprocess.run(["/usr/bin/python3", "-c",
-                        "import gi; gi.require_version('Gtk','3.0'); gi.require_version('WebKit2','4.1'); from gi.repository import Gtk,WebKit2; assert Gtk.init_check()[0]; assert WebKit2.WebView() is not None; from desktop_app import offline_html; assert 'Bridge offline' in offline_html()"],
+                        "import gi; gi.require_version('Gtk','3.0'); gi.require_version('WebKit2','4.1'); from gi.repository import Gtk,WebKit2; assert Gtk.init_check()[0]; assert WebKit2.WebView() is not None; from desktop_app import offline_html; assert 'Bridge offline' in offline_html(); from linux_background import build_window; window, refresh=build_window(Gtk, lambda: {'state':'inactive'}, lambda action: False, lambda: False); refresh(); assert window.get_title()=='FreeMCP Background'; window.destroy()"],
                        cwd=SOURCE, env=dict(os.environ, DISPLAY=":"+number),
                        timeout=30, check=True)
     finally:

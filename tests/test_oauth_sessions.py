@@ -18,11 +18,13 @@ class OAuthSessionTests(unittest.TestCase):
         self.origin='https://fixture.invalid'
         self.cid='a'*43
         self.other='b'*43
+        self.third='c'*43
 
     def state(self):
         s=SimpleNamespace(base=self.origin,resource=self.origin+'/mcp',deadline=time.monotonic()+120,
             clients={self.cid:{'redirect_uris':[m.REDIRECT],'grants':['authorization_code','refresh_token']},
-                     self.other:{'redirect_uris':['https://claude.ai/api/mcp/auth_callback'],'grants':['authorization_code','refresh_token']}},
+                     self.other:{'redirect_uris':['https://claude.ai/api/mcp/auth_callback'],'grants':['authorization_code','refresh_token']},
+                     self.third:{'redirect_uris':['https://oauth-redirect.googleusercontent.com/r/fixture'],'grants':['authorization_code','refresh_token']}},
             tokens={},refresh={},pending={},codes={},paired_providers={},workspace_owners={},jobs={},
             jobs_lock=threading.Lock(),auth_lock=threading.RLock(),audit_lock=threading.Lock(),audit=deque(),audit_seq=0,completed=0,full_until=0,
             oauth_sessions=OAuthSessions(self.origin,self.root))
@@ -92,6 +94,13 @@ class OAuthSessionTests(unittest.TestCase):
         from urllib.parse import urlencode
         s=self.state()
         old=self.issue(s,self.cid,remember=True)
+        claude=self.issue(s,self.other,remember=True)
+        gemini=self.issue(s,self.third,remember=True)
+        # Simulate a disconnected client whose access token expired while the
+        # bridge was offline. Preserve its original refresh deadline.
+        record=dict(s.oauth_sessions.records[self.cid])
+        record['access_exp']=int(time.time())-1
+        s.oauth_sessions.replace(self.cid,record)
         def open_server():
             state=self.state()
             server=HTTPServer(('127.0.0.1',0),m.Handler)
@@ -112,20 +121,33 @@ class OAuthSessionTests(unittest.TestCase):
         server,thread=open_server()
         try:
             server.clients[self.cid].update(method='none',secret=None)
-            self.assertEqual(call(server,old['access_token'])[0],200)
+            self.assertEqual(m.provider_connection_states(server),{
+                'chatgpt':'awaiting_refresh','claude':'authorized','gemini':'authorized'})
+            self.assertEqual(call(server,old['access_token'])[0],401)
+            self.assertEqual(call(server,claude['access_token'])[0],200)
+            self.assertEqual(call(server,gemini['access_token'])[0],200)
             payload={'grant_type':'refresh_token','client_id':self.cid,'refresh_token':old['refresh_token']}
             status,new=request(server,'/token',payload,form=True)
             self.assertEqual(status,200,new)
             self.assertEqual(request(server,'/token',payload,form=True)[0],400)
             self.assertEqual(call(server,old['access_token'])[0],401)
+            self.assertEqual(m.provider_connection_states(server)['chatgpt'],'authorized')
+            self.assertEqual(server.oauth_sessions.records[self.cid]['expires'],record['expires'])
+            self.assertEqual(call(server,claude['access_token'])[0],200)
+            self.assertEqual(call(server,gemini['access_token'])[0],200)
         finally:server.shutdown();thread.join(2);server.server_close()
         server,thread=open_server()
         try:
             self.assertEqual(call(server,new['access_token'])[0],200)
             m.forget_provider(server,'chatgpt')
             self.assertEqual(call(server,new['access_token'])[0],401)
+            self.assertEqual(m.provider_connection_states(server)['chatgpt'],'unlinked')
+            self.assertEqual(call(server,claude['access_token'])[0],200)
+            self.assertEqual(call(server,gemini['access_token'])[0],200)
         finally:server.shutdown();thread.join(2);server.server_close()
-        self.assertFalse(self.state().tokens)
+        fresh=self.state()
+        self.assertEqual(m.connected_providers(fresh),['claude','gemini'])
+        self.assertNotIn(self.cid,fresh.paired_providers.values())
 
     def test_pairing_consent_grants_access_without_extra_dialog(self):
         s=self.state()

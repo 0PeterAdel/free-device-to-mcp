@@ -26,7 +26,7 @@ def paths(root):
         root / "icons" / "hicolor" / "scalable" / "apps" / (APP_ID + ".svg"),
     )
 
-def native_entry(command, *, legacy=False):
+def native_entry(command, *, legacy=False, actions=True):
     if any(ord(c)<32 or ord(c)==127 for c in command):
         raise ValueError("Invalid desktop executable path")
     quoted = command.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`").replace("%", "%%")
@@ -36,7 +36,13 @@ def native_entry(command, *, legacy=False):
     icon = str(ICON_PATH).replace("\\", "\\\\")
     if any(ord(c) < 32 or ord(c) == 127 for c in icon):
         raise ValueError("Invalid desktop icon path")
-    return content.replace("Icon=free-device-to-mcp\n", "Icon=" + icon + "\nStartupWMClass=io.github.freemcp.desktop\n")
+    content = content.replace("Icon=free-device-to-mcp\n", "Icon=" + icon + "\nStartupWMClass=io.github.freemcp.desktop\n")
+    if not actions:
+        return content
+    return content + ('Actions=BackgroundControls;\n\n'
+                      '[Desktop Action BackgroundControls]\n'
+                      'Name=Background controls\n'
+                      'Exec="' + quoted + '" background\n')
 
 
 def write_asset(path, content, accepted):
@@ -54,7 +60,7 @@ def install(root, command=None, *, optional_icon=False):
     """
     entry, icon = paths(root)
     content = native_entry(command) if command else ENTRY
-    write_asset(entry, content, (content, ENTRY, native_entry(command, legacy=True)) if command else (content,))
+    write_asset(entry, content, (content, ENTRY, native_entry(command, legacy=True), native_entry(command, actions=False)) if command else (content,))
     try:
         write_asset(icon, SVG, (SVG,))
     except OSError as exc:
@@ -65,7 +71,7 @@ def install(root, command=None, *, optional_icon=False):
 
 def uninstall(root, command=None):
     for path, content in zip(paths(root), (native_entry(command) if command else ENTRY, SVG)):
-        if not path.is_symlink() and path.is_file() and path.read_text(encoding="utf-8") in ((content, native_entry(command, legacy=True)) if path.suffix == ".desktop" and command else (content,)):
+        if not path.is_symlink() and path.is_file() and path.read_text(encoding="utf-8") in ((content, native_entry(command, legacy=True), native_entry(command, actions=False)) if path.suffix == ".desktop" and command else (content,)):
             path.unlink()
 
 def main():

@@ -191,7 +191,7 @@ CONTROL_SCRIPT=GLASS_DIALOG_JS+r"""
     const close=document.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','Close settings');
     heading.append(h,close);body.append(heading);
     const section=document.createElement('section');section.className='settings-section';
-    const title=document.createElement('h3');title.textContent='Startup';section.append(title);
+    const title=document.createElement('h3');title.textContent='Background & startup';section.append(title);
     slot=document.createElement('div');slot.id='desktop-startup-slot';section.append(slot);
     const note=document.createElement('p');note.className='note';note.textContent='Start the bridge when you sign in. Other settings are available while the bridge is online. Full Access is never enabled automatically.';section.append(note);body.append(section);dialog.append(body);document.body.append(dialog);
     const open=document.createElement('button');open.type='button';open.textContent='Settings';open.setAttribute('aria-haspopup','dialog');open.setAttribute('aria-controls','session-editor');header.append(open);
@@ -201,14 +201,15 @@ CONTROL_SCRIPT=GLASS_DIALOG_JS+r"""
     dialog.addEventListener('close',()=>open.focus());
   }
   const startupSection=document.getElementById('desktop-startup-section');
-  if(startupSection)startupSection.hidden=false;
+  if(startupSection){startupSection.hidden=false;const heading=startupSection.querySelector('h3');if(heading)heading.textContent='Background & startup';}
   let startup=null,startupLabel=null;
   if(slot){
     const row=document.createElement('div');row.className='settings-switch';
     startup=document.createElement('input');startup.type='checkbox';startup.id='desktop-startup';startup.disabled=true;
     const label=document.createElement('label');label.htmlFor=startup.id;label.textContent='Start FreeMCP at sign-in';
     startupLabel=document.createElement('p');startupLabel.className='note';startupLabel.setAttribute('role','status');startupLabel.textContent='Checking startup preference…';
-    row.append(label,startup);slot.append(row,startupLabel);
+    const backgroundNote=document.createElement('p');backgroundNote.id='desktop-background-note';backgroundNote.className='note';backgroundNote.textContent='Closing the Linux window leaves the user service running. Use Stop to stop the bridge. Sign-in startup is independent of connection permissions.';
+    row.append(label,startup);slot.append(row,startupLabel,backgroundNote);
     startup.addEventListener('change',e=>{
       if(!e.isTrusted||startup.disabled)return;
       const requested=startup.checked;startup.disabled=true;
