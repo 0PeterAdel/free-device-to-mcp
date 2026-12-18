@@ -42,20 +42,28 @@ class UpdateTests(unittest.TestCase):
             with self.assertRaisesRegex(u.UpdateError,"fast-forward"):u.apply(self.root,A,B)
             service.assert_not_called()
 
+    def test_preflight_failure_never_stops_or_reserves_bridge(self):
+        with patch.object(u,"checkout",return_value=A),patch.object(u,"git",side_effect=["",B]),patch.object(u,"_run",return_value=type("R",(),{"returncode":0})()),patch.object(u,"validate_target",side_effect=u.UpdateError("source preflight")) as validate,patch.object(u,"service_state") as state,patch.object(u,"service") as service,patch.object(u,"maintenance") as maintenance:
+            with self.assertRaisesRegex(u.UpdateError,"preflight"):u.apply(self.root,A,B)
+            validate.assert_called_once_with(self.root,B)
+            state.assert_not_called()
+            service.assert_not_called()
+            maintenance.assert_not_called()
+
     def test_active_jobs_prevent_update(self):
-        with patch.object(u,"checkout",return_value=A),patch.object(u,"git",side_effect=["",B]),patch.object(u,"_run",return_value=type("R",(),{"returncode":0})()),patch.object(u,"service_state",return_value=True),patch.object(u,"dashboard_state",return_value={"jobs":[{"status":"running"}]}),patch.object(u,"service") as service:
+        with patch.object(u,"checkout",return_value=A),patch.object(u,"git",side_effect=["",B]),patch.object(u,"_run",return_value=type("R",(),{"returncode":0})()),patch.object(u,"validate_target"),patch.object(u,"service_state",return_value=True),patch.object(u,"dashboard_state",return_value={"jobs":[{"status":"running"}]}),patch.object(u,"service") as service:
             with self.assertRaisesRegex(u.UpdateError,"Finish or cancel"):u.apply(self.root,A,B)
             service.assert_not_called()
 
     def test_success_restarts_only_online_bridge(self):
         for online in (False,True):
-            with self.subTest(online=online),patch.object(u,"checkout",side_effect=[A,A,A,B]),patch.object(u,"git",side_effect=["",B,""]),patch.object(u,"_run",return_value=type("R",(),{"returncode":0})()),patch.object(u,"service_state",return_value=online),patch.object(u,"dashboard_state",return_value={"jobs":[]}),patch.object(u,"validate_source"),patch.object(u,"maintenance"),patch.object(u,"service") as service,patch.object(u,"wait_healthy") as health:
+            with self.subTest(online=online),patch.object(u,"checkout",side_effect=[A,A,A,A,B]),patch.object(u,"validate_target"),patch.object(u,"git",side_effect=["",B,""]),patch.object(u,"_run",return_value=type("R",(),{"returncode":0})()),patch.object(u,"service_state",return_value=online),patch.object(u,"dashboard_state",return_value={"jobs":[]}),patch.object(u,"validate_source"),patch.object(u,"maintenance"),patch.object(u,"service") as service,patch.object(u,"wait_healthy") as health:
                 self.assertEqual(u.apply(self.root,A,B)["status"],"updated")
                 self.assertEqual([c.args[1] for c in service.call_args_list],["stop","start"] if online else [])
                 self.assertEqual(health.call_count,int(online))
 
     def test_failed_source_rolls_back_only_own_revision(self):
-        with patch.object(u,"checkout",side_effect=[A,A,A,B,B,A]),patch.object(u,"git",side_effect=["",B,"",""]) as g,patch.object(u,"_run",return_value=type("R",(),{"returncode":0})()),patch.object(u,"service_state",return_value=True),patch.object(u,"dashboard_state",return_value={"jobs":[]}),patch.object(u,"validate_source",side_effect=u.UpdateError("bad source")),patch.object(u,"maintenance"),patch.object(u,"service") as service,patch.object(u,"wait_healthy"):
+        with patch.object(u,"checkout",side_effect=[A,A,A,A,B,B,A]),patch.object(u,"validate_target"),patch.object(u,"git",side_effect=["",B,"",""]) as g,patch.object(u,"_run",return_value=type("R",(),{"returncode":0})()),patch.object(u,"service_state",return_value=True),patch.object(u,"dashboard_state",return_value={"jobs":[]}),patch.object(u,"validate_source",side_effect=u.UpdateError("bad source")),patch.object(u,"maintenance"),patch.object(u,"service") as service,patch.object(u,"wait_healthy"):
             with self.assertRaisesRegex(u.UpdateError,"Previous revision"):u.apply(self.root,A,B)
             g.assert_called_with(self.root,"reset","--keep",A)
             self.assertEqual([c.args[1] for c in service.call_args_list],["stop","stop","start"])
@@ -112,11 +120,39 @@ class GitUpdateIntegration(unittest.TestCase):
             self.assertEqual(self.run_git(self.installed,"rev-parse","HEAD"),target)
             service.assert_not_called()
             bad=self.publish(False)
-            with self.assertRaisesRegex(u.UpdateError,"Previous revision"):
+            with self.assertRaisesRegex(u.UpdateError,"source preflight"):
                 u.apply(self.installed,target,bad)
+            service.assert_not_called()
+            good=self.publish()
+            with patch.object(u,"validate_source",side_effect=u.UpdateError("fixture post-merge validation failure")):
+                with self.assertRaisesRegex(u.UpdateError,"Previous revision"):
+                    u.apply(self.installed,target,good)
         self.assertEqual(self.run_git(self.installed,"rev-parse","HEAD"),target)
         self.assertEqual((self.installed/"desktop_app.py").read_text(),"version = 2\n")
         self.assertEqual(self.run_git(self.installed,"status","--porcelain"),"")
+
+    def test_preflight_rejects_symlink_and_oversized_source(self):
+        path=self.publisher/"desktop_app.py"
+        path.unlink()
+        path.symlink_to("start.py")
+        self.run_git(self.publisher,"add","desktop_app.py")
+        self.run_git(self.publisher,"commit","-m","Symlink fixture")
+        self.run_git(self.publisher,"push","origin","main")
+        target=self.run_git(self.publisher,"rev-parse","HEAD")
+        with patch.object(u,"service_state") as state:
+            with self.assertRaisesRegex(u.UpdateError,"source preflight"):
+                u.apply(self.installed,self.current,target)
+            state.assert_not_called()
+        path.unlink()
+        path.write_text("x = 1")
+        self.run_git(self.publisher,"add","desktop_app.py")
+        self.run_git(self.publisher,"commit","-m","Regular file fixture")
+        self.run_git(self.publisher,"push","origin","main")
+        target=self.run_git(self.publisher,"rev-parse","HEAD")
+        with patch.object(u,"MAX_PREFLIGHT_SOURCE",2),patch.object(u,"service_state") as state:
+            with self.assertRaisesRegex(u.UpdateError,"source preflight"):
+                u.apply(self.installed,self.current,target)
+            state.assert_not_called()
 
     def test_real_dirty_and_feature_branch_refused(self):
         (self.installed/"notes.txt").write_text("Do not delete")

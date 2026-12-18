@@ -45,6 +45,21 @@ class LauncherTests(unittest.TestCase):
             launcher.uninstall(root,"/home/test/.local/bin/freemcp")
             self.assertFalse(entry.exists())
 
+    def test_background_action_upgrades_existing_native_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry, _ = launcher.paths(root)
+            command = "/home/test/.local/bin/freemcp"
+            entry.parent.mkdir(parents=True)
+            entry.write_text(launcher.native_entry(command, actions=False), encoding="utf-8")
+            launcher.install(root, command)
+            text = entry.read_text(encoding="utf-8")
+            self.assertIn("Actions=BackgroundControls;\n", text)
+            self.assertIn('[Desktop Action BackgroundControls]', text)
+            self.assertIn('Exec="' + command + '" background', text)
+            launcher.uninstall(root, command)
+            self.assertFalse(entry.exists())
+
     def test_optional_icon_permission_failure_preserves_desktop_entry(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

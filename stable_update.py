@@ -15,6 +15,8 @@ OFFICIAL="https://github.com/0PeterAdel/free-device-to-mcp.git"
 MAIN="refs/heads/main"
 UNIT="freemcp.service"
 SHA=re.compile(r"[0-9a-f]{40}")
+SOURCE_FILES=("desktop_app.py","start.py","stable_update.py","prototype/free_device_to_mcp.py")
+MAX_PREFLIGHT_SOURCE=4*1024*1024
 OFFICIAL_ORIGINS={OFFICIAL,OFFICIAL[:-4],"git@github.com:0PeterAdel/free-device-to-mcp.git"}
 
 
@@ -125,8 +127,37 @@ def wait_healthy(seconds=25):
     raise UpdateError("Updated bridge did not become healthy.")
 
 
+def validate_target(root,target,*,windows=False):
+    """Compile fixed regular-file blobs from the confirmed commit before shutdown.
+
+    No worktree changes, imports or execution of candidate code. Read only the
+    bounded Git objects identified by the exact revision, not arbitrary paths.
+    """
+    target=revision(target)
+    names=SOURCE_FILES+("windows_lifecycle.py",) if windows else SOURCE_FILES
+    for name in names:
+        try:
+            entry=git(root,"ls-tree",target,"--",name)
+            meta,filename=entry.split("\t",1)
+            mode,kind,oid=meta.split()
+            if filename!=name or mode not in ("100644","100755") or kind!="blob":
+                raise ValueError()
+            oid=revision(oid)
+            size=int(git(root,"cat-file","-s",oid))
+            if not 0<=size<=MAX_PREFLIGHT_SOURCE:
+                raise ValueError()
+            result=subprocess.run(["git","cat-file","blob",oid],cwd=root,
+                                  stdin=subprocess.DEVNULL,capture_output=True,
+                                  timeout=20,check=False)
+            if result.returncode or len(result.stdout)!=size:
+                raise ValueError()
+            compile(result.stdout,name,"exec")
+        except (OSError,ValueError,SyntaxError,subprocess.SubprocessError,UpdateError):
+            raise UpdateError("Selected revision failed source preflight: "+name+". No update was applied.") from None
+
+
 def validate_source(root):
-    for name in ("desktop_app.py","start.py","stable_update.py","prototype/free_device_to_mcp.py"):
+    for name in SOURCE_FILES:
         path=Path(root)/name
         try:
             compile(path.read_bytes(),str(path),"exec")
@@ -145,6 +176,8 @@ def apply(root,current,target):
     if _run(["git","merge-base","--is-ancestor",current,target],root).returncode:
         raise UpdateError("Stable update is not a fast-forward. No changes were applied.")
     if checkout(root)!=current: raise UpdateError("Local checkout changed during download.")
+    validate_target(root,target)
+    if checkout(root)!=current: raise UpdateError("Local checkout changed during preflight.")
     online=service_state(root)
     if online and dashboard_state()["jobs"]:
         raise UpdateError("Finish or cancel pending and running commands before updating.")
