@@ -197,6 +197,16 @@ python3 macos_lifecycle.py disable
 
 This candidate uses saved setup and standard Homebrew or user-local ngrok locations. The bridge has no graphical window or automatic screen helper; open its local dashboard manually. It honors the saved session duration and does not respawn after expiration or failure. No credentials are embedded in the property list. Keep the checkout and Python executable at their registered locations until disabling the agent. No new command/file/screen permission follows from enabling startup. Native app/menu-bar integration and actual macOS sign-in, logout, reboot and provider validation remain pending.
 
+#### Native macOS menu bar (source preview)
+
+With Python 3.11+, ngrok already configured, and Apple's Swift compiler available (Xcode Command Line Tools), run from the same checkout and Python environment as the login agent:
+
+```sh
+sh macos/run-menu-bar.sh
+```
+
+The local menu bar offers Open local dashboard, Start bridge, Stop bridge, Refresh status and Quit menu bar. Start is available only for a verified configured LaunchAgent. Stop unloads that agent for the current login without removing its sign-in registration. Quit closes the menu only and leaves the bridge unchanged. Enabling or disabling sign-in still requires the existing local Terminal setup described above. The menu does not start the bridge merely by opening, install anything, change permissions, or expose native actions to the dashboard/MCP. Its running label reports process state only, not provider connectivity. The source preview needs a local compile and an active terminal; packaged app, actual graphical menu bar interaction, signing and real login/reboot validation remain pending.
+
 ### Portable runtime notes
 
 Keep the terminal open while you use FreeMCP. Press Ctrl+C to stop the foreground bridge. The launcher reuses a matching tunnel or starts its own ngrok child. Use `--url https://YOUR-ASSIGNED.ngrok-free.dev` if automatic URL discovery fails. The dashboard remains loopback-only on port 8770; never expose it publicly. Quick Tunnel is not supported.

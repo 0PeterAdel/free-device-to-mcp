@@ -47,6 +47,10 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Compile and self-test native macOS menu bar
+        run: |
+          /usr/bin/swiftc -swift-version 5 -framework AppKit macos/MenuBar.swift -o "$RUNNER_TEMP/freemcp-menu-test"
+          "$RUNNER_TEMP/freemcp-menu-test" --self-test
       - name: Set up Python 3.11
         id: python311
         uses: actions/setup-python@v5
